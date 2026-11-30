@@ -105,6 +105,46 @@ describe('fetchManifest', () => {
 		expect(result.entries['entry-1']?.text).toBe('Test')
 		expect(result.entries['entry-1']?.id).toBe('entry-1')
 	})
+
+	describe('page revision', () => {
+		afterEach(() => {
+			document.head.innerHTML = ''
+		})
+
+		/** The query of each manifest URL fetched, by path. */
+		async function fetchedQueries(locateEntryId?: string): Promise<Map<string, URLSearchParams>> {
+			const queries = new Map<string, URLSearchParams>()
+			const originalFetch = globalThis.fetch
+			globalThis.fetch = Object.assign(
+				async (input: Parameters<typeof fetch>[0]) => {
+					const url = new URL(String(input), 'http://site.test')
+					queries.set(url.pathname, url.searchParams)
+					return new Response(JSON.stringify(mockManifest), { status: 200, headers: { 'Content-Type': 'application/json' } })
+				},
+				{ preconnect: originalFetch?.preconnect ?? (() => {}) },
+			)
+			try {
+				await fetchManifest(locateEntryId)
+			} finally {
+				globalThis.fetch = originalFetch
+			}
+			return queries
+		}
+
+		test('sends the revision the page was rendered from with the page manifest request only', async () => {
+			document.head.innerHTML = '<meta name="nuasite-cms-page-revision" content="r 7&amp;x">'
+			const queries = await fetchedQueries('entry-1')
+			expect(queries.get('/about.json')?.get('revision')).toBe('r 7&x')
+			expect(queries.get('/about.json')?.get('locate')).toBe('entry-1')
+			expect(queries.get('/cms-manifest.json')?.has('revision')).toBe(false)
+		})
+
+		test('sends no revision when the host injected none', async () => {
+			const queries = await fetchedQueries()
+			expect(queries.get('/about.json')?.has('revision')).toBe(false)
+			expect(queries.get('/about.json')?.has('_t')).toBe(true)
+		})
+	})
 })
 
 describe('saveBatchChanges', () => {

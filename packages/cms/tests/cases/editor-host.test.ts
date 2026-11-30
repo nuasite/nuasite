@@ -466,6 +466,7 @@ describe('createEditorHost', () => {
 		const marked = await host.processPage('/', renderedPage('/project'), { revision: 'r1' })
 
 		expect(marked).toMatch(/<script>window\.NuaCmsConfig = \{"apiBase":"\/_nua\/cms","maxUploadSize":20971520\};<\/script>/)
+		expect(marked).toContain('<meta name="nuasite-cms-page-revision" content="r1">')
 		expect(marked).toContain('<script type="module" src="/editor.js" data-nuasite-cms></script>')
 		expect(marked).toContain('"revision":"r1"')
 		expect(marked.indexOf('data-nuasite-cms')).toBeLessThan(marked.indexOf('</head>'))
@@ -473,6 +474,15 @@ describe('createEditorHost', () => {
 		expect(await host.fetch(new Request('http://preview.test/about'))).toBeUndefined()
 		expect(await host.fetch(new Request('http://preview.test/missing.json'))).toBeUndefined()
 		expect((await host.fetch(new Request('http://preview.test/_nua/cms/update', { method: 'OPTIONS' })))?.status).toBe(204)
+	})
+
+	test('injects the page revision as an escaped attribute, and none for a page processed without one', async () => {
+		const host = await hostOver(project(), { editor: { src: '/editor.js' } })
+
+		expect(await host.processPage('/', renderedPage('/project'), { revision: '"><script>' })).toContain(
+			'<meta name="nuasite-cms-page-revision" content="&quot;>&lt;script>">',
+		)
+		expect(await host.processPage('/', renderedPage('/project'))).not.toContain('nuasite-cms-page-revision')
 	})
 })
 

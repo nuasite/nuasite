@@ -1,3 +1,4 @@
+import { PAGE_REVISION_META } from '../page-revision.ts'
 import { API } from './constants.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { setAvailableTextStyles } from './text-styling.ts'
@@ -51,10 +52,14 @@ export async function fetchManifest(locateEntryId?: string): Promise<CmsManifest
 
 	// Fetch both manifests in parallel with cache-busting to bypass CDN/edge caches
 	const cacheBuster = `_t=${Date.now()}`
+	const pageParams = new URLSearchParams(cacheBuster)
 	// `locate` asks the server to search the project for that entry's source first (see EditorService.pageManifest)
-	const pageQuery = locateEntryId === undefined ? cacheBuster : `${cacheBuster}&locate=${encodeURIComponent(locateEntryId)}`
+	if (locateEntryId !== undefined) pageParams.set('locate', locateEntryId)
+	// Tells the host which render of this path the page is, so it can refuse another render's manifest
+	const pageRevision = document.querySelector(`meta[name="${PAGE_REVISION_META}"]`)?.getAttribute('content')
+	if (pageRevision) pageParams.set('revision', pageRevision)
 	const [pageResult, globalResult] = await Promise.allSettled([
-		fetchWithTimeout(`${pageManifestUrl}?${pageQuery}`, { cache: 'no-store' }).then(res => res.ok ? res.json() : null),
+		fetchWithTimeout(`${pageManifestUrl}?${pageParams}`, { cache: 'no-store' }).then(res => res.ok ? res.json() : null),
 		fetchWithTimeout(`${globalManifestUrl}?${cacheBuster}`, { cache: 'no-store' }).then(res => res.ok ? res.json() : null),
 	])
 

@@ -8,6 +8,7 @@ import type { NuaCmsOptions } from './index.ts'
 import { ManifestWriter } from './manifest-writer.ts'
 import { resolveMarkerConfig } from './marker-config.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
+import { PAGE_REVISION_META } from './page-revision.ts'
 import { type AstroParse, createProjectContext, runInProjectContext } from './project/context.ts'
 import type { CompileAstro } from './project/source-guard.ts'
 import { reloadClientScript } from './reload-client.ts'
@@ -101,7 +102,9 @@ export interface EditorHost {
 	/**
 	 * Mark a rendered page for the editor and record its manifest. The HTML must carry the
 	 * compiler's source annotations (`annotateSourceFile`). `revision` is what the reload client
-	 * compares the host's notifications with.
+	 * compares the host's notifications with; the editor also sends it as `?revision=` with the
+	 * page's `.json` manifest request, so a host can refuse a manifest recorded for another render
+	 * of the same path (this host serves the latest one and does not compare it).
 	 *
 	 * The page's source locations are resolved after the HTML is returned, over every collection
 	 * entry of a large project. A host passes `waitUntil` to keep that work alive past its response
@@ -453,12 +456,13 @@ function editorInjection(
 			maxUploadSize: options.maxUploadSize ?? DEFAULT_MAX_UPLOAD_SIZE,
 			locale: await locale,
 		}
-		const scripts = [
+		const tags = [
 			`<script>window.NuaCmsConfig = ${scriptJson(cmsConfig)};</script>`,
 			`<script type="module" src="${escapeAttribute(editor.src)}" data-nuasite-cms></script>`,
 		]
-		if (editor.reloadUrl) scripts.push(`<script>${reloadClientScript({ url: editor.reloadUrl, revision })}</script>`)
-		return scripts.join('\n')
+		if (revision !== undefined) tags.push(`<meta name="${PAGE_REVISION_META}" content="${escapeAttribute(revision)}">`)
+		if (editor.reloadUrl) tags.push(`<script>${reloadClientScript({ url: editor.reloadUrl, revision })}</script>`)
+		return tags.join('\n')
 	}
 }
 
