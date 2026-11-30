@@ -101,7 +101,9 @@ export interface EditorHost {
 	/**
 	 * Mark a rendered page for the editor and record its manifest. The HTML must carry the
 	 * compiler's source annotations (`annotateSourceFile`). `revision` is what the reload client
-	 * compares the host's notifications with.
+	 * compares the host's notifications with; the editor also sends it as `?revision=` with the
+	 * page's `.json` manifest request, so a host can refuse a manifest recorded for another render
+	 * of the same path (this host serves the latest one and does not compare it).
 	 *
 	 * The page's source locations are resolved after the HTML is returned, over every collection
 	 * entry of a large project. A host passes `waitUntil` to keep that work alive past its response
@@ -452,6 +454,7 @@ function editorInjection(
 			...(editor.cmsConfig?.apiBase ? {} : { apiBase: '/_nua/cms' }),
 			maxUploadSize: options.maxUploadSize ?? DEFAULT_MAX_UPLOAD_SIZE,
 			locale: await locale,
+			...(revision === undefined ? {} : { pageRevision: revision }),
 		}
 		const scripts = [
 			`<script>window.NuaCmsConfig = ${scriptJson(cmsConfig)};</script>`,
