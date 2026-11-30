@@ -71,11 +71,6 @@ export interface CmsConfig {
 	 *  - 'auto'  (default) — detect from `prefers-color-scheme` and the page background
 	 */
 	siteTheme?: 'auto' | 'light' | 'dark'
-	/**
-	 * The revision the page was rendered from, injected by a host that passes one to `processPage`.
-	 * Sent with the page's manifest request, so the host can refuse a manifest of another render of the same path.
-	 */
-	pageRevision?: string
 }
 
 export interface ComponentProp {

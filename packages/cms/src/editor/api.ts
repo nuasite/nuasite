@@ -1,4 +1,4 @@
-import { getConfig } from './config.ts'
+import { PAGE_REVISION_META } from '../page-revision.ts'
 import { API } from './constants.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { setAvailableTextStyles } from './text-styling.ts'
@@ -56,8 +56,8 @@ export async function fetchManifest(locateEntryId?: string): Promise<CmsManifest
 	// `locate` asks the server to search the project for that entry's source first (see EditorService.pageManifest)
 	if (locateEntryId !== undefined) pageParams.set('locate', locateEntryId)
 	// Tells the host which render of this path the page is, so it can refuse another render's manifest
-	const { pageRevision } = getConfig()
-	if (pageRevision !== undefined) pageParams.set('revision', pageRevision)
+	const pageRevision = document.querySelector(`meta[name="${PAGE_REVISION_META}"]`)?.getAttribute('content')
+	if (pageRevision) pageParams.set('revision', pageRevision)
 	const [pageResult, globalResult] = await Promise.allSettled([
 		fetchWithTimeout(`${pageManifestUrl}?${pageParams}`, { cache: 'no-store' }).then(res => res.ok ? res.json() : null),
 		fetchWithTimeout(`${globalManifestUrl}?${cacheBuster}`, { cache: 'no-store' }).then(res => res.ok ? res.json() : null),

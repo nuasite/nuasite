@@ -108,7 +108,7 @@ describe('fetchManifest', () => {
 
 	describe('page revision', () => {
 		afterEach(() => {
-			window.NuaCmsConfig = undefined
+			document.head.innerHTML = ''
 		})
 
 		/** The query of each manifest URL fetched, by path. */
@@ -132,7 +132,7 @@ describe('fetchManifest', () => {
 		}
 
 		test('sends the revision the page was rendered from with the page manifest request only', async () => {
-			window.NuaCmsConfig = { pageRevision: 'r 7&x' }
+			document.head.innerHTML = '<meta name="nuasite-cms-page-revision" content="r 7&amp;x">'
 			const queries = await fetchedQueries('entry-1')
 			expect(queries.get('/about.json')?.get('revision')).toBe('r 7&x')
 			expect(queries.get('/about.json')?.get('locate')).toBe('entry-1')

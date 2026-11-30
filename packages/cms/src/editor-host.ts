@@ -8,6 +8,7 @@ import type { NuaCmsOptions } from './index.ts'
 import { ManifestWriter } from './manifest-writer.ts'
 import { resolveMarkerConfig } from './marker-config.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
+import { PAGE_REVISION_META } from './page-revision.ts'
 import { type AstroParse, createProjectContext, runInProjectContext } from './project/context.ts'
 import type { CompileAstro } from './project/source-guard.ts'
 import { reloadClientScript } from './reload-client.ts'
@@ -454,14 +455,14 @@ function editorInjection(
 			...(editor.cmsConfig?.apiBase ? {} : { apiBase: '/_nua/cms' }),
 			maxUploadSize: options.maxUploadSize ?? DEFAULT_MAX_UPLOAD_SIZE,
 			locale: await locale,
-			...(revision === undefined ? {} : { pageRevision: revision }),
 		}
-		const scripts = [
+		const tags = [
 			`<script>window.NuaCmsConfig = ${scriptJson(cmsConfig)};</script>`,
 			`<script type="module" src="${escapeAttribute(editor.src)}" data-nuasite-cms></script>`,
 		]
-		if (editor.reloadUrl) scripts.push(`<script>${reloadClientScript({ url: editor.reloadUrl, revision })}</script>`)
-		return scripts.join('\n')
+		if (revision !== undefined) tags.push(`<meta name="${PAGE_REVISION_META}" content="${escapeAttribute(revision)}">`)
+		if (editor.reloadUrl) tags.push(`<script>${reloadClientScript({ url: editor.reloadUrl, revision })}</script>`)
+		return tags.join('\n')
 	}
 }
 
