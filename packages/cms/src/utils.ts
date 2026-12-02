@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { currentProjectContext } from './project/context.ts'
+import type { FileLock } from './project/state.ts'
 import type { ManifestEntry } from './types.ts'
 
 /**
@@ -177,47 +178,47 @@ export function resolveAndValidatePath(filePath: string): string {
 // ============================================================================
 
 /**
- * How long a write waits for another write of the same file. A write holds the lock while it may fetch
- * a remote image (15 s timeout each) and compile the file (under 0.5 s for 230 KB of `.astro`): 60 s
- * covers several such fetches, and a lock a cut-off request never released fails the wait instead.
+ * How long a write may hold a file's lock before the lock counts as abandoned. A write holds it while it
+ * may fetch a remote image (15 s timeout each) and compile the file (under 0.5 s for 230 KB of `.astro`):
+ * 60 s covers several such fetches. A request cut off while it held the lock never releases it.
  */
 export const FILE_LOCK_WAIT_MS = 60_000
 
-/** Another write held the file's lock for longer than the wait allows; the file was not touched. */
+/** Another write held the file's lock past the bound; the file was not touched, and the abandoned lock was released. */
 export class FileLockTimeoutError extends Error {
 	constructor(filePath: string, waitMs: number) {
-		super(
-			`Another write to ${filePath} has held it for over ${
-				waitMs / 1000
-			} s; nothing was changed. If that write was cut off, the file stays locked until the editor restarts`,
-		)
+		super(`Another write to ${filePath} has held it for over ${waitMs / 1000} s; nothing was changed. That lock was released: try again`)
 		this.name = 'FileLockTimeoutError'
 	}
 }
 
 /**
- * Acquire a per-file lock for safe read-modify-write operations.
- * Returns a release function to call when done. Rejects with {@link FileLockTimeoutError} when
- * the lock is still held after `waitMs`: a request cut off while it held the lock never releases it.
+ * Acquire a per-file lock for safe read-modify-write operations. Returns a release function to call
+ * when done. A lock held for `waitMs` counts as abandoned: the write waiting for it rejects with
+ * {@link FileLockTimeoutError} and releases it, so the next write of the file gets it.
  */
 export async function acquireFileLock(filePath: string, waitMs = FILE_LOCK_WAIT_MS): Promise<() => void> {
 	const fileLocks = currentProjectContext().state.fileLocks
 	const key = path.resolve(filePath)
-	const deadline = Date.now() + waitMs
 
-	// Wait for any existing lock on this file
 	for (let held = fileLocks.get(key); held; held = fileLocks.get(key)) {
-		if (!await settlesWithin(held, deadline - Date.now())) throw new FileLockTimeoutError(filePath, waitMs)
+		if (await settlesWithin(held.released, held.since + waitMs - performance.now())) continue
+		if (fileLocks.get(key) === held) fileLocks.delete(key)
+		throw new FileLockTimeoutError(filePath, waitMs)
 	}
 
 	let release!: () => void
-	const lockPromise = new Promise<void>((resolve) => {
-		release = resolve
-	})
-	fileLocks.set(key, lockPromise)
+	const lock: FileLock = {
+		released: new Promise<void>((resolve) => {
+			release = resolve
+		}),
+		since: performance.now(),
+	}
+	fileLocks.set(key, lock)
 
 	return () => {
-		fileLocks.delete(key)
+		// A lock released as abandoned may be another write's by now.
+		if (fileLocks.get(key) === lock) fileLocks.delete(key)
 		release()
 	}
 }

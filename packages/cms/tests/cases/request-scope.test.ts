@@ -221,29 +221,61 @@ describe('import aliases after a request the runtime cut off', () => {
 describe('file lock', () => {
 	const FILE = `${ROOT}/src/pages/index.astro`
 
-	test('a write that waits past the bound for another write fails, saying so, and the other write keeps its lock', async () => {
+	test('a lock a cut-off write holds past the bound is released: the waiting write fails, saying so, and the next write gets it', async () => {
 		const { context } = project()
-		const release = await runInProjectContext(context, () => acquireFileLock(FILE))
+		// Never released, as by a write the runtime cut off.
+		await runInProjectContext(context, () => acquireFileLock(FILE))
 
 		const waited = runInProjectContext(context, () => acquireFileLock(FILE, 20))
 		await expect(waited).rejects.toBeInstanceOf(FileLockTimeoutError)
-		await expect(waited).rejects.toThrow(
-			`Another write to ${FILE} has held it for over 0.02 s; nothing was changed. If that write was cut off, the file stays locked until the editor restarts`,
-		)
+		await expect(waited).rejects.toThrow(`Another write to ${FILE} has held it for over 0.02 s; nothing was changed. That lock was released: try again`)
 
-		// Still held: a second wait fails the same way.
-		await expect(runInProjectContext(context, () => acquireFileLock(FILE, 20))).rejects.toBeInstanceOf(FileLockTimeoutError)
-		release()
-		const next = await runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		const next = runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		expect(await settlesWithinASecond(next)).toBe(true)
+		;(await next)()
+	})
+
+	test('every write waiting for an abandoned lock fails, and the next write gets the lock', async () => {
+		const { context } = project()
+		await runInProjectContext(context, () => acquireFileLock(FILE))
+
+		const waiting = [1, 2, 3].map(() => runInProjectContext(context, () => acquireFileLock(FILE, 20)))
+		const outcomes = await Promise.allSettled(waiting)
+		expect(outcomes.map(outcome => outcome.status === 'rejected' && outcome.reason instanceof FileLockTimeoutError)).toEqual([true, true, true])
+
+		const next = runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		expect(await settlesWithinASecond(next)).toBe(true)
+		;(await next)()
+	})
+
+	test('a live write keeps its lock within the bound: a write waiting for it gets it only once it is released', async () => {
+		const { context } = project()
+		const release = await runInProjectContext(context, () => acquireFileLock(FILE))
+		let released = false
+		setTimeout(() => {
+			released = true
+			release()
+		}, 30)
+
+		const next = await runInProjectContext(context, () => acquireFileLock(FILE, 1000))
+		expect(released).toBe(true)
 		next()
 	})
 
-	test('a write gets the lock another write releases within the bound', async () => {
+	test('a write whose lock was released as abandoned does not release the lock a newer write took', async () => {
 		const { context } = project()
-		const release = await runInProjectContext(context, () => acquireFileLock(FILE))
-		setTimeout(release, 10)
+		const late = await runInProjectContext(context, () => acquireFileLock(FILE))
+		await expect(runInProjectContext(context, () => acquireFileLock(FILE, 20))).rejects.toBeInstanceOf(FileLockTimeoutError)
+		const newer = await runInProjectContext(context, () => acquireFileLock(FILE))
 
+		late()
+		let newerReleased = false
+		setTimeout(() => {
+			newerReleased = true
+			newer()
+		}, 30)
 		const next = await runInProjectContext(context, () => acquireFileLock(FILE, 1000))
+		expect(newerReleased).toBe(true)
 		next()
 	})
 })

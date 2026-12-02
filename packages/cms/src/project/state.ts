@@ -13,6 +13,13 @@ import { InFlight } from './request-scope.ts'
  */
 export type CollectionRouteInfo = string | true
 
+/** A write's hold on one file: settles when the write releases it. */
+export interface FileLock {
+	released: Promise<void>
+	/** `performance.now()` when the write took it: monotonic, so a clock change does not age the lock. */
+	since: number
+}
+
 /** How many full clears a dropped parse stays reusable without being read; a deleted or renamed file's parse is let go after them. */
 const RETAINED_CLEARS = 4
 
@@ -73,8 +80,8 @@ export class ProjectState {
 	readonly contentConfigParses: ParseCache = new Map()
 	/** Parsed entry frontmatter for standalone collection scans; a rescan parses only changed entries. */
 	readonly frontmatterParses: FrontmatterCache = new Map()
-	/** Per-file write locks, by absolute path. A wait for one is bounded: see `acquireFileLock`. */
-	readonly fileLocks = new Map<string, Promise<void>>()
+	/** Per-file write locks, by absolute path. A hold is bounded: see `acquireFileLock`. */
+	readonly fileLocks = new Map<string, FileLock>()
 
 	/**
 	 * Note a changed file: its parse is dropped now and its index entries are refreshed on the
