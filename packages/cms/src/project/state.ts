@@ -2,6 +2,7 @@ import type { FrontmatterCache, ParseCache } from '@nuasite/cms-core'
 import path from 'node:path'
 import type { ImportAliases } from '../source-finder/import-aliases.ts'
 import type { CachedParsedFile, ImageIndexEntry, SearchIndexEntry, SourceLocation } from '../source-finder/types.ts'
+import { InFlight } from './request-scope.ts'
 
 /**
  * A collection's route info: a usable static URL prefix (e.g. '/blog/'), or
@@ -24,9 +25,8 @@ export class ProjectState {
 	readonly parsedFiles = new Map<string, CachedParsedFile>()
 	/** Parses `clear` dropped, by absolute path, with the clear that dropped them. */
 	private readonly earlierParses = new Map<string, { parsed: CachedParsedFile; clearedAt: number }>()
-	private clears = 0
-	/** Parses in flight, so concurrent requests for one file share one parse. */
-	readonly parsing = new Map<string, Promise<CachedParsedFile | null>>()
+	/** Parses in flight, so concurrent lookups of one file share one parse. */
+	readonly parsing = new InFlight<string, CachedParsedFile | null>()
 	/** Directory listings. */
 	readonly directories = new Map<string, string[]>()
 	/** Markdown and data file contents. */
@@ -35,26 +35,45 @@ export class ProjectState {
 	readonly textSearchIndex: SearchIndexEntry[] = []
 	readonly imageSearchIndex: ImageIndexEntry[] = []
 	searchIndexInitialized = false
-	searchIndexBuild: Promise<void> | null = null
-	reindex: Promise<void> | null = null
+	readonly searchIndexBuild = new InFlight<'index', void>()
+	readonly reindex = new InFlight<'index', void>()
 	/** Reverse index normalizedText → locations in collection data files. */
 	collectionTextIndex: Map<string, SourceLocation[]> | null = null
-	collectionTextIndexBuild: Promise<void> | null = null
+	/** Counts the drops of {@link collectionTextIndex}; a build started before one is not kept. */
+	collectionTextIndexDrops = 0
+	readonly collectionTextIndexBuild = new InFlight<'index', void>()
 	/** Per collection directory: declared page URL → file. */
 	readonly declaredUrlIndex = new Map<string, Map<string, string>>()
 	/** translationKey → entries, rebuilt lazily after the text index changes. */
 	translationKeyIndex: Map<string, SearchIndexEntry[]> | null = null
-	/** Files changed since they were last indexed. */
-	readonly dirtyFiles = new Set<string>()
+	/** Files changed since they were last indexed, each with the {@link marks} count of its latest change. */
+	readonly dirtyFiles = new Map<string, number>()
+	/** Files changed since the last full clear, each with the {@link marks} count of its latest change. */
+	readonly changedFiles = new Map<string, number>()
+	/** Counts file changes; an index build compares it to tell which files changed while it read. */
+	marks = 0
+	/** Counts full clears; an index build started before one is not kept. */
+	clears = 0
+
+	/**
+	 * Which version of the file a read made now sees: it changes with each change of the file and each
+	 * full clear. What was read under an older version is not cached, as a newer read may have been.
+	 */
+	fileVersion(absPath: string): string {
+		return `${this.clears}:${this.changedFiles.get(absPath) ?? 0}`
+	}
 	/** Import aliases from the project's tsconfig, read on first use. */
-	importAliases: Promise<ImportAliases> | null = null
+	importAliases: ImportAliases | null = null
+	readonly importAliasesRead = new InFlight<'aliases', ImportAliases>()
+	/** Bumped by a tsconfig change and a full clear: a read of the aliases started before it is not kept. */
+	importAliasesGeneration = 0
 	/** Collections rendered by dynamic page routes. */
 	collectionRoutes: Map<string, CollectionRouteInfo> | null = null
 	/** Content-config parse cache for standalone collection scans. */
 	readonly contentConfigParses: ParseCache = new Map()
 	/** Parsed entry frontmatter for standalone collection scans; a rescan parses only changed entries. */
 	readonly frontmatterParses: FrontmatterCache = new Map()
-	/** Per-file write locks, by absolute path. */
+	/** Per-file write locks, by absolute path. A wait for one is bounded: see `acquireFileLock`. */
 	readonly fileLocks = new Map<string, Promise<void>>()
 
 	/**
@@ -64,10 +83,16 @@ export class ProjectState {
 	 * for `<dir>/<slug>.md` and its parent for `<dir>/<slug>/index.md`, so both are evicted.
 	 */
 	markFileDirty(absPath: string): void {
-		this.dirtyFiles.add(absPath)
+		this.marks++
+		this.dirtyFiles.set(absPath, this.marks)
+		this.changedFiles.set(absPath, this.marks)
 		this.parsedFiles.delete(absPath)
 		this.earlierParses.delete(absPath)
-		if (/^tsconfig.*\.json$/.test(path.basename(absPath))) this.importAliases = null
+		this.markdownFiles.delete(absPath)
+		if (/^tsconfig.*\.json$/.test(path.basename(absPath))) {
+			this.importAliases = null
+			this.importAliasesGeneration++
+		}
 		const fileDir = path.dirname(absPath)
 		this.declaredUrlIndex.delete(fileDir)
 		this.declaredUrlIndex.delete(path.dirname(fileDir))
@@ -75,12 +100,14 @@ export class ProjectState {
 
 	/**
 	 * The parse `clear` dropped for `absPath`, when it was made from `content`: a parse depends on its
-	 * file's content only. Taken out either way, so a parse of other content is not kept.
+	 * file's content only. Taken out when it was made from other content. A match stays, so a parse of
+	 * the same file another request runs beside this one reuses it too.
 	 */
 	takeEarlierParse(absPath: string, content: string): CachedParsedFile | undefined {
 		const earlier = this.earlierParses.get(absPath)
+		if (earlier?.parsed.content === content) return earlier.parsed
 		this.earlierParses.delete(absPath)
-		return earlier?.parsed.content === content ? earlier.parsed : undefined
+		return undefined
 	}
 
 	/** A file that could not be read has no parse to reuse. */
@@ -99,6 +126,7 @@ export class ProjectState {
 		this.directories.clear()
 		this.markdownFiles.clear()
 		this.dirtyFiles.clear()
+		this.changedFiles.clear()
 		this.textSearchIndex.length = 0
 		this.imageSearchIndex.length = 0
 		this.searchIndexInitialized = false
@@ -106,5 +134,6 @@ export class ProjectState {
 		this.translationKeyIndex = null
 		this.declaredUrlIndex.clear()
 		this.importAliases = null
+		this.importAliasesGeneration++
 	}
 }

@@ -177,16 +177,37 @@ export function resolveAndValidatePath(filePath: string): string {
 // ============================================================================
 
 /**
- * Acquire a per-file lock for safe read-modify-write operations.
- * Returns a release function to call when done.
+ * How long a write waits for another write of the same file. A write holds the lock while it may fetch
+ * a remote image (15 s timeout each) and compile the file (under 0.5 s for 230 KB of `.astro`): 60 s
+ * covers several such fetches, and a lock a cut-off request never released fails the wait instead.
  */
-export async function acquireFileLock(filePath: string): Promise<() => void> {
+export const FILE_LOCK_WAIT_MS = 60_000
+
+/** Another write held the file's lock for longer than the wait allows; the file was not touched. */
+export class FileLockTimeoutError extends Error {
+	constructor(filePath: string, waitMs: number) {
+		super(
+			`Another write to ${filePath} has held it for over ${
+				waitMs / 1000
+			} s; nothing was changed. If that write was cut off, the file stays locked until the editor restarts`,
+		)
+		this.name = 'FileLockTimeoutError'
+	}
+}
+
+/**
+ * Acquire a per-file lock for safe read-modify-write operations.
+ * Returns a release function to call when done. Rejects with {@link FileLockTimeoutError} when
+ * the lock is still held after `waitMs`: a request cut off while it held the lock never releases it.
+ */
+export async function acquireFileLock(filePath: string, waitMs = FILE_LOCK_WAIT_MS): Promise<() => void> {
 	const fileLocks = currentProjectContext().state.fileLocks
 	const key = path.resolve(filePath)
+	const deadline = Date.now() + waitMs
 
 	// Wait for any existing lock on this file
-	while (fileLocks.has(key)) {
-		await fileLocks.get(key)
+	for (let held = fileLocks.get(key); held; held = fileLocks.get(key)) {
+		if (!await settlesWithin(held, deadline - Date.now())) throw new FileLockTimeoutError(filePath, waitMs)
 	}
 
 	let release!: () => void
@@ -198,6 +219,20 @@ export async function acquireFileLock(filePath: string): Promise<() => void> {
 	return () => {
 		fileLocks.delete(key)
 		release()
+	}
+}
+
+/** Whether `promise` settles within `ms`; the timer is cleared as soon as it does. */
+async function settlesWithin(promise: Promise<void>, ms: number): Promise<boolean> {
+	if (ms <= 0) return false
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const timedOut = new Promise<false>(resolve => {
+		timer = setTimeout(() => resolve(false), ms)
+	})
+	try {
+		return await Promise.race([promise.then(() => true), timedOut])
+	} finally {
+		clearTimeout(timer)
 	}
 }
 

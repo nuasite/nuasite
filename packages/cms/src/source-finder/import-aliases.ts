@@ -46,10 +46,16 @@ function matchAlias(alias: PathAlias, source: string): string | undefined {
 	return source.slice(alias.prefix.length, source.length - alias.suffix.length)
 }
 
-function projectImportAliases(): Promise<ImportAliases> {
+async function projectImportAliases(): Promise<ImportAliases> {
 	const state = currentProjectContext().state
-	state.importAliases ??= readImportAliases(path.join(getProjectRoot(), 'tsconfig.json'))
-	return state.importAliases
+	if (state.importAliases) return state.importAliases
+	return state.importAliasesRead.join('aliases', async () => {
+		const generation = state.importAliasesGeneration
+		const aliases = await readImportAliases(path.join(getProjectRoot(), 'tsconfig.json'))
+		// Only a settled read is kept: a pending one a cut-off request left behind would never settle.
+		if (generation === state.importAliasesGeneration) state.importAliases = aliases
+		return aliases
+	})
 }
 
 /** The `paths` and `baseUrl` a config ends up with, before `paths` targets are resolved. */

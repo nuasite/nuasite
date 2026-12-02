@@ -68,7 +68,9 @@ export function getCollectionTextIndex(): Map<string, SourceLocation[]> | null {
 }
 
 export function setCollectionTextIndex(index: Map<string, SourceLocation[]> | null): void {
-	state().collectionTextIndex = index
+	const current = state()
+	current.collectionTextIndex = index
+	if (index === null) current.collectionTextIndexDrops++
 }
 
 export function getDeclaredUrlIndexCache(): Map<string, Map<string, string>> {
@@ -88,12 +90,9 @@ export function markFileDirty(absPath: string): void {
 	state().markFileDirty(absPath)
 }
 
-export function getDirtyFiles(): Set<string> {
+/** Each dirty file, with the count of file changes at its latest change. */
+export function getDirtyFiles(): Map<string, number> {
 	return state().dirtyFiles
-}
-
-export function clearDirtyFiles(): void {
-	state().dirtyFiles.clear()
 }
 
 /**
@@ -104,6 +103,14 @@ export function removeFileFromIndexes(relFile: string): void {
 	const current = state()
 	filterInPlace(current.textSearchIndex, (e) => e.file !== relFile)
 	filterInPlace(current.imageSearchIndex, (e) => e.file !== relFile)
+	current.translationKeyIndex = null
+}
+
+/** Empty the search indexes in place, before a full build fills them. */
+export function removeAllFromIndexes(): void {
+	const current = state()
+	current.textSearchIndex.length = 0
+	current.imageSearchIndex.length = 0
 	current.translationKeyIndex = null
 }
 

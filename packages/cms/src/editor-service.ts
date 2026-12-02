@@ -16,6 +16,7 @@ import type { ManifestWriter } from './manifest-writer.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
 import { currentProjectContext, type ProjectContext, projectFiles, runInProjectContext } from './project/context.ts'
 import { runYieldingToHost } from './project/host-yield.ts'
+import { InFlight } from './project/request-scope.ts'
 import type { CollectionRouteInfo } from './project/state.ts'
 import {
 	buildCollectionTextIndex,
@@ -81,16 +82,18 @@ export class EditorService {
 	private componentDefinitions: Record<string, ComponentDefinition>
 	private readonly api: EditorServiceOptions['api']
 	/**
-	 * Source resolution still running per page. A manifest request waits for it, so the editor
-	 * never receives entries without `sourcePath`, which it would treat as locked.
+	 * Per page, the source resolution of its latest render, until a run of it settles. A manifest
+	 * request waits for it, so the editor never receives entries without `sourcePath`, which it would
+	 * treat as locked.
 	 */
-	private readonly pendingPhase2 = new Map<string, Promise<void>>()
-	/** Source resolution of pages processed with `sourcesOnDemand`, not started until something reads the page's manifest. */
-	private readonly deferredPhase2 = new Map<string, () => Promise<void>>()
-	/** Resolutions from {@link deferredPhase2} that a request has started and that are still running. */
-	private readonly startedOnDemand = new Set<Promise<void>>()
+	private readonly unresolved = new Map<string, UnresolvedPage>()
+	/**
+	 * Resolutions in flight. A request joins only one it started itself and runs the resolution again
+	 * otherwise: one another request started may never settle when that request was cut off.
+	 */
+	private readonly resolving = new InFlight<UnresolvedPage, void>()
 	/** On-demand source searches in flight, by page and entry, so repeated clicks share one search. */
-	private readonly pendingEntrySearch = new Map<string, Promise<void>>()
+	private readonly pendingEntrySearch = new InFlight<string, void>()
 	/** Entries a search found no source for; a new render of the page brings new entry objects. */
 	private readonly unlocatable = new WeakSet<ManifestEntry>()
 
@@ -122,14 +125,11 @@ export class EditorService {
 		return runInProjectContext(this.context, async () => {
 			const { html: markedHtml, ...sources } = await markHtml(html, pagePath, this.config, this.manifestWriter)
 			this.manifestWriter.addPage(pagePath, sources.entries, sources.components, sources.collection, sources.seo)
-			this.deferredPhase2.delete(pagePath)
-			if (options.sourcesOnDemand) {
-				this.deferPhase2(pagePath, sources)
-				return markedHtml
-			}
+			const page = this.recordUnresolved(pagePath, sources, options.sourcesOnDemand === true)
+			if (page.onDemand) return markedHtml
 			const resolveSources = () => this.resolveSources(pagePath, sources)
 			// Yielding only when the host keeps the work alive: a host that does not may drop a timer once its request ends.
-			const phase2 = this.trackPhase2(pagePath, waitUntil ? runYieldingToHost(resolveSources) : resolveSources())
+			const phase2 = this.startResolution(pagePath, page, () => waitUntil ? runYieldingToHost(resolveSources) : resolveSources())
 			// After the work is recorded: the manifest waits for it even if `waitUntil` throws.
 			waitUntil?.(phase2)
 			return markedHtml
@@ -149,37 +149,40 @@ export class EditorService {
 		)
 	}
 
-	/** Records the resolution for later; a method of its own, so the closure holds neither the input nor the marked HTML. */
-	private deferPhase2(pagePath: string, sources: SourceResolutionInput): void {
-		this.deferredPhase2.set(pagePath, () =>
-			runInProjectContext(this.context, () =>
-				// The request that starts it waits for it, so it may yield: that request keeps it alive.
-				runYieldingToHost(async () => {
-					// As the page render does: files invalidated since then are indexed again before the lookup.
-					await reindexDirtyFiles()
-					await this.resolveSources(pagePath, sources)
-				})))
-	}
-
-	private trackPhase2(pagePath: string, phase2: Promise<void>): Promise<void> {
-		this.pendingPhase2.set(pagePath, phase2)
-		const forget = () => {
-			if (this.pendingPhase2.get(pagePath) === phase2) this.pendingPhase2.delete(pagePath)
+	/** Records the resolution of the page's latest render; a method of its own, so the closure holds neither the input nor the marked HTML. */
+	private recordUnresolved(pagePath: string, sources: SourceResolutionInput, onDemand: boolean): UnresolvedPage {
+		const page: UnresolvedPage = {
+			onDemand,
+			resolve: () =>
+				runInProjectContext(this.context, () =>
+					// The request that starts it waits for it, so it may yield: that request keeps it alive.
+					runYieldingToHost(async () => {
+						// As the page render does: files invalidated since then are indexed again before the lookup.
+						await reindexDirtyFiles()
+						await this.resolveSources(pagePath, sources)
+					})),
 		}
-		phase2.then(forget, forget)
-		return phase2
+		this.unresolved.set(pagePath, page)
+		return page
 	}
 
-	/** The page's source resolution in flight, started first if it was left for on demand. */
+	/** The resolution of `page` this request has in flight, or `start()`; the first run to settle, failed or not, resolves the page. */
+	private startResolution(pagePath: string, page: UnresolvedPage, start: () => Promise<void>): Promise<void> {
+		return this.resolving.join(page, () => {
+			const work = start()
+			const settled = () => {
+				if (this.unresolved.get(pagePath) === page) this.unresolved.delete(pagePath)
+			}
+			work.then(settled, settled)
+			return work
+		})
+	}
+
+	/** The page's source resolution, until one settles: the one this request runs, started when there is none. */
 	private phase2Of(pagePath: string): Promise<void> | undefined {
-		const deferred = this.deferredPhase2.get(pagePath)
-		if (deferred === undefined) return this.pendingPhase2.get(pagePath)
-		this.deferredPhase2.delete(pagePath)
-		const phase2 = this.trackPhase2(pagePath, deferred())
-		this.startedOnDemand.add(phase2)
-		const forget = () => this.startedOnDemand.delete(phase2)
-		phase2.then(forget, forget)
-		return phase2
+		const page = this.unresolved.get(pagePath)
+		if (page === undefined) return undefined
+		return this.startResolution(pagePath, page, page.resolve)
 	}
 
 	/**
@@ -211,17 +214,10 @@ export class EditorService {
 	}
 
 	private async locateEntry(pagePath: string, entryId: string): Promise<void> {
-		const key = `${pagePath}\0${entryId}`
-		let search = this.pendingEntrySearch.get(key)
-		if (!search) {
-			const started = runInProjectContext(this.context, () => locateTextOnDemand(pagePath, entryId, this.manifestWriter, this.unlocatable))
-			search = started
-			this.pendingEntrySearch.set(key, started)
-			const forget = () => {
-				if (this.pendingEntrySearch.get(key) === started) this.pendingEntrySearch.delete(key)
-			}
-			started.then(forget, forget)
-		}
+		const search = this.pendingEntrySearch.join(
+			`${pagePath}\0${entryId}`,
+			() => runInProjectContext(this.context, () => locateTextOnDemand(pagePath, entryId, this.manifestWriter, this.unlocatable)),
+		)
 		try {
 			await search
 		} catch (error) {
@@ -269,13 +265,21 @@ export class EditorService {
 		const api = this.api
 		if (!api) return undefined
 		return runInProjectContext(this.context, async () => {
-			// The handlers read page manifests: sources left for on demand, deferred or already started, are resolved first.
-			for (const pagePath of [...this.deferredPhase2.keys()]) this.phase2Of(pagePath)
+			// The handlers read page manifests: sources left for on demand, not started or started by any request, are resolved first.
+			const onDemand = [...this.unresolved].filter(([, page]) => page.onDemand).map(([pagePath]) => this.phase2Of(pagePath))
 			// A failed resolution leaves the manifest partial, as the manifest request serves it.
-			await Promise.allSettled(this.startedOnDemand)
+			await Promise.allSettled(onDemand)
 			return handleCmsApiRequest(route, request, { ...api, manifestWriter: this.manifestWriter, projectRoot: this.context.root })
 		})
 	}
+}
+
+/** The source resolution of one render of a page. */
+interface UnresolvedPage {
+	/** Processed with `sourcesOnDemand`: nothing resolves it until a request needs its manifest. */
+	onDemand: boolean
+	/** Runs the resolution, as a request that waits for it does. */
+	resolve: () => Promise<void>
 }
 
 /** What the source resolution of a page reads from its marked render: all of it but the HTML. */
@@ -481,6 +485,9 @@ export async function enhanceManifestInBackground(
 		const page = pageSources(pageFiles, components)
 		const enhanced = await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page)
 
+		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
+		const recorded = manifestWriter.getPageManifest(pagePath)
+		if (recorded && recorded.entries !== entries) return
 		// Text the snippet pass left without a source is searched for only when the editor asks
 		// (locateTextOnDemand): that search walks every source file, which a page with many such
 		// entries cannot pay on each load.
