@@ -235,6 +235,19 @@ describe('file lock', () => {
 		;(await next)()
 	})
 
+	test('every write waiting for an abandoned lock fails, and the next write gets the lock', async () => {
+		const { context } = project()
+		await runInProjectContext(context, () => acquireFileLock(FILE))
+
+		const waiting = [1, 2, 3].map(() => runInProjectContext(context, () => acquireFileLock(FILE, 20)))
+		const outcomes = await Promise.allSettled(waiting)
+		expect(outcomes.map(outcome => outcome.status === 'rejected' && outcome.reason instanceof FileLockTimeoutError)).toEqual([true, true, true])
+
+		const next = runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		expect(await settlesWithinASecond(next)).toBe(true)
+		;(await next)()
+	})
+
 	test('a live write keeps its lock within the bound: a write waiting for it gets it only once it is released', async () => {
 		const { context } = project()
 		const release = await runInProjectContext(context, () => acquireFileLock(FILE))

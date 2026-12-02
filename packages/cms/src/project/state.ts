@@ -16,7 +16,7 @@ export type CollectionRouteInfo = string | true
 /** A write's hold on one file: settles when the write releases it. */
 export interface FileLock {
 	released: Promise<void>
-	/** `Date.now()` when the write took it. */
+	/** `performance.now()` when the write took it: monotonic, so a clock change does not age the lock. */
 	since: number
 }
 
@@ -80,7 +80,7 @@ export class ProjectState {
 	readonly contentConfigParses: ParseCache = new Map()
 	/** Parsed entry frontmatter for standalone collection scans; a rescan parses only changed entries. */
 	readonly frontmatterParses: FrontmatterCache = new Map()
-	/** Per-file write locks, by absolute path. A wait for one is bounded: see `acquireFileLock`. */
+	/** Per-file write locks, by absolute path. A hold is bounded: see `acquireFileLock`. */
 	readonly fileLocks = new Map<string, FileLock>()
 
 	/**

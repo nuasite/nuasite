@@ -202,7 +202,7 @@ export async function acquireFileLock(filePath: string, waitMs = FILE_LOCK_WAIT_
 	const key = path.resolve(filePath)
 
 	for (let held = fileLocks.get(key); held; held = fileLocks.get(key)) {
-		if (await settlesWithin(held.released, held.since + waitMs - Date.now())) continue
+		if (await settlesWithin(held.released, held.since + waitMs - performance.now())) continue
 		if (fileLocks.get(key) === held) fileLocks.delete(key)
 		throw new FileLockTimeoutError(filePath, waitMs)
 	}
@@ -212,7 +212,7 @@ export async function acquireFileLock(filePath: string, waitMs = FILE_LOCK_WAIT_
 		released: new Promise<void>((resolve) => {
 			release = resolve
 		}),
-		since: Date.now(),
+		since: performance.now(),
 	}
 	fileLocks.set(key, lock)
 
