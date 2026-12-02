@@ -186,7 +186,11 @@ export const FILE_LOCK_WAIT_MS = 60_000
 /** Another write held the file's lock for longer than the wait allows; the file was not touched. */
 export class FileLockTimeoutError extends Error {
 	constructor(filePath: string, waitMs: number) {
-		super(`Another write to ${filePath} has not finished within ${waitMs / 1000} s; nothing was changed, try again`)
+		super(
+			`Another write to ${filePath} has held it for over ${
+				waitMs / 1000
+			} s; nothing was changed. If that write was cut off, the file stays locked until the editor restarts`,
+		)
 		this.name = 'FileLockTimeoutError'
 	}
 }

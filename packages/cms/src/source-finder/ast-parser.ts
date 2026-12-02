@@ -92,16 +92,21 @@ async function parseAndCacheFile(
 	filePath: string,
 	cache: Map<string, CachedParsedFile>,
 ): Promise<CachedParsedFile | null> {
+	const state = currentProjectContext().state
+	const markAtRead = state.changedFiles.get(filePath)
+	const clearsAtRead = state.clears
+	/** Cached only when the file has not changed since it was read: a late parse of older content must not replace a newer one. */
+	const keep = (entry: CachedParsedFile): CachedParsedFile => {
+		if (state.changedFiles.get(filePath) === markAtRead && state.clears === clearsAtRead) cache.set(filePath, entry)
+		return entry
+	}
 	try {
 		const content = await projectFiles().readFile(filePath)
 		// A parse of the same content that another request finished while this one read.
 		const settled = cache.get(filePath)
 		if (settled?.content === content) return settled
-		const earlier = currentProjectContext().state.takeEarlierParse(filePath, content)
-		if (earlier) {
-			cache.set(filePath, earlier)
-			return earlier
-		}
+		const earlier = state.takeEarlierParse(filePath, content)
+		if (earlier) return keep(earlier)
 		const lines = content.split('\n')
 
 		// Only parse .astro files with AST
@@ -118,8 +123,7 @@ async function parseAndCacheFile(
 				propAliases: new Map(),
 				imports: [],
 			}
-			cache.set(filePath, entry)
-			return entry
+			return keep(entry)
 		}
 
 		const { ast, frontmatterContent, frontmatterStartLine } = await parseAstroFile(content)
@@ -147,10 +151,9 @@ async function parseAndCacheFile(
 			imports,
 		}
 
-		cache.set(filePath, entry)
-		return entry
+		return keep(entry)
 	} catch {
-		currentProjectContext().state.forgetEarlierParse(filePath)
+		state.forgetEarlierParse(filePath)
 		return null
 	}
 }

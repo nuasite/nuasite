@@ -485,6 +485,9 @@ export async function enhanceManifestInBackground(
 		const page = pageSources(pageFiles, components)
 		const enhanced = await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page)
 
+		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
+		const recorded = manifestWriter.getPageManifest(pagePath)
+		if (recorded && recorded.entries !== entries) return
 		// Text the snippet pass left without a source is searched for only when the editor asks
 		// (locateTextOnDemand): that search walks every source file, which a page with many such
 		// entries cannot pay on each load.

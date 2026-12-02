@@ -46,7 +46,9 @@ function holdNextRead(fs: MemoryFileSystem, match: string): { hit: Promise<void>
 		if (!armed || !path.includes(match)) return readFile(path)
 		armed = false
 		hit()
-		return released.then(() => readFile(path))
+		// Read now, answered late: a slow read returns the content as it was when it was made.
+		const content = readFile(path)
+		return released.then(() => content)
 	}
 	return { hit: started, release }
 }
@@ -127,6 +129,27 @@ describe('search index after a request the runtime cut off', () => {
 		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
 	})
 
+	test('a reindex that read a file before a newer change does not index it over the reindex that read the change', async () => {
+		const { fs, context } = project()
+		await runInProjectContext(context, initializeSearchIndex)
+		const card = `${ROOT}/src/components/Card.astro`
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'Second title'))
+		runInProjectContext(context, () => markFileDirty(card))
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		const slow = inRequest(context, reindexDirtyFiles)
+		await held.hit
+
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'Third title'))
+		runInProjectContext(context, () => markFileDirty(card))
+		await inRequest(context, reindexDirtyFiles)
+		held.release()
+		await slow
+
+		expect(textEntries(context, 'src/components/Card.astro', 'third title')).toBe(1)
+		expect(textEntries(context, 'src/components/Card.astro', 'second title')).toBe(0)
+		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
+	})
+
 	test('a file that changed while a build read is indexed again by the next reindex', async () => {
 		const { fs, context } = project()
 		const card = `${ROOT}/src/components/Card.astro`
@@ -180,7 +203,9 @@ describe('file lock', () => {
 
 		const waited = runInProjectContext(context, () => acquireFileLock(FILE, 20))
 		await expect(waited).rejects.toBeInstanceOf(FileLockTimeoutError)
-		await expect(waited).rejects.toThrow(`Another write to ${FILE} has not finished within 0.02 s; nothing was changed, try again`)
+		await expect(waited).rejects.toThrow(
+			`Another write to ${FILE} has held it for over 0.02 s; nothing was changed. If that write was cut off, the file stays locked until the editor restarts`,
+		)
 
 		// Still held: a second wait fails the same way.
 		await expect(runInProjectContext(context, () => acquireFileLock(FILE, 20))).rejects.toBeInstanceOf(FileLockTimeoutError)

@@ -29,6 +29,9 @@ export async function buildCollectionTextIndex(
 async function doBuildCollectionTextIndex(
 	collections: Record<string, CollectionDefinition>,
 ): Promise<void> {
+	const state = currentProjectContext().state
+	const marksAtStart = state.marks
+	const clearsAtStart = state.clears
 	const index = new Map<string, SourceLocation[]>()
 
 	for (const def of Object.values(collections)) {
@@ -59,6 +62,8 @@ async function doBuildCollectionTextIndex(
 		})
 	}
 
+	// A file changed while this build read: it may hold older content, so the next use builds again.
+	if (state.marks !== marksAtStart || state.clears !== clearsAtStart) return
 	setCollectionTextIndex(index)
 }
 

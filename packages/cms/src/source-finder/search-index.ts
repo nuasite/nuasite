@@ -159,17 +159,18 @@ async function doReindexDirtyFiles(): Promise<void> {
 	getMarkdownFileCache().clear()
 	setCollectionTextIndex(null)
 
+	const state = currentProjectContext().state
 	for (const [absPath, mark] of dirty) {
 		const relFile = path.relative(projectRoot, absPath)
 		const index = await readForReindex(absPath)
+		// Changed again since this read: a reindex that read the newer content indexes it, not this older one.
+		if (state.changedFiles.get(absPath) !== mark) continue
 		// The file's entries are replaced only once it is read, with no turn of the event loop between:
 		// a reindex beside this one, or one cut off, never leaves the file half indexed or indexed twice.
 		removeFileFromIndexes(relFile)
 		index?.(relFile)
-		// A file stays dirty until it is indexed, so one a cut-off reindex never reached is indexed by the
-		// next; and one changed again since it was read stays dirty.
-		const dirtyFiles = getDirtyFiles()
-		if (dirtyFiles.get(absPath) === mark) dirtyFiles.delete(absPath)
+		// A file stays dirty until it is indexed, so one a cut-off reindex never reached is indexed by the next.
+		getDirtyFiles().delete(absPath)
 	}
 }
 

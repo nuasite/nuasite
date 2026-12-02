@@ -765,6 +765,34 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		expect(entryWithText(body, 'Card title').sourcePath).toBe('/project/src/components/Card.astro')
 	})
 
+	test('a resolution of an older render that ends late leaves the manifest of the newer render', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		const readFile = fs.readFile
+		let release!: () => void
+		const released = new Promise<void>(resolve => {
+			release = resolve
+		})
+		let held = false
+		fs.readFile = path => {
+			if (held || !path.includes('src/components/Card.astro')) return readFile(path)
+			held = true
+			const content = readFile(path)
+			return released.then(() => content)
+		}
+		const older: Promise<unknown>[] = []
+		await host.processPage('/', renderedPage('/project'), { waitUntil: work => older.push(work) })
+		await host.processPage('/', renderedPage('/project', 'Hello again'))
+		const { body: newer } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(entryWithText(newer, 'Hello again').sourcePath).toBe('/project/src/pages/index.astro')
+
+		release()
+		await Promise.all(older)
+		const { body: after } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(Object.values(after.entries).map(entry => entry.text)).toContain('Hello again')
+		expect(Object.values(after.entries).map(entry => entry.text)).not.toContain('Hello world')
+	})
+
 	test('a read of the editor locale the cut-off request started does not hold the next page', async () => {
 		const fs = project()
 		await fs.writeFile('astro.config.mjs', "export default { integrations: [nua({ cms: { locale: 'cs' } })] }\n")
