@@ -85,7 +85,9 @@ export async function getCachedParsedFile(filePath: string): Promise<CachedParse
 	const cached = cache.get(filePath)
 	if (cached) return cached
 
-	return currentProjectContext().state.parsing.join(filePath, () => parseAndCacheFile(filePath, cache))
+	// Keyed by the file's version too: a lookup after a change never joins a parse of the older content.
+	const state = currentProjectContext().state
+	return state.parsing.join(`${filePath}\0${state.fileVersion(filePath)}`, () => parseAndCacheFile(filePath, cache))
 }
 
 async function parseAndCacheFile(
@@ -93,11 +95,10 @@ async function parseAndCacheFile(
 	cache: Map<string, CachedParsedFile>,
 ): Promise<CachedParsedFile | null> {
 	const state = currentProjectContext().state
-	const markAtRead = state.changedFiles.get(filePath)
-	const clearsAtRead = state.clears
+	const versionAtRead = state.fileVersion(filePath)
 	/** Cached only when the file has not changed since it was read: a late parse of older content must not replace a newer one. */
 	const keep = (entry: CachedParsedFile): CachedParsedFile => {
-		if (state.changedFiles.get(filePath) === markAtRead && state.clears === clearsAtRead) cache.set(filePath, entry)
+		if (state.fileVersion(filePath) === versionAtRead) cache.set(filePath, entry)
 		return entry
 	}
 	try {

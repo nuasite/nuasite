@@ -30,7 +30,7 @@ async function doBuildCollectionTextIndex(
 	collections: Record<string, CollectionDefinition>,
 ): Promise<void> {
 	const state = currentProjectContext().state
-	const marksAtStart = state.marks
+	const dropsAtStart = state.collectionTextIndexDrops
 	const clearsAtStart = state.clears
 	const index = new Map<string, SourceLocation[]>()
 
@@ -62,8 +62,9 @@ async function doBuildCollectionTextIndex(
 		})
 	}
 
-	// A file changed while this build read: it may hold older content, so the next use builds again.
-	if (state.marks !== marksAtStart || state.clears !== clearsAtStart) return
+	// A reindex or a full clear dropped the index while this build read: what it read may be older, so the next use builds again.
+	// A change without one is left to the reindex that follows it, which drops the index.
+	if (state.collectionTextIndexDrops !== dropsAtStart || state.clears !== clearsAtStart) return
 	setCollectionTextIndex(index)
 }
 
@@ -203,11 +204,14 @@ async function getCachedMarkdownFile(filePath: string): Promise<{ content: strin
 	const cached = cache.get(filePath)
 	if (cached) return cached
 
+	const state = currentProjectContext().state
+	const versionAtRead = state.fileVersion(filePath)
 	try {
 		const content = await projectFiles().readFile(filePath)
 		const lines = content.split('\n')
 		const entry = { content, lines }
-		cache.set(filePath, entry)
+		// Not cached when the file changed since the read: a newer read may have been cached.
+		if (state.fileVersion(filePath) === versionAtRead) cache.set(filePath, entry)
 		return entry
 	} catch {
 		return null

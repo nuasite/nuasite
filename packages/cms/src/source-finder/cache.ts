@@ -68,7 +68,9 @@ export function getCollectionTextIndex(): Map<string, SourceLocation[]> | null {
 }
 
 export function setCollectionTextIndex(index: Map<string, SourceLocation[]> | null): void {
-	state().collectionTextIndex = index
+	const current = state()
+	current.collectionTextIndex = index
+	if (index === null) current.collectionTextIndexDrops++
 }
 
 export function getDeclaredUrlIndexCache(): Map<string, Map<string, string>> {

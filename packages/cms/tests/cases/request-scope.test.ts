@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { createProjectContext, type ProjectContext, runInProjectContext } from '../../src/project/context.ts'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import { InFlight, runInRequestScope } from '../../src/project/request-scope.ts'
+import { getCachedParsedFile } from '../../src/source-finder/ast-parser.ts'
 import { getDirtyFiles, getTextSearchIndex, markFileDirty } from '../../src/source-finder/cache.ts'
 import { aliasedImportCandidates } from '../../src/source-finder/import-aliases.ts'
 import { initializeSearchIndex, reindexDirtyFiles } from '../../src/source-finder/search-index.ts'
@@ -147,6 +148,29 @@ describe('search index after a request the runtime cut off', () => {
 
 		expect(textEntries(context, 'src/components/Card.astro', 'third title')).toBe(1)
 		expect(textEntries(context, 'src/components/Card.astro', 'second title')).toBe(0)
+		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
+		// Nor does its late parse replace the newer one in the parse cache.
+		expect((await runInProjectContext(context, () => getCachedParsedFile(card)))?.content).toContain('Third title')
+	})
+
+	test('a reindex does not join a parse of the older content that a lookup started before the change', async () => {
+		const { fs, context } = project()
+		await runInProjectContext(context, initializeSearchIndex)
+		const card = `${ROOT}/src/components/Card.astro`
+		// Its parse is dropped, so the lookup reads the file.
+		runInProjectContext(context, () => markFileDirty(card))
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		const lookup = runInProjectContext(context, () => getCachedParsedFile(card))
+		await held.hit
+
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'New title'))
+		runInProjectContext(context, () => markFileDirty(card))
+		const reindex = runInProjectContext(context, reindexDirtyFiles)
+		held.release()
+		await Promise.all([lookup, reindex])
+
+		expect(textEntries(context, 'src/components/Card.astro', 'new title')).toBe(1)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
 		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
 	})
 

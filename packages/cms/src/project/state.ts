@@ -39,6 +39,8 @@ export class ProjectState {
 	readonly reindex = new InFlight<'index', void>()
 	/** Reverse index normalizedText → locations in collection data files. */
 	collectionTextIndex: Map<string, SourceLocation[]> | null = null
+	/** Counts the drops of {@link collectionTextIndex}; a build started before one is not kept. */
+	collectionTextIndexDrops = 0
 	readonly collectionTextIndexBuild = new InFlight<'index', void>()
 	/** Per collection directory: declared page URL → file. */
 	readonly declaredUrlIndex = new Map<string, Map<string, string>>()
@@ -52,6 +54,14 @@ export class ProjectState {
 	marks = 0
 	/** Counts full clears; an index build started before one is not kept. */
 	clears = 0
+
+	/**
+	 * Which version of the file a read made now sees: it changes with each change of the file and each
+	 * full clear. What was read under an older version is not cached, as a newer read may have been.
+	 */
+	fileVersion(absPath: string): string {
+		return `${this.clears}:${this.changedFiles.get(absPath) ?? 0}`
+	}
 	/** Import aliases from the project's tsconfig, read on first use. */
 	importAliases: ImportAliases | null = null
 	readonly importAliasesRead = new InFlight<'aliases', ImportAliases>()
@@ -78,6 +88,7 @@ export class ProjectState {
 		this.changedFiles.set(absPath, this.marks)
 		this.parsedFiles.delete(absPath)
 		this.earlierParses.delete(absPath)
+		this.markdownFiles.delete(absPath)
 		if (/^tsconfig.*\.json$/.test(path.basename(absPath))) {
 			this.importAliases = null
 			this.importAliasesGeneration++
