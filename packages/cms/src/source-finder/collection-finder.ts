@@ -23,15 +23,7 @@ export async function buildCollectionTextIndex(
 	collections: Record<string, CollectionDefinition>,
 ): Promise<void> {
 	if (getCollectionTextIndex()) return
-	const state = currentProjectContext().state
-	if (state.collectionTextIndexBuild) return state.collectionTextIndexBuild
-	const build = doBuildCollectionTextIndex(collections)
-	state.collectionTextIndexBuild = build
-	try {
-		await build
-	} finally {
-		state.collectionTextIndexBuild = null
-	}
+	await currentProjectContext().state.collectionTextIndexBuild.join('index', () => doBuildCollectionTextIndex(collections))
 }
 
 async function doBuildCollectionTextIndex(

@@ -385,7 +385,8 @@ describe('createEditorHost', () => {
 		await host.processPage('/', renderedPage('/project').replace('Card title', 'New title'))
 		const { body: manifest } = await fetchJson<PageManifest>(host, '/index.json')
 
-		expect(parsed).toEqual([card])
+		// The manifest request resolves the page itself beside the page's own resolution, so a file may be parsed twice.
+		expect([...new Set(parsed)]).toEqual([card])
 		const cardHeading = entryWithText(manifest, 'New title')
 		expect([cardHeading.sourcePath, cardHeading.sourceLine]).toEqual(['/project/src/components/Card.astro', 2])
 		expect(entryWithText(manifest, 'Hello world').sourcePath).toBe('/project/src/pages/index.astro')
@@ -414,7 +415,7 @@ describe('createEditorHost', () => {
 		for (let i = 0; i < 5; i++) host.invalidate()
 		await host.processPage('/', renderedPage('/project'))
 		await fetchJson<PageManifest>(host, '/index.json')
-		expect(parsed.toSorted()).toEqual([CARD, PAGE].toSorted())
+		expect([...new Set(parsed)].toSorted()).toEqual([CARD, PAGE].toSorted())
 	})
 
 	test('a file that could not be read is parsed again when it is back', async () => {
@@ -526,14 +527,16 @@ describe('createEditorHost source resolution after a page', () => {
 		expect(entryWithText(body, 'Post number 0').sourcePath).toBe('src/content/posts/post-0.md')
 	})
 
-	test('without waitUntil, the resolution does not pause and the manifest waits for it', async () => {
+	test('without waitUntil, the resolution does not pause, and the manifest serves the resolved sources', async () => {
 		const host = await hostOver(projectWithPosts(120))
 		using yields = countYields()
 		await host.processPage('/', POSTS_PAGE)
+		// A turn of the event loop that is not a timer: a resolution that paused would have set one by now.
+		await new Promise(resolve => setImmediate(resolve))
+		expect(yields.count()).toBe(0)
 
 		const { body } = await fetchJson<PageManifest>(host, '/index.json')
 		expect(entryWithText(body, 'Post number 0').sourcePath).toBe('src/content/posts/post-0.md')
-		expect(yields.count()).toBe(0)
 	})
 
 	test('without sourcesOnDemand, the resolution starts after the page before any request', async () => {
@@ -676,6 +679,105 @@ const FAQ_PAGE = `<html><head>
 <title data-astro-source-file="src/layouts/BaseLayout.astro" data-astro-source-loc="4:13">Questions</title>
 <meta name="description" content="Shared description" data-astro-source-file="src/layouts/BaseLayout.astro" data-astro-source-loc="4:35">
 </head><body><h1 data-astro-source-file="src/pages/faq.astro" data-astro-source-loc="4:65">Questions</h1></body></html>`
+
+/**
+ * The next read of a path that includes `match` never settles, as a read of a request the runtime cut off
+ * (workerd drops the pending I/O of such a request). `hit` resolves once that read has started.
+ */
+function cutOffNextRead(fs: MemoryFileSystem, match: string): { hit: Promise<void> } {
+	const readFile = fs.readFile
+	let armed = true
+	let hit!: () => void
+	const started = new Promise<void>(resolve => {
+		hit = resolve
+	})
+	fs.readFile = path => {
+		if (!armed || !path.includes(match)) return readFile(path)
+		armed = false
+		hit()
+		return new Promise<string>(() => {})
+	}
+	return { hit: started }
+}
+
+/** Whether `work` settles within a second: a request left waiting on a cut-off one never does. */
+function settlesWithinASecond(work: Promise<unknown>): Promise<boolean> {
+	return Promise.race([
+		work.then(() => true, () => true),
+		new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1000)),
+	])
+}
+
+describe('createEditorHost after a request the runtime cut off', () => {
+	test('a definitions load the cut-off request started does not hold the next request, which loads the definitions itself', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		await fs.writeFile('src/components/Other.astro', CARD)
+		host.invalidate(['src/components/Other.astro'])
+		const cut = cutOffNextRead(fs, 'src/components/')
+		void host.processPage('/', renderedPage('/project'))
+		await cut.hit
+
+		expect(await settlesWithinASecond(host.processPage('/', renderedPage('/project')))).toBe(true)
+		const { body } = await fetchJson<{ componentDefinitions: Record<string, unknown> }>(host, '/cms-manifest.json')
+		expect(Object.keys(body.componentDefinitions).sort()).toEqual(['Card', 'Other'])
+	})
+
+	test('a parse the cut-off request started does not hold the next request, without any change to the files', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		const cut = cutOffNextRead(fs, 'src/pages/index.astro')
+		void host.processPage('/', renderedPage('/project'))
+		await cut.hit
+
+		expect(await settlesWithinASecond(host.processPage('/', renderedPage('/project')))).toBe(true)
+		const { body } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(entryWithText(body, 'Hello world').sourcePath).toBe('/project/src/pages/index.astro')
+	})
+
+	test('a reindex the cut-off request started does not hold the next request, and the changed file is still indexed', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		await host.processPage('/', renderedPage('/project'))
+		await fetchJson<PageManifest>(host, '/index.json')
+		await fs.writeFile('src/pages/index.astro', PAGE.replace('Hello world', 'Hello again'))
+		host.invalidate(['src/pages/index.astro'])
+		const cut = cutOffNextRead(fs, 'src/pages/index.astro')
+		void host.processPage('/', renderedPage('/project', 'Hello again'))
+		await cut.hit
+
+		expect(await settlesWithinASecond(host.processPage('/', renderedPage('/project', 'Hello again')))).toBe(true)
+		const { body } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(entryWithText(body, 'Hello again').sourcePath).toBe('/project/src/pages/index.astro')
+	})
+
+	test('with sourcesOnDemand, a resolution a cut-off manifest request started does not hold the next one, which resolves the page itself', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		await host.processPage('/', renderedPage('/project'), { sourcesOnDemand: true })
+		const cut = cutOffNextRead(fs, 'src/')
+		void host.fetch(new Request('http://preview.test/index.json'))
+		await cut.hit
+
+		const next = fetchJson<PageManifest>(host, '/index.json')
+		expect(await settlesWithinASecond(next)).toBe(true)
+		const { body } = await next
+		expect(entryWithText(body, 'Card title').sourcePath).toBe('/project/src/components/Card.astro')
+	})
+
+	test('a read of the editor locale the cut-off request started does not hold the next page', async () => {
+		const fs = project()
+		await fs.writeFile('astro.config.mjs', "export default { integrations: [nua({ cms: { locale: 'cs' } })] }\n")
+		const cut = cutOffNextRead(fs, 'astro.config')
+		const host = await hostOver(fs, { editor: { src: '/cms-editor.js' } })
+		void host.processPage('/', renderedPage('/project'))
+		await cut.hit
+
+		const next = host.processPage('/', renderedPage('/project'))
+		expect(await settlesWithinASecond(next)).toBe(true)
+		expect(await next).toContain('window.NuaCmsConfig')
+	})
+})
 
 describe('createEditorHost head of a page', () => {
 	test('looks up the head values in the files the page is rendered from, parsing no other file before the page is returned', async () => {
@@ -1331,7 +1433,7 @@ describe('createEditorHost with a definitions store', () => {
 		return delay
 	}
 
-	test('a component load beside a collection load still running is served, and saved only once no other part loads', async () => {
+	test('a request after a collection load another request still runs loads the collections itself, and saves the whole', async () => {
 		const fs = projectWithPosts()
 		const { store, state, savedAt } = revisionStore()
 		const host = await hostOver(fs, { definitions: store })
@@ -1354,9 +1456,11 @@ describe('createEditorHost with a definitions store', () => {
 
 		expect(Object.keys(both.componentDefinitions).sort()).toEqual(['Card', 'Hero'])
 		expect(both.collectionDefinitions.posts?.entryCount).toBe(3)
-		// Neither is saved: the collection load was superseded, and the component load ran beside it.
+		// The collection load was superseded and is not saved. The later request did not wait for it, which
+		// another request started: it loaded the collections beside the components itself, so its load is whole and current.
 		expect(savedAt(2)).toBeUndefined()
-		expect(savedAt(3)).toBeUndefined()
+		expect(Object.keys(savedAt(3)?.components ?? {}).sort()).toEqual(['Card', 'Hero'])
+		expect(savedAt(3)?.collections.posts?.entries?.length).toBe(3)
 
 		state.revision = 4
 		host.invalidate(['src/components/Card.astro'])

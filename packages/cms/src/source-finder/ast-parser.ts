@@ -78,27 +78,14 @@ function toBabelFile(file: File): BabelFile {
 
 /**
  * Get a cached parsed file, parsing it if not cached.
- * Concurrent requests for the same file are deduplicated to avoid
- * redundant parsing and potential race conditions.
+ * Concurrent lookups of the same file share one parse (within a request; see `InFlight`).
  */
 export async function getCachedParsedFile(filePath: string): Promise<CachedParsedFile | null> {
 	const cache = getParsedFileCache()
 	const cached = cache.get(filePath)
 	if (cached) return cached
 
-	// Deduplicate concurrent requests for the same file
-	const inFlightParsing = currentProjectContext().state.parsing
-	const inFlight = inFlightParsing.get(filePath)
-	if (inFlight) return inFlight
-
-	const promise = parseAndCacheFile(filePath, cache)
-	inFlightParsing.set(filePath, promise)
-
-	try {
-		return await promise
-	} finally {
-		inFlightParsing.delete(filePath)
-	}
+	return currentProjectContext().state.parsing.join(filePath, () => parseAndCacheFile(filePath, cache))
 }
 
 async function parseAndCacheFile(
@@ -107,6 +94,9 @@ async function parseAndCacheFile(
 ): Promise<CachedParsedFile | null> {
 	try {
 		const content = await projectFiles().readFile(filePath)
+		// A parse of the same content that another request finished while this one read.
+		const settled = cache.get(filePath)
+		if (settled?.content === content) return settled
 		const earlier = currentProjectContext().state.takeEarlierParse(filePath, content)
 		if (earlier) {
 			cache.set(filePath, earlier)

@@ -10,6 +10,7 @@ import { resolveMarkerConfig } from './marker-config.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
 import { PAGE_REVISION_META } from './page-revision.ts'
 import { type AstroParse, createProjectContext, runInProjectContext } from './project/context.ts'
+import { currentRequestScope, InFlight, runInRequestScope } from './project/request-scope.ts'
 import type { CompileAstro } from './project/source-guard.ts'
 import { reloadClientScript } from './reload-client.ts'
 import { scanCollectionsWithoutOverrides } from './scan-cache.ts'
@@ -110,8 +111,13 @@ export interface EditorHost {
 	 * entry of a large project. A host passes `waitUntil` to keep that work alive past its response
 	 * (in a Worker, `work => ctx.waitUntil(work)`); with it, the work also gives the event loop a turn
 	 * every few dozen files, so a host sharing its thread with other work is not held by it.
-	 * `waitUntil` must keep the work alive until it completes: the project's indexes are built once
-	 * and shared, and a build cut off halfway leaves later pages waiting for it.
+	 *
+	 * Each call of `processPage` and {@link fetch} is one request: it joins only the work in flight
+	 * that its own request started (a definitions load, a parse, an index build, a page's source
+	 * resolution) and runs the rest itself, while what has settled is shared. So a request the
+	 * runtime cut off, whose pending work never settles, holds no later request; concurrent requests
+	 * may do the same work twice. A write waits at most 60 s for another write of the same file,
+	 * then fails.
 	 *
 	 * With `sourcesOnDemand`, nothing runs past the response and `waitUntil` is not used: the page's
 	 * `.json` manifest, or the next API request, resolves the sources and waits for them. For a host
@@ -185,8 +191,6 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 	const appliedGeneration: Record<DefinitionsPart, number> = { components: -1, collections: -1, styles: -1 }
 	/** The parts an `invalidate` made stale since the last load started. */
 	const staleParts = new Set<DefinitionsPart>()
-	/** Per part, how many loads of it run. */
-	const loadsInFlight = new Map<DefinitionsPart, number>()
 	/**
 	 * Copies of the served parts as loaded, before the host changes them in place. Kept only with a
 	 * store: a load of some parts saves them whole, with these for the rest. Dropped by a write of
@@ -206,8 +210,8 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 		const generation = definitionsGeneration
 		const writesAtStart = apiWrites
 		// Only a load that no load of another part ran beside saves: the parts it did not load are then those it was started with.
-		const othersSettled = DEFINITIONS_PARTS.every(part => parts.has(part) || !loadsInFlight.get(part))
-		for (const part of parts) loadsInFlight.set(part, (loadsInFlight.get(part) ?? 0) + 1)
+		// The latest loads, not every load: one a cut-off request left behind never ends, and a newer load of its parts replaced it.
+		const othersSettled = DEFINITIONS_PARTS.every(part => parts.has(part) || !latestLoads.has(part))
 		let found: FoundDefinitions
 		try {
 			found = await runInProjectContext(context, () => findDefinitions(options.definitions, options.root, config, parts))
@@ -215,8 +219,6 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 			// Not kept: the next use loads again the parts no newer load has served.
 			for (const part of parts) if (generation >= appliedGeneration[part]) staleParts.add(part)
 			throw error
-		} finally {
-			for (const part of parts) loadsInFlight.set(part, (loadsInFlight.get(part) ?? 1) - 1)
 		}
 		// A superseded load still answers its callers, without waiting for the files to settle, and the
 		// next use loads again. Each of its parts is served only when no newer load has served it, and it is never saved.
@@ -250,66 +252,80 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 		definitionsGeneration++
 	}
 
-	/** Per part, its latest load: a use waits for these. */
-	const latestLoads = new Map<DefinitionsPart, Promise<void>>()
+	/** Per part, its latest load still running, with the request that started it: a use waits for these. */
+	const latestLoads = new Map<DefinitionsPart, RunningLoad>()
 
 	function startLoad(parts: ReadonlySet<DefinitionsPart>): Promise<void> {
-		const load = loadDefinitions(parts)
-		for (const part of parts) latestLoads.set(part, load)
-		return load
+		const running: RunningLoad = { load: loadDefinitions(parts), request: currentRequestScope() }
+		for (const part of parts) latestLoads.set(part, running)
+		const settled = () => {
+			for (const part of parts) if (latestLoads.get(part) === running) latestLoads.delete(part)
+		}
+		running.load.then(settled, settled)
+		return running.load
 	}
 
 	await startLoad(new Set(DEFINITIONS_PARTS))
 
 	/** Stale parts are loaded again lazily, once per batch of changes, before the next use. */
 	function currentDefinitions(): Promise<void> {
+		const parts = new Set<DefinitionsPart>()
 		if (staleParts.size > 0) {
-			const parts = new Set(staleParts)
+			for (const part of staleParts) parts.add(part)
 			// With a store, a part not kept is scanned too, so that what is saved is whole and current.
 			if (options.definitions) {
 				for (const part of DEFINITIONS_PARTS) if (!isKept(kept, part)) parts.add(part)
 			}
 			staleParts.clear()
-			startLoad(parts)
 		}
-		return Promise.all(new Set(latestLoads.values())).then(() => undefined)
+		// A load another request started may never settle, when the runtime cut that request off: this request loads those parts itself.
+		const request = currentRequestScope()
+		for (const [part, running] of latestLoads) if (running.request !== request) parts.add(part)
+		if (parts.size > 0) startLoad(parts)
+		return Promise.all(new Set([...latestLoads.values()].map(running => running.load))).then(() => undefined)
 	}
 
 	const injection = options.editor ? editorInjection(options.editor, options) : undefined
 
-	return {
-		async processPage(pagePath, html, pageOptions) {
+	async function answer(request: Request): Promise<Response | undefined> {
+		const url = new URL(request.url)
+		if (url.pathname.startsWith(API_PREFIX)) {
+			if (request.method === 'OPTIONS') return preflightResponse(request)
 			await currentDefinitions()
-			const marked = await service.processPage(pagePath, html, { waitUntil: pageOptions?.waitUntil, sourcesOnDemand: pageOptions?.sourcesOnDemand })
-			if (!injection) return marked
-			return injectIntoHead(marked, await injection(pageOptions?.revision))
+			const writes = request.method !== 'GET' && request.method !== 'HEAD'
+			if (writes) dropKept()
+			try {
+				const response = await service.handleApi(url.pathname.slice(API_PREFIX.length), request)
+				return response ?? errorResponse('Not found', 404)
+			} finally {
+				if (writes) dropKept()
+			}
+		}
+		if (request.method !== 'GET' && request.method !== 'HEAD') return undefined
+		if (url.pathname === '/cms-manifest.json') {
+			await currentDefinitions()
+			return noStore(jsonResponse(await service.globalManifest()))
+		}
+		const match = url.pathname.match(/^\/(.*)\.json$/)
+		if (!match) return undefined
+		const manifest = await service.pageManifest(match[1] === 'index' ? '/' : `/${match[1]}`, {
+			locateEntry: url.searchParams.get('locate') ?? undefined,
+		})
+		return manifest ? noStore(jsonResponse(manifest)) : undefined
+	}
+
+	return {
+		processPage(pagePath, html, pageOptions) {
+			return runInRequestScope(async () => {
+				await currentDefinitions()
+				const marked = await service.processPage(pagePath, html, { waitUntil: pageOptions?.waitUntil, sourcesOnDemand: pageOptions?.sourcesOnDemand })
+				if (!injection) return marked
+				return injectIntoHead(marked, await injection(pageOptions?.revision))
+			})
 		},
 
-		async fetch(request) {
-			const url = new URL(request.url)
-			if (url.pathname.startsWith(API_PREFIX)) {
-				if (request.method === 'OPTIONS') return preflightResponse(request)
-				await currentDefinitions()
-				const writes = request.method !== 'GET' && request.method !== 'HEAD'
-				if (writes) dropKept()
-				try {
-					const response = await service.handleApi(url.pathname.slice(API_PREFIX.length), request)
-					return response ?? errorResponse('Not found', 404)
-				} finally {
-					if (writes) dropKept()
-				}
-			}
-			if (request.method !== 'GET' && request.method !== 'HEAD') return undefined
-			if (url.pathname === '/cms-manifest.json') {
-				await currentDefinitions()
-				return noStore(jsonResponse(await service.globalManifest()))
-			}
-			const match = url.pathname.match(/^\/(.*)\.json$/)
-			if (!match) return undefined
-			const manifest = await service.pageManifest(match[1] === 'index' ? '/' : `/${match[1]}`, {
-				locateEntry: url.searchParams.get('locate') ?? undefined,
-			})
-			return manifest ? noStore(jsonResponse(manifest)) : undefined
+		fetch(request) {
+			return runInRequestScope(() => answer(request))
 		},
 
 		invalidate(changedPaths) {
@@ -335,7 +351,15 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 	}
 }
 
+type CmsLocale = Awaited<ReturnType<typeof parseProjectCmsConfig>>['locale']
+
 type EditorDefinitionsSave = (definitions: EditorDefinitions) => Promise<void> | void
+
+interface RunningLoad {
+	load: Promise<void>
+	/** The request that started the load, if a host's call started it (see `InFlight`). */
+	request: object | undefined
+}
 
 /** The parts of the definitions a change can make stale, each scanned on its own: `styles` are the colors and text styles. */
 type DefinitionsPart = 'components' | 'collections' | 'styles'
@@ -447,14 +471,24 @@ function editorInjection(
 	editor: NonNullable<EditorHostOptions['editor']>,
 	options: EditorHostOptions,
 ): (revision: string | undefined) => Promise<string> {
-	// The locale comes from the config source, as for the dev server and the sidecar.
-	const locale = parseProjectCmsConfig(options.fs).then(config => config.locale)
+	// The locale comes from the config source, as for the dev server and the sidecar. Only a settled
+	// read is kept: a pending one a cut-off request left behind would never settle.
+	let read: { locale: CmsLocale } | undefined
+	const reading = new InFlight<'locale', CmsLocale>()
+	const locale = async (): Promise<CmsLocale> => {
+		if (read) return read.locale
+		return reading.join('locale', async () => {
+			const { locale } = await parseProjectCmsConfig(options.fs)
+			read = { locale }
+			return locale
+		})
+	}
 	return async revision => {
 		const cmsConfig = {
 			...(editor.cmsConfig ?? {}),
 			...(editor.cmsConfig?.apiBase ? {} : { apiBase: '/_nua/cms' }),
 			maxUploadSize: options.maxUploadSize ?? DEFAULT_MAX_UPLOAD_SIZE,
-			locale: await locale,
+			locale: await locale(),
 		}
 		const tags = [
 			`<script>window.NuaCmsConfig = ${scriptJson(cmsConfig)};</script>`,

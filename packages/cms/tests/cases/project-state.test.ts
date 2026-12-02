@@ -30,11 +30,11 @@ function stateWithEarlierParse(content: string): { state: ProjectState; parsed: 
 }
 
 describe('ProjectState: parses kept across a clear', () => {
-	test('a kept parse is handed out once, for the content it was made from', () => {
+	test('a kept parse is handed out for the content it was made from, also to a second read beside the first', () => {
 		const { state, parsed } = stateWithEarlierParse('<h1>Card</h1>')
 
 		expect(state.takeEarlierParse(FILE, '<h1>Card</h1>')).toBe(parsed)
-		expect(state.takeEarlierParse(FILE, '<h1>Card</h1>')).toBeUndefined()
+		expect(state.takeEarlierParse(FILE, '<h1>Card</h1>')).toBe(parsed)
 	})
 
 	test('a kept parse of other content is let go when its file is read', () => {

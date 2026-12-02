@@ -1,0 +1,200 @@
+import { parse } from '@astrojs/compiler'
+import { describe, expect, test } from 'bun:test'
+import { createProjectContext, type ProjectContext, runInProjectContext } from '../../src/project/context.ts'
+import { nodeCompileAstro } from '../../src/project/default-node.ts'
+import { InFlight, runInRequestScope } from '../../src/project/request-scope.ts'
+import { getDirtyFiles, getTextSearchIndex, markFileDirty } from '../../src/source-finder/cache.ts'
+import { aliasedImportCandidates } from '../../src/source-finder/import-aliases.ts'
+import { initializeSearchIndex, reindexDirtyFiles } from '../../src/source-finder/search-index.ts'
+import { acquireFileLock, FileLockTimeoutError } from '../../src/utils.ts'
+import { createMemoryFileSystem, type MemoryFileSystem } from '../utils/memory-fs'
+
+const ROOT = '/project'
+const CARD = '<article>\n<h2>Card title</h2>\n</article>\n'
+const PAGE = "---\nimport Card from '../components/Card.astro'\n---\n<html><body>\n<h1>Hello world</h1>\n<Card />\n</body></html>\n"
+
+function project(): { fs: MemoryFileSystem; context: ProjectContext } {
+	const fs = createMemoryFileSystem({
+		'src/pages/index.astro': PAGE,
+		'src/components/Card.astro': CARD,
+		'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+	})
+	return { fs, context: createProjectContext({ root: ROOT, fs, parseAstro: parse, compileAstro: nodeCompileAstro }) }
+}
+
+/** Runs `work` as one request of a host, in the project's context. */
+function inRequest<T>(context: ProjectContext, work: () => Promise<T>): Promise<T> {
+	return runInRequestScope(() => runInProjectContext(context, work))
+}
+
+/**
+ * Holds the next read of a path that includes `match`, as a read of a request the runtime cut off.
+ * `hit` resolves once it started; `release` lets it finish, for a request that was only slow.
+ */
+function holdNextRead(fs: MemoryFileSystem, match: string): { hit: Promise<void>; release: () => void } {
+	const readFile = fs.readFile
+	let armed = true
+	let hit!: () => void
+	let release!: () => void
+	const started = new Promise<void>(resolve => {
+		hit = resolve
+	})
+	const released = new Promise<void>(resolve => {
+		release = resolve
+	})
+	fs.readFile = path => {
+		if (!armed || !path.includes(match)) return readFile(path)
+		armed = false
+		hit()
+		return released.then(() => readFile(path))
+	}
+	return { hit: started, release }
+}
+
+function settlesWithinASecond(work: Promise<unknown>): Promise<boolean> {
+	return Promise.race([
+		work.then(() => true, () => true),
+		new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1000)),
+	])
+}
+
+/** The text index entries of the `<h2>` of `file` with `text`, as the build and the reindex record them. */
+function textEntries(context: ProjectContext, file: string, text: string): number {
+	return runInProjectContext(
+		context,
+		() => getTextSearchIndex().filter(entry => entry.file === file && entry.tag === 'h2' && entry.normalizedText === text).length,
+	)
+}
+
+describe('InFlight', () => {
+	test('callers of one request share one run; a caller of another request starts its own', async () => {
+		const inFlight = new InFlight<string, number>()
+		let runs = 0
+		const start = () => new Promise<number>(resolve => setTimeout(() => resolve(++runs), 5))
+
+		const [first, second] = await runInRequestScope(() => Promise.all([inFlight.join('key', start), inFlight.join('key', start)]))
+		const other = await runInRequestScope(() => inFlight.join('key', start))
+
+		expect([first, second, other]).toEqual([1, 1, 2])
+	})
+
+	test('a caller of another request does not wait for a run that never settles', async () => {
+		const inFlight = new InFlight<string, string>()
+		void runInRequestScope(() => inFlight.join('key', () => new Promise<string>(() => {})))
+
+		expect(await runInRequestScope(() => inFlight.join('key', async () => 'own run'))).toBe('own run')
+	})
+
+	test('outside any request every caller shares one run, until it settles', async () => {
+		const inFlight = new InFlight<string, number>()
+		let runs = 0
+		const start = () => new Promise<number>(resolve => setTimeout(() => resolve(++runs), 5))
+
+		expect(await Promise.all([inFlight.join('key', start), inFlight.join('key', start)])).toEqual([1, 1])
+		expect(await inFlight.join('key', start)).toBe(2)
+	})
+})
+
+describe('search index after a request the runtime cut off', () => {
+	test('a build another request left halfway does not hold this one, and indexes nothing twice when it ends late', async () => {
+		const { fs, context } = project()
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		const late = inRequest(context, initializeSearchIndex)
+		await held.hit
+
+		expect(await settlesWithinASecond(inRequest(context, initializeSearchIndex))).toBe(true)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(1)
+
+		held.release()
+		await late
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(1)
+	})
+
+	test('a file a reindex left halfway never indexed stays dirty, and the next reindex indexes it', async () => {
+		const { fs, context } = project()
+		await runInProjectContext(context, initializeSearchIndex)
+		const card = `${ROOT}/src/components/Card.astro`
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'New title'))
+		runInProjectContext(context, () => markFileDirty(card))
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		void inRequest(context, reindexDirtyFiles)
+		await held.hit
+
+		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(true)
+		expect(await settlesWithinASecond(inRequest(context, reindexDirtyFiles))).toBe(true)
+		expect(textEntries(context, 'src/components/Card.astro', 'new title')).toBe(1)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
+		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
+	})
+
+	test('a file that changed while a build read is indexed again by the next reindex', async () => {
+		const { fs, context } = project()
+		const card = `${ROOT}/src/components/Card.astro`
+		// The build has read the card, and waits for the page.
+		const held = holdNextRead(fs, 'src/pages/index.astro')
+		const build = inRequest(context, initializeSearchIndex)
+		await held.hit
+
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'New title'))
+		runInProjectContext(context, () => markFileDirty(card))
+		await inRequest(context, reindexDirtyFiles)
+		held.release()
+		await build
+
+		// The build indexed the card as it read it, before the change.
+		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(true)
+		await inRequest(context, reindexDirtyFiles)
+		expect(textEntries(context, 'src/components/Card.astro', 'new title')).toBe(1)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
+	})
+})
+
+describe('import aliases after a request the runtime cut off', () => {
+	test('a read another request left halfway does not hold this one, and a settled read is kept', async () => {
+		const { fs, context } = project()
+		const cut = holdNextRead(fs, 'tsconfig.json')
+		void inRequest(context, () => aliasedImportCandidates('@/components/Card.astro'))
+		await cut.hit
+
+		const next = inRequest(context, () => aliasedImportCandidates('@/components/Card.astro'))
+		expect(await settlesWithinASecond(next)).toBe(true)
+		expect(await next).toEqual([`${ROOT}/src/components/Card.astro`])
+
+		const reads: string[] = []
+		const readFile = fs.readFile
+		fs.readFile = path => {
+			reads.push(path)
+			return readFile(path)
+		}
+		await inRequest(context, () => aliasedImportCandidates('@/components/Card.astro'))
+		expect(reads).toEqual([])
+	})
+})
+
+describe('file lock', () => {
+	const FILE = `${ROOT}/src/pages/index.astro`
+
+	test('a write that waits past the bound for another write fails, saying so, and the other write keeps its lock', async () => {
+		const { context } = project()
+		const release = await runInProjectContext(context, () => acquireFileLock(FILE))
+
+		const waited = runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		await expect(waited).rejects.toBeInstanceOf(FileLockTimeoutError)
+		await expect(waited).rejects.toThrow(`Another write to ${FILE} has not finished within 0.02 s; nothing was changed, try again`)
+
+		// Still held: a second wait fails the same way.
+		await expect(runInProjectContext(context, () => acquireFileLock(FILE, 20))).rejects.toBeInstanceOf(FileLockTimeoutError)
+		release()
+		const next = await runInProjectContext(context, () => acquireFileLock(FILE, 20))
+		next()
+	})
+
+	test('a write gets the lock another write releases within the bound', async () => {
+		const { context } = project()
+		const release = await runInProjectContext(context, () => acquireFileLock(FILE))
+		setTimeout(release, 10)
+
+		const next = await runInProjectContext(context, () => acquireFileLock(FILE, 1000))
+		next()
+	})
+})

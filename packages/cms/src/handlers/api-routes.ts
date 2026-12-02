@@ -20,6 +20,7 @@ import type { ManifestWriter } from '../manifest-writer.ts'
 import type { MediaStorageAdapter } from '../media/types.ts'
 import { currentProjectContext } from '../project/context.ts'
 import { scanCollections } from '../scan-cache.ts'
+import { FileLockTimeoutError } from '../utils.ts'
 import { handleAddArrayItem, handleRemoveArrayItem } from './array-ops.ts'
 import { tryAstroImageUpload } from './astro-image-upload.ts'
 import { handleInsertComponent, handleRemoveComponent } from './component-ops.ts'
@@ -411,6 +412,7 @@ export async function handleCmsApiRequest(route: string, request: Request, deps:
 	} catch (error) {
 		// A project context with a commit fence refused writes based on files that changed meanwhile.
 		if (error instanceof CmsCommitConflictError) return jsonResponse({ success: false, error: error.message, conflict: true }, 409)
+		if (error instanceof FileLockTimeoutError) return jsonResponse({ success: false, error: error.message }, 503)
 		throw error
 	}
 }

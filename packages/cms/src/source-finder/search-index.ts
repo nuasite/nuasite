@@ -12,7 +12,6 @@ import { getCachedParsedFile } from './ast-parser.ts'
 import {
 	addToImageSearchIndex,
 	addToTextSearchIndex,
-	clearDirtyFiles,
 	getDirectoryCache,
 	getDirtyFiles,
 	getImageSearchIndex,
@@ -20,6 +19,7 @@ import {
 	getTextSearchIndex,
 	getTranslationKeyIndex,
 	isSearchIndexInitialized,
+	removeAllFromIndexes,
 	removeFileFromIndexes,
 	setCollectionTextIndex,
 	setSearchIndexInitialized,
@@ -75,22 +75,17 @@ export async function collectAstroFiles(dir: string): Promise<string[]> {
 /**
  * Initialize search index by pre-scanning all source files.
  * This is much faster than searching per-entry.
- * Safe to call concurrently — all callers share the same initialization.
+ * Safe to call concurrently — callers share one build (within a request; see `InFlight`).
  */
 export async function initializeSearchIndex(): Promise<void> {
 	if (isSearchIndexInitialized()) return
-	const state = currentProjectContext().state
-	if (state.searchIndexBuild) return state.searchIndexBuild
-	const build = doInitializeSearchIndex()
-	state.searchIndexBuild = build
-	try {
-		await build
-	} finally {
-		state.searchIndexBuild = null
-	}
+	await currentProjectContext().state.searchIndexBuild.join('index', doInitializeSearchIndex)
 }
 
 async function doInitializeSearchIndex(): Promise<void> {
+	const state = currentProjectContext().state
+	const clearsAtStart = state.clears
+	const marksAtStart = state.marks
 	const srcDir = path.join(getProjectRoot(), 'src')
 	const searchDirs = [
 		path.join(srcDir, 'components'),
@@ -109,9 +104,18 @@ async function doInitializeSearchIndex(): Promise<void> {
 		}
 	}
 
-	// Parse all files in parallel, then index them in path order: lookups that take the first
-	// of several equal matches must not depend on which parse finished first.
 	const parsed = await Promise.all(allFiles.map(filePath => getCachedParsedFile(filePath).catch(() => null)))
+	// Image-like values from content collection data files (JSON/YAML), and text values from translation
+	// dictionaries under i18n/locales folders, for `{t(locale, 'key')}`-rendered content whose text lives in JSON.
+	const dataFiles = await readContentCollectionData()
+	const translationFiles = await readTranslationFiles()
+
+	// A full clear since the start: what was read may predate it, so the next use builds again.
+	if (state.clears !== clearsAtStart) return
+	// Everything is read: the index is replaced in one go, so a build another request runs beside this
+	// one, or one cut off halfway, never leaves a mix of both. Files are indexed in path order, as lookups
+	// that take the first of several equal matches must not depend on which read finished first.
+	removeAllFromIndexes()
 	allFiles.forEach((filePath, index) => {
 		const cached = parsed[index]
 		if (!cached) return
@@ -119,15 +123,13 @@ async function doInitializeSearchIndex(): Promise<void> {
 		indexFileContent(cached, relFile)
 		indexFileImages(cached, relFile)
 	})
-
-	// Index image-like values from content collection data files (JSON/YAML)
-	await indexContentCollectionImages()
-
-	// Index text values from translation dictionary files (JSON) under i18n/locales folders.
-	// Enables lookups for `{t(locale, 'key')}`-rendered content whose text lives in JSON.
-	await indexTranslationFiles()
-
+	for (const { filePath, content } of dataFiles) indexDataFileImages(filePath, content)
+	for (const { filePath, content } of translationFiles) indexJsonTextValues(content, path.relative(getProjectRoot(), filePath))
 	setSearchIndexInitialized(true)
+	// A file that changed while this build read may have been read before the change: the next reindex reads it again.
+	for (const [file, mark] of state.changedFiles) {
+		if (mark > marksAtStart) state.dirtyFiles.set(file, mark)
+	}
 }
 
 // ============================================================================
@@ -137,72 +139,61 @@ async function doInitializeSearchIndex(): Promise<void> {
 /**
  * Re-index only files that changed since the last indexing.
  * Much faster than a full rebuild — only re-parses dirty files.
- * Safe to call concurrently — all callers share the same operation.
+ * Safe to call concurrently — callers share one run (within a request; see `InFlight`).
  *
  * Also clears the markdown file cache so collection content is re-read.
  */
 export async function reindexDirtyFiles(): Promise<void> {
-	const dirty = getDirtyFiles()
-	if (dirty.size === 0) return
-	const state = currentProjectContext().state
-	if (state.reindex) return state.reindex
-	const reindex = doReindexDirtyFiles()
-	state.reindex = reindex
-	try {
-		await reindex
-	} finally {
-		state.reindex = null
-	}
+	if (getDirtyFiles().size === 0) return
+	await currentProjectContext().state.reindex.join('index', doReindexDirtyFiles)
 }
 
 async function doReindexDirtyFiles(): Promise<void> {
-	const dirty = getDirtyFiles()
-	if (dirty.size === 0) return
+	const dirty = [...getDirtyFiles()]
+	if (dirty.length === 0) return
 
 	const projectRoot = getProjectRoot()
-	const filesToReindex = [...dirty]
-	clearDirtyFiles()
 
 	// Also clear the markdown file cache and collection text index
 	// so collection content is re-read and re-indexed from disk
 	getMarkdownFileCache().clear()
 	setCollectionTextIndex(null)
 
-	for (const absPath of filesToReindex) {
+	for (const [absPath, mark] of dirty) {
 		const relFile = path.relative(projectRoot, absPath)
-
-		// Remove old entries for this file
+		const index = await readForReindex(absPath)
+		// The file's entries are replaced only once it is read, with no turn of the event loop between:
+		// a reindex beside this one, or one cut off, never leaves the file half indexed or indexed twice.
 		removeFileFromIndexes(relFile)
+		index?.(relFile)
+		// A file stays dirty until it is indexed, so one a cut-off reindex never reached is indexed by the
+		// next; and one changed again since it was read stays dirty.
+		const dirtyFiles = getDirtyFiles()
+		if (dirtyFiles.get(absPath) === mark) dirtyFiles.delete(absPath)
+	}
+}
 
-		// Re-parse and re-index if it's a source file
-		if (absPath.endsWith('.astro') || absPath.endsWith('.tsx') || absPath.endsWith('.jsx')) {
-			try {
-				const cached = await getCachedParsedFile(absPath)
-				if (cached) {
-					indexFileContent(cached, relFile)
-					indexFileImages(cached, relFile)
-				}
-			} catch {
-				// Skip files that fail to parse
-			}
-		} else if (/\.(json|ya?ml|mdx?)$/.test(absPath)) {
-			// Content collection data file — re-index images from it
-			try {
-				const content = await projectFiles().readFile(absPath)
-				if (absPath.endsWith('.json')) {
-					indexJsonImages(content, relFile)
-					if (isTranslationFilePath(absPath)) {
-						indexJsonTextValues(content, relFile)
-					}
-				} else if (absPath.endsWith('.yaml') || absPath.endsWith('.yml')) {
-					indexYamlImages(content, relFile)
-				} else if (absPath.endsWith('.md') || absPath.endsWith('.mdx')) {
-					indexFrontmatterImages(content, relFile)
-				}
-			} catch {
-				// Skip unreadable files
-			}
+/** Reads a changed file for the index: what indexes it, or nothing when it is gone or holds nothing to index. */
+async function readForReindex(absPath: string): Promise<((relFile: string) => void) | undefined> {
+	if (absPath.endsWith('.astro') || absPath.endsWith('.tsx') || absPath.endsWith('.jsx')) {
+		const cached = await getCachedParsedFile(absPath).catch(() => null)
+		if (!cached) return undefined
+		return relFile => {
+			indexFileContent(cached, relFile)
+			indexFileImages(cached, relFile)
 		}
+	}
+	if (!DATA_FILE_PATTERN.test(absPath)) return undefined
+	let content: string
+	try {
+		content = await projectFiles().readFile(absPath)
+	} catch {
+		return undefined
+	}
+	return relFile => {
+		// Content collection data file — re-index images from it
+		indexDataFileImages(absPath, content)
+		if (isTranslationFilePath(absPath)) indexJsonTextValues(content, relFile)
 	}
 }
 
@@ -884,14 +875,14 @@ export function indexFileImages(cached: CachedParsedFile, relFile: string): void
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?)$/i
 
 /**
- * Index image paths found in content collection data files (JSON/YAML).
- * These are values like `"image": "/assets/photo.webp"` that get rendered
- * through template expressions (e.g., `src={person.image}`).
+ * Read the content collection data files (JSON/YAML, Markdown frontmatter) for their image paths:
+ * values like `"image": "/assets/photo.webp"` that get rendered through template expressions
+ * (e.g., `src={person.image}`). In path order.
  */
-async function indexContentCollectionImages(): Promise<void> {
+async function readContentCollectionData(): Promise<FileContent[]> {
 	const contentDir = path.join(getProjectRoot(), 'src', 'content')
 	const entries = await projectFiles().readdir(contentDir).catch(() => null)
-	if (!entries) return // No content directory
+	if (!entries) return [] // No content directory
 
 	const dataFiles: string[] = []
 	for (const entry of entries) {
@@ -899,23 +890,40 @@ async function indexContentCollectionImages(): Promise<void> {
 			await collectDataFiles(path.join(contentDir, entry.name), dataFiles)
 		}
 	}
+	dataFiles.sort()
 
+	const contents = new Map<string, string>()
 	await forEachYielding(dataFiles, async (filePath) => {
 		try {
-			const content = await projectFiles().readFile(filePath)
-			const relFile = path.relative(getProjectRoot(), filePath)
-
-			if (filePath.endsWith('.json')) {
-				indexJsonImages(content, relFile)
-			} else if (filePath.endsWith('.yaml') || filePath.endsWith('.yml')) {
-				indexYamlImages(content, relFile)
-			} else if (filePath.endsWith('.md') || filePath.endsWith('.mdx')) {
-				indexFrontmatterImages(content, relFile)
-			}
+			contents.set(filePath, await projectFiles().readFile(filePath))
 		} catch {
 			// Skip unreadable files
 		}
 	})
+	return readInOrder(dataFiles, contents)
+}
+
+interface FileContent {
+	filePath: string
+	content: string
+}
+
+function readInOrder(files: readonly string[], contents: ReadonlyMap<string, string>): FileContent[] {
+	return files.flatMap(filePath => {
+		const content = contents.get(filePath)
+		return content === undefined ? [] : [{ filePath, content }]
+	})
+}
+
+function indexDataFileImages(filePath: string, content: string): void {
+	const relFile = path.relative(getProjectRoot(), filePath)
+	if (filePath.endsWith('.json')) {
+		indexJsonImages(content, relFile)
+	} else if (filePath.endsWith('.yaml') || filePath.endsWith('.yml')) {
+		indexYamlImages(content, relFile)
+	} else if (filePath.endsWith('.md') || filePath.endsWith('.mdx')) {
+		indexFrontmatterImages(content, relFile)
+	}
 }
 
 const DATA_FILE_PATTERN = /\.(json|ya?ml|mdx?)$/
@@ -1008,25 +1016,26 @@ export function isTranslationFilePath(absPath: string): boolean {
 }
 
 /**
- * Index text string values from JSON dictionaries under `src/i18n`, `src/locales`, etc.
+ * Read the JSON dictionaries under `src/i18n`, `src/locales`, etc. for their text values.
  * These cover templates that render strings through helpers like `{t(locale, 'key')}` —
  * the rendered text lives in a JSON file rather than the template itself, so without
- * this index the source finder has no way to associate the two.
+ * this index the source finder has no way to associate the two. In path order.
  */
-async function indexTranslationFiles(): Promise<void> {
+async function readTranslationFiles(): Promise<FileContent[]> {
 	const srcDir = path.join(getProjectRoot(), 'src')
 	const translationFiles: string[] = []
 	await collectTranslationFiles(srcDir, translationFiles)
+	translationFiles.sort()
 
+	const contents = new Map<string, string>()
 	await Promise.all(translationFiles.map(async (filePath) => {
 		try {
-			const content = await projectFiles().readFile(filePath)
-			const relFile = path.relative(getProjectRoot(), filePath)
-			indexJsonTextValues(content, relFile)
+			contents.set(filePath, await projectFiles().readFile(filePath))
 		} catch {
 			// Skip unreadable files
 		}
 	}))
+	return readInOrder(translationFiles, contents)
 }
 
 /**
