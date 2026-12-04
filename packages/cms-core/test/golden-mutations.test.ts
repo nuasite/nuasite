@@ -252,6 +252,15 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
+	test('duplicatePage rewrites a title prop written as an expression', async () => {
+		const { core, root } = await freshCore()
+		await core.createPage({ title: 'Say "hi"', slug: 'say-hi' })
+		await core.duplicatePage({ sourcePagePath: '/say-hi', slug: 'copy', title: 'Copy' })
+		expect(await readFile(root, 'src/pages/copy.astro')).toBe(
+			'---\nimport Base from \'../layouts/Base.astro\'\n---\n\n<Base title="Copy" description="">\n\t<main>\n\t\t<h1>Copy</h1>\n\t</main>\n</Base>\n',
+		)
+	})
+
 	// ---- deletePage ----
 	test('deletePage removes the resolved page file', async () => {
 		const { core, root } = await freshCore()

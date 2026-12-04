@@ -197,7 +197,8 @@ function replacePageTitle(content: string, newTitle: string): string {
 	// Replacer functions, so a `$` in the title is not read as a replacement pattern.
 	const textTitle = escapeTemplateText(newTitle)
 	return content
-		.replace(/title\s*=\s*"[^"]*"/, () => `title=${propValue(newTitle)}`)
+		// Either spelling `propValue` writes: `title="…"`, or `title={"…"}` for a title with a `"`.
+		.replace(/title\s*=\s*(?:"[^"]*"|\{"(?:[^"\\]|\\.)*"\})/, () => `title=${propValue(newTitle)}`)
 		.replace(/(<title>)[^<]*(<\/title>)/, (_, open: string, close: string) => open + textTitle + close)
 		.replace(/(<h1[^>]*>)[^<]*(<\/h1>)/, (_, open: string, close: string) => open + textTitle + close)
 }
