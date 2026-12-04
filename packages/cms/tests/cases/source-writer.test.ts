@@ -1273,6 +1273,11 @@ date: 2026-03-10
 				.toEqual({ success: true, content: '<h1>{` a \\`b\\` `}</h1>' })
 		})
 
+		test('a template literal wrapped over lines keeps its layout', () => {
+			expect(edit('<h1>{`\n\t\tHello world\n\t`}</h1>', { originalValue: 'Hello world', newValue: 'Hi `there`' }))
+				.toEqual({ success: true, content: '<h1>{`\n\t\tHi \\`there\\`\n\t`}</h1>' })
+		})
+
 		test('a template literal in an MDX expression', () => {
 			expect(edit('<Note>{`Hello world`}</Note>', { originalValue: 'Hello world', newValue: 'a `b` ${c}', sourcePath: '/post.mdx' }))
 				.toEqual({ success: true, content: '<Note>{`a \\`b\\` \\${c}`}</Note>' })

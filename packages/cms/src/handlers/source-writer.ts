@@ -1359,6 +1359,11 @@ function decodeJsString(raw: string): string {
  * style the source used for non-breaking spaces.
  */
 function encodeJsString(value: string, quote: string, escapeNbsp: boolean): string {
+	return quote + escapeJsString(value, quote, escapeNbsp) + quote
+}
+
+/** The body of a literal delimited by `quote` that reads as `value`. */
+function escapeJsString(value: string, quote: string, escapeNbsp: boolean): string {
 	let out = value
 		.replace(/\\/g, '\\\\')
 		.replace(/\n/g, '\\n')
@@ -1367,7 +1372,7 @@ function encodeJsString(value: string, quote: string, escapeNbsp: boolean): stri
 		.replaceAll(quote, `\\${quote}`)
 	if (escapeNbsp) out = out.replace(/\u00A0/g, '\\u00A0')
 	if (quote === '`') out = out.replace(/\$\{/g, '\\${')
-	return quote + out + quote
+	return out
 }
 
 /** Locate every string literal in a snippet, with its decoded value. */
@@ -1441,7 +1446,7 @@ function tryJsStringLiteralChange(
 /**
  * Rewrite text that is the whole value of a template literal within `from`..`to` of
  * the snippet: `{`Hello world`}` in an element, or a backtick attribute value.
- * Whitespace around the text in the literal stays, as the rendered text is trimmed.
+ * The rendered text is trimmed, so whitespace around it in the literal stays as written.
  *
  * Returns the updated snippet, or null when no template literal holds exactly this text.
  */
@@ -1458,13 +1463,13 @@ function tryTemplateLiteralChange(
 	for (let match = literal.exec(snippet); match && match.index + match[0].length <= to; match = literal.exec(snippet)) {
 		const end = match.index + match[0].length
 		if (onlyWholeExpression && !(/\{\s*$/.test(snippet.slice(0, match.index)) && /^\s*\}/.test(snippet.slice(end)))) continue
+		const raw = match[1]!
+		const lead = raw.length - raw.trimStart().length
+		const trail = raw.length - raw.trimEnd().length
 		// With an interpolation the rendered text is not the source's, so it never matches.
-		const value = decodeJsString(match[1]!)
-		const at = value.indexOf(original)
-		if (at < 0 || value.slice(0, at).trim() || value.slice(at + original.length).trim()) continue
-		const updated = value.slice(0, at) + replacement + value.slice(at + original.length)
-		const escapeNbsp = /\\u00[aA]0/.test(match[0])
-		return snippet.slice(0, match.index) + encodeJsString(updated, '`', escapeNbsp) + snippet.slice(end)
+		if (decodeJsString(raw.slice(lead, raw.length - trail)) !== original) continue
+		const escapeNbsp = /\\u00[aA]0/.test(raw)
+		return snippet.slice(0, match.index + 1 + lead) + escapeJsString(replacement, '`', escapeNbsp) + snippet.slice(end - 1 - trail)
 	}
 	return null
 }
