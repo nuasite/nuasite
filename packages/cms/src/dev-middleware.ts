@@ -41,6 +41,26 @@ export interface DevMiddlewareOptions {
 	collectionOverrides?: CollectionOverrides
 }
 
+/**
+ * Set by a host that proxies the dev server to someone who may only look at the site (a read-only
+ * viewer, a share-link visitor). Such a request gets no editor route and no `/@fs/` source read.
+ * Any value counts: the header only takes access away, so a client that sends it harms only itself.
+ */
+export const READ_ONLY_REQUEST_HEADER = 'x-nua-read-only'
+
+/** What a rendered page loads from `/@fs/`: Astro dev serves an imported image's `.src` there. */
+const FS_IMAGE_FILE = /\.(avif|webp|png|jpe?g|gif|svg|ico)$/i
+
+function isReadOnlyRequest(req: IncomingMessage): boolean {
+	return req.headers[READ_ONLY_REQUEST_HEADER] !== undefined
+}
+
+/** Whether a read-only request asks Vite for a file by its filesystem path, normalized the way Vite's own `/@fs/` check reads it. */
+function isFsSourceRead(req: IncomingMessage): boolean {
+	const { pathname } = new URL((req.url || '/').replace(/^\/{2,}/, '/'), 'http://localhost')
+	return pathname.startsWith('/@fs/') && !FS_IMAGE_FILE.test(pathname)
+}
+
 export function createDevMiddleware(
 	server: ViteDevServerLike,
 	config: Required<CmsMarkerOptions>,
@@ -51,6 +71,17 @@ export function createDevMiddleware(
 ) {
 	const isPublicStaticFile = options.isPublicStaticFile ?? (() => false)
 	const editor = new EditorService({ context: currentProjectContext(), config, manifestWriter, componentDefinitions })
+
+	// First, ahead of Vite's own middlewares, which serve `/@fs/`.
+	server.middlewares.use((req, res, next) => {
+		if (isReadOnlyRequest(req) && isFsSourceRead(req)) {
+			res.statusCode = 403
+			res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+			res.end('This preview is read only.')
+			return
+		}
+		next()
+	})
 
 	// Serve uploaded media files directly from disk.
 	// Vite's public dir middleware caches file listings, so newly uploaded files
@@ -146,7 +177,7 @@ export function createDevMiddleware(
 	// Serve global CMS manifest (component definitions, available colors, collection definitions, and settings)
 	server.middlewares.use(async (req, res, next) => {
 		const pathname = (req.url || '').split('?')[0]
-		if (pathname === '/cms-manifest.json') {
+		if (pathname === '/cms-manifest.json' && !isReadOnlyRequest(req)) {
 			res.setHeader('Content-Type', 'application/json')
 			res.setHeader('Access-Control-Allow-Origin', '*')
 			res.setHeader('Cache-Control', 'no-store')
@@ -158,6 +189,11 @@ export function createDevMiddleware(
 
 	// Serve per-page manifest endpoints (e.g., /about.json for /about page)
 	server.middlewares.use(async (req, res, next) => {
+		// A read-only request gets the site's own `.json` file, never a page manifest.
+		if (isReadOnlyRequest(req)) {
+			next()
+			return
+		}
 		const url = new URL(req.url || '/', 'http://localhost')
 
 		// Match /*.json pattern (but not files that actually exist)

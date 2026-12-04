@@ -480,6 +480,7 @@ export {
 	createLocalStorageAdapter as localMedia,
 	createS3StorageAdapter as s3Media,
 } from '@nuasite/cms-core'
+export { READ_ONLY_REQUEST_HEADER } from './dev-middleware.ts'
 export {
 	type CollectionLayout,
 	type CollectionLayoutSection,
