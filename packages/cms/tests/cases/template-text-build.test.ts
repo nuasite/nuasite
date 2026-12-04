@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import type { ManifestEntry } from '../../src/types'
+import { escapeHtml } from '../../src/utils.ts'
 
 // Text the editor or page create and duplicate write into a template has to stay text. A lone `{`
 // written as typed opens an expression: it still parses, so the editor's source check passes it,
@@ -43,17 +44,36 @@ import Base from '../components/Base.astro'
 </Base>
 `
 
-async function editHeading(newValue: string): Promise<void> {
+// The heading's text is a JavaScript template literal inside a template expression.
+const TEMPLATE_LITERAL_INDEX = `---
+import Base from '../components/Base.astro'
+---
+<Base title="Home">
+<h1>{\`Hello world\`}</h1>
+</Base>
+`
+
+async function createProject(index: string): Promise<void> {
+	root = await mkdtemp(path.join(import.meta.dir, '.project-'))
+	await mkdir(path.join(root, 'src/pages'), { recursive: true })
+	await mkdir(path.join(root, 'src/components'), { recursive: true })
+	await writeFile(path.join(root, 'src/components/Base.astro'), BASE)
+	await writeFile(path.join(root, 'src/pages/index.astro'), index)
+}
+
+async function editHeading(originalValue: string, newValue: string): Promise<void> {
 	const host = await createEditorHost({ root, fs: createNodeFs(root), parseAstro: parse, compileAstro: nodeCompileAstro })
 	const file = path.join(root, 'src/pages/index.astro')
 	await host.processPage(
 		'/',
-		`<html><head><title>Home</title></head><body><h1 data-astro-source-file="${file}" data-astro-source-loc="5:1">Hello world</h1></body></html>`,
+		`<html><head><title>Home</title></head><body><h1 data-astro-source-file="${file}" data-astro-source-loc="5:1">${
+			escapeHtml(originalValue)
+		}</h1></body></html>`,
 	)
 	const manifestResponse = await host.fetch(new Request('http://preview.test/index.json'))
 	if (!manifestResponse) throw new Error('The host did not answer the manifest request')
 	const manifest: { entries: Record<string, ManifestEntry> } = await manifestResponse.json()
-	const heading = Object.values(manifest.entries).find(entry => entry.text === 'Hello world')
+	const heading = Object.values(manifest.entries).find(entry => entry.text === originalValue)
 	if (!heading?.sourcePath || heading.sourceLine === undefined || heading.sourceSnippet === undefined) {
 		throw new Error('The heading has no source location')
 	}
@@ -84,13 +104,9 @@ async function rendered(page: string): Promise<{ title: string | undefined; head
 
 describe('text with template syntax', () => {
 	test('typed in the editor, or as the title of a created or duplicated page, builds and renders as typed', async () => {
-		root = await mkdtemp(path.join(import.meta.dir, '.project-'))
-		await mkdir(path.join(root, 'src/pages'), { recursive: true })
-		await mkdir(path.join(root, 'src/components'), { recursive: true })
-		await writeFile(path.join(root, 'src/components/Base.astro'), BASE)
-		await writeFile(path.join(root, 'src/pages/index.astro'), INDEX)
+		await createProject(INDEX)
 
-		await editHeading('Hello {world')
+		await editHeading('Hello world', 'Hello {world')
 
 		// No `src/layouts`, so a page created without a layout is a whole document of its own.
 		const core = createCmsCore(createNodeFs(root))
@@ -107,5 +123,19 @@ describe('text with template syntax', () => {
 		expect(await rendered('standalone')).toEqual({ title: 'Hello {world', heading: 'Hello {world' })
 		expect(await rendered('with-layout')).toEqual({ title: 'Hello {world', heading: 'Hello {world' })
 		expect(await rendered('copy')).toEqual({ title: awkward, heading: awkward })
+	}, 60_000)
+
+	test('typed into a template literal, builds and renders as typed, and is edited again', async () => {
+		await createProject(TEMPLATE_LITERAL_INDEX)
+
+		// A backtick ends the literal, `${` opens an interpolation, a backslash starts an escape.
+		const typed = 'Say `hi` to ${name} in C:\\new {x} <b>'
+		await editHeading('Hello world', typed)
+		const retyped = `${typed}!`
+		await editHeading(typed, retyped)
+
+		await build({ root, logLevel: 'error' })
+
+		expect(await rendered('')).toEqual({ title: 'Home', heading: retyped })
 	}, 60_000)
 })

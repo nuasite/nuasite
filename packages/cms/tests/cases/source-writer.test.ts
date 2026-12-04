@@ -1253,6 +1253,41 @@ date: 2026-03-10
 				.toEqual({ success: true, content: `<p>{sent ? 'Sent {ok}' : 'Failed'}</p>` })
 		})
 
+		test('a template literal escapes a backtick, an interpolation and a backslash', () => {
+			expect(edit('<h1>{`Hello world`}</h1>', { originalValue: 'Hello world', newValue: 'Say `hi` ${name} C:\\dir {x}' }))
+				.toEqual({ success: true, content: '<h1>{`Say \\`hi\\` \\${name} C:\\\\dir {x}`}</h1>' })
+		})
+
+		test('a template literal is found by the text it renders', () => {
+			expect(edit('<h1>{`Say \\`hi\\` C:\\\\dir`}</h1>', { originalValue: 'Say `hi` C:\\dir', newValue: 'Say `hello` C:\\dir' }))
+				.toEqual({ success: true, content: '<h1>{`Say \\`hello\\` C:\\\\dir`}</h1>' })
+		})
+
+		test('a backtick prop is a template literal', () => {
+			expect(edit('<BaseLayout description=`Hello world` />', { originalValue: 'Hello world', newValue: 'Hello `world` ${x}' }))
+				.toEqual({ success: true, content: '<BaseLayout description=`Hello \\`world\\` \\${x}` />' })
+		})
+
+		test('a template literal keeps the whitespace around the text', () => {
+			expect(edit('<h1>{` Hello world `}</h1>', { originalValue: 'Hello world', newValue: 'a `b`' }))
+				.toEqual({ success: true, content: '<h1>{` a \\`b\\` `}</h1>' })
+		})
+
+		test('a template literal wrapped over lines keeps its layout', () => {
+			expect(edit('<h1>{`\n\t\tHello world\n\t`}</h1>', { originalValue: 'Hello world', newValue: 'Hi `there`' }))
+				.toEqual({ success: true, content: '<h1>{`\n\t\tHi \\`there\\`\n\t`}</h1>' })
+		})
+
+		test('a template literal in an MDX expression', () => {
+			expect(edit('<Note>{`Hello world`}</Note>', { originalValue: 'Hello world', newValue: 'a `b` ${c}', sourcePath: '/post.mdx' }))
+				.toEqual({ success: true, content: '<Note>{`a \\`b\\` \\${c}`}</Note>' })
+		})
+
+		test('an MDX code span is not a template literal', () => {
+			expect(edit('Run `npm install` now.', { originalValue: 'npm install', newValue: 'C:\\dir ${y}', sourcePath: '/post.mdx' }))
+				.toEqual({ success: true, content: 'Run `C:\\dir ${y}` now.' })
+		})
+
 		test('a quoted prop takes the text as it is', () => {
 			expect(edit('<BaseLayout description="Hello world" />', { originalValue: 'Hello world', newValue: 'Hello {world' }))
 				.toEqual({ success: true, content: '<BaseLayout description="Hello {world" />' })

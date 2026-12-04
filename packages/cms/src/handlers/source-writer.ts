@@ -1044,6 +1044,18 @@ export function applyTextChange(
 		}
 	}
 
+	// A template literal is JavaScript wherever it sits in a template, so its text is
+	// compared decoded and written escaped: a typed backtick, `${` or `\` would end
+	// the literal, open an expression or start an escape sequence.
+	if (templateText) {
+		// In MDX a backtick pair is also a code span, so only `{`…`}` counts there.
+		const onlyWholeExpression = !/\.astro$/i.test(change.sourcePath ?? '')
+		const literalResult = tryTemplateLiteralChange(sourceSnippet, innerFrom, innerTo, resolvedOriginal, resolvedNewText, onlyWholeExpression)
+		if (literalResult !== null) {
+			return write(literalResult)
+		}
+	}
+
 	// Replace resolvedOriginal with resolvedNewText WITHIN the sourceSnippet
 	const updatedSnippet = replaceInText(resolvedOriginal, typedNewText)
 
@@ -1347,6 +1359,11 @@ function decodeJsString(raw: string): string {
  * style the source used for non-breaking spaces.
  */
 function encodeJsString(value: string, quote: string, escapeNbsp: boolean): string {
+	return quote + escapeJsString(value, quote, escapeNbsp) + quote
+}
+
+/** The body of a literal delimited by `quote` that reads as `value`. */
+function escapeJsString(value: string, quote: string, escapeNbsp: boolean): string {
 	let out = value
 		.replace(/\\/g, '\\\\')
 		.replace(/\n/g, '\\n')
@@ -1355,7 +1372,7 @@ function encodeJsString(value: string, quote: string, escapeNbsp: boolean): stri
 		.replaceAll(quote, `\\${quote}`)
 	if (escapeNbsp) out = out.replace(/\u00A0/g, '\\u00A0')
 	if (quote === '`') out = out.replace(/\$\{/g, '\\${')
-	return quote + out + quote
+	return out
 }
 
 /** Locate every string literal in a snippet, with its decoded value. */
@@ -1423,6 +1440,37 @@ function tryJsStringLiteralChange(
 		}
 	}
 
+	return null
+}
+
+/**
+ * Rewrite text that is the whole value of a template literal within `from`..`to` of
+ * the snippet: `{`Hello world`}` in an element, or a backtick attribute value.
+ * The rendered text is trimmed, so whitespace around it in the literal stays as written.
+ *
+ * Returns the updated snippet, or null when no template literal holds exactly this text.
+ */
+function tryTemplateLiteralChange(
+	snippet: string,
+	from: number,
+	to: number,
+	original: string,
+	replacement: string,
+	onlyWholeExpression: boolean,
+): string | null {
+	const literal = /`((?:[^`\\]|\\[\s\S])*)`/g
+	literal.lastIndex = from
+	for (let match = literal.exec(snippet); match && match.index + match[0].length <= to; match = literal.exec(snippet)) {
+		const end = match.index + match[0].length
+		if (onlyWholeExpression && !(/\{\s*$/.test(snippet.slice(0, match.index)) && /^\s*\}/.test(snippet.slice(end)))) continue
+		const raw = match[1]!
+		const lead = raw.length - raw.trimStart().length
+		const trail = raw.length - raw.trimEnd().length
+		// With an interpolation the rendered text is not the source's, so it never matches.
+		if (decodeJsString(raw.slice(lead, raw.length - trail)) !== original) continue
+		const escapeNbsp = /\\u00[aA]0/.test(raw)
+		return snippet.slice(0, match.index + 1 + lead) + escapeJsString(replacement, '`', escapeNbsp) + snippet.slice(end - 1 - trail)
+	}
 	return null
 }
 
