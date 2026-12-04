@@ -1048,7 +1048,9 @@ export function applyTextChange(
 	// compared decoded and written escaped: a typed backtick, `${` or `\` would end
 	// the literal, open an expression or start an escape sequence.
 	if (templateText) {
-		const literalResult = tryTemplateLiteralChange(sourceSnippet, innerFrom, innerTo, resolvedOriginal, resolvedNewText)
+		// In MDX a backtick pair is also a code span, so only `{`…`}` counts there.
+		const onlyWholeExpression = !/\.astro$/i.test(change.sourcePath ?? '')
+		const literalResult = tryTemplateLiteralChange(sourceSnippet, innerFrom, innerTo, resolvedOriginal, resolvedNewText, onlyWholeExpression)
 		if (literalResult !== null) {
 			return write(literalResult)
 		}
@@ -1439,18 +1441,30 @@ function tryJsStringLiteralChange(
 /**
  * Rewrite text that is the whole value of a template literal within `from`..`to` of
  * the snippet: `{`Hello world`}` in an element, or a backtick attribute value.
+ * Whitespace around the text in the literal stays, as the rendered text is trimmed.
  *
  * Returns the updated snippet, or null when no template literal holds exactly this text.
  */
-function tryTemplateLiteralChange(snippet: string, from: number, to: number, original: string, replacement: string): string | null {
+function tryTemplateLiteralChange(
+	snippet: string,
+	from: number,
+	to: number,
+	original: string,
+	replacement: string,
+	onlyWholeExpression: boolean,
+): string | null {
 	const literal = /`((?:[^`\\]|\\[\s\S])*)`/g
 	literal.lastIndex = from
 	for (let match = literal.exec(snippet); match && match.index + match[0].length <= to; match = literal.exec(snippet)) {
-		// With an interpolation the rendered text is not the source's, so it never matches.
-		if (decodeJsString(match[1]!) !== original) continue
 		const end = match.index + match[0].length
+		if (onlyWholeExpression && !(/\{\s*$/.test(snippet.slice(0, match.index)) && /^\s*\}/.test(snippet.slice(end)))) continue
+		// With an interpolation the rendered text is not the source's, so it never matches.
+		const value = decodeJsString(match[1]!)
+		const at = value.indexOf(original)
+		if (at < 0 || value.slice(0, at).trim() || value.slice(at + original.length).trim()) continue
+		const updated = value.slice(0, at) + replacement + value.slice(at + original.length)
 		const escapeNbsp = /\\u00[aA]0/.test(match[0])
-		return snippet.slice(0, match.index) + encodeJsString(replacement, '`', escapeNbsp) + snippet.slice(end)
+		return snippet.slice(0, match.index) + encodeJsString(updated, '`', escapeNbsp) + snippet.slice(end)
 	}
 	return null
 }
