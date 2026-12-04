@@ -71,7 +71,8 @@ function entryWithText(manifest: PageManifest, text: string): ManifestEntry {
 	return entry
 }
 
-function textChange(entry: ManifestEntry, newValue: string) {
+/** A text change as the editor sends it; `htmlValue` is the element's markup when it has styled content. */
+function textChange(entry: ManifestEntry, newValue: string, htmlValue?: string) {
 	if (entry.sourcePath === undefined || entry.sourceLine === undefined || entry.sourceSnippet === undefined) {
 		throw new Error(`Entry ${entry.id} has no source location`)
 	}
@@ -82,8 +83,12 @@ function textChange(entry: ManifestEntry, newValue: string) {
 		sourcePath: entry.sourcePath,
 		sourceLine: entry.sourceLine,
 		sourceSnippet: entry.sourceSnippet,
+		...(htmlValue === undefined ? {} : { hasStyledContent: true, htmlValue }),
 	}
 }
+
+/** Markup whose tag the build cannot compile. Typed text is escaped, so only the tags of an html value can carry it. */
+const brokenMarkup = (entry: ManifestEntry) => textChange(entry, 'a d', 'a <b c={ d>')
 
 async function save(host: EditorHost, changes: ReturnType<typeof textChange>[]) {
 	return fetchJson<{ updated: number; errors?: Array<{ cmsId: string; error: string }> }>(host, '/_nua/cms/update', {
@@ -121,11 +126,30 @@ describe('createEditorHost', () => {
 		const { body: manifest } = await fetchJson<PageManifest>(host, '/index.json')
 		const heading = entryWithText(manifest, 'Hello world')
 
-		const { body } = await save(host, [textChange(heading, 'a <b c={ d')])
+		const { body } = await save(host, [brokenMarkup(heading)])
 
 		expect(body.updated).toBe(0)
 		expect(body.errors?.[0]?.error).toContain('src/pages/index.astro:7:')
 		expect(await fs.readFile('src/pages/index.astro')).toBe(PAGE)
+	})
+
+	test('typed braces are written as text, and the page rendered from them can be edited again', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		await host.processPage('/', renderedPage('/project'))
+		const { body: first } = await fetchJson<PageManifest>(host, '/index.json')
+
+		expect((await save(host, [textChange(entryWithText(first, 'Hello world'), 'Hello {world')])).body).toEqual({ updated: 1 })
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Hello &#123;world</h1>')
+
+		// Astro renders the entity as written, and the browser shows a brace.
+		await host.processPage('/', renderedPage('/project', 'Hello &#123;world'))
+		const { body: second } = await fetchJson<PageManifest>(host, '/index.json')
+		const escaped = entryWithText(second, 'Hello {world')
+		// Text the source finder cannot match is locked in the editor.
+		expect(escaped.textResolved).toBeUndefined()
+		expect((await save(host, [textChange(escaped, 'Hello {world}')])).body).toEqual({ updated: 1 })
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Hello &#123;world&#125;</h1>')
 	})
 
 	test('with a commit, a refused change is never committed while the other file of the batch is', async () => {
@@ -140,7 +164,7 @@ describe('createEditorHost', () => {
 		const { body: manifest } = await fetchJson<PageManifest>(host, '/index.json')
 		const heading = entryWithText(manifest, 'Hello world')
 
-		const { body } = await save(host, [textChange(heading, 'a <b c={ d'), textChange(entryWithText(manifest, 'Card title'), 'Renamed')])
+		const { body } = await save(host, [brokenMarkup(heading), textChange(entryWithText(manifest, 'Card title'), 'Renamed')])
 
 		expect(body.updated).toBe(1)
 		expect(body.errors).toEqual([{ cmsId: heading.id, error: expect.stringContaining('src/pages/index.astro:7:') }])

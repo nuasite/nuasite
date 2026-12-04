@@ -235,6 +235,32 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
+	// A title is text: a `{` in the heading would open an expression, a `"` would end the prop.
+	test('createPage writes a title with template syntax as text', async () => {
+		const { core, root } = await freshCore()
+		await core.createPage({ title: 'Hello {world} <b> "q"', slug: 'hello' })
+		expect(await readFile(root, 'src/pages/hello.astro')).toBe(
+			'---\nimport Base from \'../layouts/Base.astro\'\n---\n\n<Base title={"Hello {world} <b> \\"q\\""} description="">\n\t<main>\n\t\t<h1>Hello &#123;world&#125; &lt;b&gt; &quot;q&quot;</h1>\n\t</main>\n</Base>\n',
+		)
+	})
+
+	test('duplicatePage writes a title with template syntax as text', async () => {
+		const { core, root } = await freshCore()
+		await core.duplicatePage({ sourcePagePath: '/about', slug: 'about-copy', title: "Hello {world} $& it's" })
+		expect(await readFile(root, 'src/pages/about-copy.astro')).toBe(
+			'---\nimport Base from \'../layouts/Base.astro\'\n---\n\n<Base title="Hello {world} $& it\'s" description="Learn more about us">\n\t<main>\n\t\t<h1>Hello &#123;world&#125; $&amp; it&#39;s</h1>\n\t\t<p>We build things.</p>\n\t</main>\n</Base>\n',
+		)
+	})
+
+	test('duplicatePage rewrites a title prop written as an expression', async () => {
+		const { core, root } = await freshCore()
+		await core.createPage({ title: 'Say "hi"', slug: 'say-hi' })
+		await core.duplicatePage({ sourcePagePath: '/say-hi', slug: 'copy', title: 'Copy' })
+		expect(await readFile(root, 'src/pages/copy.astro')).toBe(
+			'---\nimport Base from \'../layouts/Base.astro\'\n---\n\n<Base title="Copy" description="">\n\t<main>\n\t\t<h1>Copy</h1>\n\t</main>\n</Base>\n',
+		)
+	})
+
 	// ---- deletePage ----
 	test('deletePage removes the resolved page file', async () => {
 		const { core, root } = await freshCore()

@@ -280,9 +280,12 @@ export const NAMED_ENTITIES: Record<string, string> = {
 	trade: '\u2122',
 	times: '\u00D7',
 	euro: '\u20AC',
+	lbrace: '{',
+	rbrace: '}',
 }
 
-function decodeEntities(text: string): string {
+/** Decode the character references markup can spell: numeric, and the named ones above. */
+export function decodeEntities(text: string): string {
 	return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex: string | undefined, dec: string | undefined, name: string | undefined) => {
 		const code = hex ? parseInt(hex, 16) : dec ? parseInt(dec, 10) : -1
 		if (code >= 0) return code <= 0x10FFFF ? String.fromCodePoint(code) : whole

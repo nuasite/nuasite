@@ -985,6 +985,12 @@ export function applyTextChange(
 	// markup — decides on its own rather than defaulting to allowed.
 	const stylingAllowed = entry?.allowStyling !== false && !insideYaml
 	const newText = stylingAllowed ? (htmlValue ?? newValue) : newValue
+	const sentHtml = stylingAllowed && htmlValue !== undefined
+	// Typed text that lands between the tags of a template has to stay text: a lone
+	// `{` there opens an expression and a `<` a tag, and the site's build fails.
+	const templateText = isTemplateSource(change.sourcePath) && !insideYaml && !snippetIsJavaScript
+	const asText = (text: string) => text
+	const asTemplateText = (text: string) => escapeTemplateText(text, sentHtml)
 
 	// When originalValue contains CMS placeholders (child elements like {{cms:cms-5}}),
 	// replace only the text segments between placeholders directly in the sourceSnippet.
@@ -993,12 +999,17 @@ export function applyTextChange(
 	// returns the entire line, not just the individual child tag).
 	const placeholderPattern = /\{\{cms:[^}]+\}\}/g
 	if (placeholderPattern.test(originalValue)) {
-		return applyTextChangeWithPlaceholders(insideYaml, content, snippetAt, sourceSnippet, originalValue, newText, innerFrom, innerTo)
+		const typedPart = templateText ? asTemplateText : asText
+		return applyTextChangeWithPlaceholders(insideYaml, content, snippetAt, sourceSnippet, originalValue, newText, typedPart, innerFrom, innerTo)
 	}
 
 	// No placeholders — resolve and match directly
 	const resolvedNewText = resolveCmsPlaceholders(newText, manifest)
 	const resolvedOriginal = resolveCmsPlaceholders(originalValue, manifest)
+	// A string literal in a template expression (`{sent ? 'Sent' : 'Failed'}`) takes
+	// the text as it is, and so does a quoted attribute value.
+	const typed = templateText && !sitsInQuotes(sourceSnippet, innerFrom, innerTo, resolvedOriginal) ? asTemplateText : asText
+	const typedNewText = typed(resolvedNewText)
 
 	// Every path below hands its result to `write`, so the frontmatter guard sits on
 	// all of them rather than on whichever one happened to be the last resort.
@@ -1034,14 +1045,14 @@ export function applyTextChange(
 	}
 
 	// Replace resolvedOriginal with resolvedNewText WITHIN the sourceSnippet
-	const updatedSnippet = replaceInText(resolvedOriginal, resolvedNewText)
+	const updatedSnippet = replaceInText(resolvedOriginal, typedNewText)
 
 	if (updatedSnippet === sourceSnippet) {
 		// Try YAML key-value replacement for multi-line frontmatter values
 		// (e.g., "title: long text\n  that wraps")
 		// Try AST-based <br> normalization (browser normalizes <br class="..." /> to <br>
 		// and collapses surrounding whitespace/indentation)
-		const brResult = tryBrNormalizedChange(sourceSnippet, resolvedOriginal, resolvedNewText)
+		const brResult = tryBrNormalizedChange(sourceSnippet, resolvedOriginal, typedNewText)
 		if (brResult !== null) {
 			return write(brResult)
 		}
@@ -1063,13 +1074,15 @@ export function applyTextChange(
 			// changed preserves every entity the edit didn't touch.
 			const spliced = /<[^>]+>/.test(resolvedNewText)
 				? null
-				: spliceIntoEntitySource(matchedText, resolvedOriginal, resolvedNewText)
+				: spliceIntoEntitySource(matchedText, resolvedOriginal, resolvedNewText, typed)
 			// A replacement carrying its own markup gets the nbsp pass only — encoding
 			// `&`/`<`/`"` there would mangle the tags the editor just sent.
 			const replacement = spliced
-				?? (/<[^>]+>/.test(resolvedNewText)
-					? encodeNbspLike(resolvedNewText, matchedText)
-					: encodeEntitiesLike(resolvedNewText, matchedText))
+				?? typed(
+					/<[^>]+>/.test(resolvedNewText)
+						? encodeNbspLike(resolvedNewText, matchedText)
+						: encodeEntitiesLike(resolvedNewText, matchedText),
+				)
 			const updatedWithEntity = replaceInText(matchedText, replacement)
 			return write(updatedWithEntity)
 		}
@@ -1088,10 +1101,10 @@ export function applyTextChange(
 			const isHtmlReplacement = /<[^>]+>/.test(resolvedNewText)
 			if (isHtmlReplacement || !/<[^>]+>/.test(innerContent)) {
 				// Plain text keeps the entities it did not touch (`&copy;`, `&ndash;`).
-				const spliced = isHtmlReplacement ? null : spliceIntoEntitySource(innerContent, resolvedOriginal, resolvedNewText)
-				return writeElement(openTag + (spliced ?? resolvedNewText) + closeTag)
+				const spliced = isHtmlReplacement ? null : spliceIntoEntitySource(innerContent, resolvedOriginal, resolvedNewText, typed)
+				return writeElement(openTag + (spliced ?? typedNewText) + closeTag)
 			}
-			const splicedInner = spliceTextAcrossInlineMarkup(innerContent, resolvedOriginal, resolvedNewText)
+			const splicedInner = spliceTextAcrossInlineMarkup(innerContent, resolvedOriginal, resolvedNewText, typed)
 			if (splicedInner !== null) {
 				return writeElement(openTag + splicedInner + closeTag)
 			}
@@ -1122,6 +1135,7 @@ function applyTextChangeWithPlaceholders(
 	sourceSnippet: string,
 	originalValue: string,
 	newText: string,
+	typed: (text: string) => string,
 	innerFrom = 0,
 	innerTo = sourceSnippet.length,
 ): { success: true; content: string } | { success: false; error: string } {
@@ -1154,6 +1168,7 @@ function applyTextChangeWithPlaceholders(
 			if (matchedText !== oldPart) {
 				newPart = encodeEntitiesLike(newPart, matchedText)
 			}
+			newPart = typed(newPart)
 			updatedInner = updatedInner.replace(matchedText, escapeReplacement(newPart))
 			anyChange = true
 		} else {
@@ -1229,6 +1244,37 @@ function frontmatterBlock(content: string): { start: number; end: number } | nul
 /** A `<` that opens a tag, as opposed to one that is simply part of the text (`a < b`). */
 function looksLikeMarkup(text: string): boolean {
 	return /<[a-zA-Z/!]/.test(text)
+}
+
+/** Files whose markup is a template, where `{` opens an expression. */
+const TEMPLATE_SOURCE = /\.(astro|mdx)$/i
+
+function isTemplateSource(sourcePath: string | undefined): boolean {
+	return !!sourcePath && TEMPLATE_SOURCE.test(sourcePath)
+}
+
+const TEMPLATE_TEXT_ESCAPES: Record<string, string> = { '{': '&#123;', '}': '&#125;', '<': '&lt;' }
+
+/**
+ * Spell typed text so a template reads it as text. The editor's own markup stays:
+ * the `<br>` and `{{cms:…}}` markers of a plain value, and the tags of an html
+ * value, whose text the browser already wrote with `&lt;` for a typed `<`.
+ */
+function escapeTemplateText(text: string, html: boolean): string {
+	const markup = html ? /(<[^>]*>|\{\{cms:[^}]+\}\})/ : /(<br>|\{\{cms:[^}]+\}\})/
+	return text
+		.split(markup)
+		.map((part, i) => i % 2 === 1 ? part : part.replace(/[{}<]/g, ch => TEMPLATE_TEXT_ESCAPES[ch] ?? ch))
+		.join('')
+}
+
+/** Is `text`, as found in the element's content, the whole of a quoted string? */
+function sitsInQuotes(snippet: string, from: number, to: number, text: string): boolean {
+	const found = findTextInSnippet(snippet.slice(from, to), text)
+	if (!found) return false
+	const at = snippet.indexOf(found, from)
+	const quote = snippet[at - 1]
+	return (quote === '"' || quote === "'" || quote === '`') && snippet[at + found.length] === quote
 }
 
 interface SourceLiteral {
@@ -1403,6 +1449,7 @@ function spliceTextAcrossInlineMarkup(
 	innerContent: string,
 	originalText: string,
 	newText: string,
+	typed: (text: string) => string,
 ): string | null {
 	const tokens = innerContent.split(/(<[^>]+>)/)
 	const isTag = (token: string) => token.startsWith('<')
@@ -1437,7 +1484,7 @@ function spliceTextAcrossInlineMarkup(
 	// A pure insertion has no run of its own to land in; it belongs outside whatever
 	// inline element sits at the seam, not inside it.
 	if (start === originalEnd) {
-		const inserted = newText.slice(start, newEnd)
+		const inserted = typed(newText.slice(start, newEnd))
 		if (start === 0) return inserted + innerContent
 		if (start === originalText.length) return innerContent + inserted
 	}
@@ -1450,7 +1497,7 @@ function spliceTextAcrossInlineMarkup(
 
 	const token = tokens[run.index]!
 	tokens[run.index] = token.slice(0, run.offsets[start - run.start])
-		+ newText.slice(start, newEnd)
+		+ typed(newText.slice(start, newEnd))
 		+ token.slice(run.offsets[originalEnd - run.start])
 	return tokens.join('')
 }
@@ -1472,6 +1519,8 @@ const ENTITY_ALTERNATIVES = new Map<string, string[]>([
 	['>', ['&gt;']],
 	['"', ['&quot;']],
 	["'", ['&#39;', '&apos;']],
+	['{', ['&#123;', '&lbrace;']],
+	['}', ['&#125;', '&rbrace;']],
 ])
 
 /**
@@ -1592,7 +1641,7 @@ function decodeEntityMatch(match: RegExpExecArray): string | undefined {
  * plain space. Returns null when the source doesn't decode to `original`, leaving
  * the caller its whole-match fallback.
  */
-function spliceIntoEntitySource(source: string, original: string, replacement: string): string | null {
+function spliceIntoEntitySource(source: string, original: string, replacement: string, typed: (text: string) => string): string | null {
 	const { text: decoded, offsets } = decodeEntitiesWithOffsets(source)
 	if (decoded.length !== original.length) return null
 	for (let i = 0; i < decoded.length; i++) {
@@ -1616,7 +1665,7 @@ function spliceIntoEntitySource(source: string, original: string, replacement: s
 
 	const head = source.slice(0, offsets[start])
 	const rest = source.slice(offsets[originalEnd])
-	return head + encodeEntitiesLike(replacement.slice(start, newEnd), source) + rest
+	return head + typed(encodeEntitiesLike(replacement.slice(start, newEnd), source)) + rest
 }
 
 /**
