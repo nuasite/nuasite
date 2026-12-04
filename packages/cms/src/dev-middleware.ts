@@ -1,4 +1,5 @@
 import { createCmsCore, createNodeFs, resolveByteRange } from '@nuasite/cms-core'
+import { existsSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -10,6 +11,7 @@ import { handleCors, sendError } from './handlers/request-utils.ts'
 import type { ManifestWriter } from './manifest-writer.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
 import { currentProjectContext } from './project/context.ts'
+import { READ_ONLY_REQUEST_HEADER } from './read-only-request.ts'
 import type { CmsMarkerOptions, ComponentDefinition } from './types.ts'
 import { normalizePagePath } from './utils.ts'
 
@@ -41,24 +43,33 @@ export interface DevMiddlewareOptions {
 	collectionOverrides?: CollectionOverrides
 }
 
-/**
- * Set by a host that proxies the dev server to someone who may only look at the site (a read-only
- * viewer, a share-link visitor). Such a request gets no editor route and no `/@fs/` source read.
- * Any value counts: the header only takes access away, so a client that sends it harms only itself.
- */
-export const READ_ONLY_REQUEST_HEADER = 'x-nua-read-only'
-
-/** What a rendered page loads from `/@fs/`: Astro dev serves an imported image's `.src` there. */
-const FS_IMAGE_FILE = /\.(avif|webp|png|jpe?g|gif|svg|ico)$/i
+/** What a rendered page loads from outside the root: Astro dev serves an imported image's `.src` from `/@fs/`. */
+const IMAGE_FILE = /\.(avif|webp|png|jpe?g|gif|svg|ico)$/i
 
 function isReadOnlyRequest(req: IncomingMessage): boolean {
 	return req.headers[READ_ONLY_REQUEST_HEADER] !== undefined
 }
 
-/** Whether a read-only request asks Vite for a file by its filesystem path, normalized the way Vite's own `/@fs/` check reads it. */
-function isFsSourceRead(req: IncomingMessage): boolean {
-	const { pathname } = new URL((req.url || '/').replace(/^\/{2,}/, '/'), 'http://localhost')
-	return pathname.startsWith('/@fs/') && !FS_IMAGE_FILE.test(pathname)
+/**
+ * Whether a request may ask Vite for a file outside the root, read the way Vite's transform and `/@fs/` middlewares
+ * read it: a leading `//` collapsed, `decodeURI`, a `/@id/` prefix dropped. Vite serves such a file as `/@fs/<path>`,
+ * and as a bare absolute path when the root has no file at it.
+ */
+function isOutsideRootRead(req: IncomingMessage, root: string): boolean {
+	const url = req.url || '/'
+	let file: string
+	try {
+		// Vite resolves a dot segment it gets raw against the root, so `/src/../../x` leaves it; a page never asks for one.
+		if (/(^|\/)\.\.?(\/|$)/.test(decodeURI(url.split('?')[0] ?? ''))) return true
+		file = decodeURI(new URL(url.replace(/^\/{2,}/, '/'), 'http://localhost').pathname)
+	} catch {
+		return true
+	}
+	if (file.startsWith('/@id/')) file = file.slice('/@id/'.length)
+	if (IMAGE_FILE.test(file)) return false
+	if (file.startsWith('/@fs/')) return true
+	// A file only: a page route such as `/home` or `/media` names a directory on the host too.
+	return path.isAbsolute(file) && !existsSync(path.join(root, file)) && statSync(file, { throwIfNoEntry: false })?.isFile() === true
 }
 
 export function createDevMiddleware(
@@ -72,9 +83,10 @@ export function createDevMiddleware(
 	const isPublicStaticFile = options.isPublicStaticFile ?? (() => false)
 	const editor = new EditorService({ context: currentProjectContext(), config, manifestWriter, componentDefinitions })
 
-	// First, ahead of Vite's own middlewares, which serve `/@fs/`.
+	// First, ahead of Vite's own middlewares, which serve files outside the root.
+	const root = getProjectRoot()
 	server.middlewares.use((req, res, next) => {
-		if (isReadOnlyRequest(req) && isFsSourceRead(req)) {
+		if (isReadOnlyRequest(req) && isOutsideRootRead(req, root)) {
 			res.statusCode = 403
 			res.setHeader('Content-Type', 'text/plain; charset=utf-8')
 			res.end('This preview is read only.')

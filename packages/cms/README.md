@@ -81,7 +81,13 @@ When no `proxy` is configured, the integration spins up a local API at `/_nua/cm
 
 ### Read-only requests
 
-A host that proxies the dev server to someone who may only look at the site (a read-only viewer, a share-link visitor) sets the `x-nua-read-only` request header (`READ_ONLY_REQUEST_HEADER`); any value counts. Such a request gets neither the global manifest (`/cms-manifest.json`) nor a page manifest (`/<page>.json`): the path goes on to the site, so its own `.json` files still load. A `/@fs/` read is refused with 403, except an image file, which Astro dev serves an imported image's `src` from. The host must refuse `/_nua/cms/*` itself.
+A host that serves the site to someone who may only look at it (a read-only viewer, a share-link visitor) sets the `x-nua-read-only` request header (`READ_ONLY_REQUEST_HEADER`). Any value counts.
+
+- Neither the dev middleware nor the editor host (`@nuasite/cms/editor-host`) answers such a request with the global manifest (`/cms-manifest.json`) or a page manifest (`/<page>.json`). The request goes on to the site, so the site's own `.json` files still load.
+- On the dev server, a read-only request for a file outside the root gets 403: `/@fs/…`, `/@id//@fs/…`, a bare absolute path, or a path with a dot segment.
+- Image files are the exception: Astro dev serves an imported image's `src` from `/@fs/`.
+- Files under the root stay readable (`/src/…`), as a dev server serves them to render the page.
+- The host must refuse `/_nua/*` itself.
 
 ### Update Payload
 

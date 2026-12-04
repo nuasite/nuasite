@@ -336,6 +336,17 @@ describe('createEditorHost', () => {
 		expect(body.pages.map(page => page.pathname)).toEqual(['/'])
 	})
 
+	test('a read-only request gets neither manifest; the host serves the path itself', async () => {
+		const host = await hostOver(project())
+		await host.processPage('/', renderedPage('/project'))
+		// The wire name a proxy sends, spelled out: a host in another repository sends it literally.
+		const readOnly = { headers: { 'x-nua-read-only': '1' } }
+
+		expect(await host.fetch(new Request('http://preview.test/index.json', readOnly))).toBeUndefined()
+		expect(await host.fetch(new Request('http://preview.test/cms-manifest.json', readOnly))).toBeUndefined()
+		expect((await fetchJson<PageManifest>(host, '/index.json')).status).toBe(200)
+	})
+
 	test('inserts a component next to another through the filesystem', async () => {
 		const fs = project()
 		const host = await hostOver(fs)
