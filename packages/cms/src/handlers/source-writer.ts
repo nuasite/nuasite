@@ -1044,6 +1044,16 @@ export function applyTextChange(
 		}
 	}
 
+	// A template literal is JavaScript wherever it sits in a template, so its text is
+	// compared decoded and written escaped: a typed backtick, `${` or `\` would end
+	// the literal, open an expression or start an escape sequence.
+	if (templateText) {
+		const literalResult = tryTemplateLiteralChange(sourceSnippet, innerFrom, innerTo, resolvedOriginal, resolvedNewText)
+		if (literalResult !== null) {
+			return write(literalResult)
+		}
+	}
+
 	// Replace resolvedOriginal with resolvedNewText WITHIN the sourceSnippet
 	const updatedSnippet = replaceInText(resolvedOriginal, typedNewText)
 
@@ -1423,6 +1433,25 @@ function tryJsStringLiteralChange(
 		}
 	}
 
+	return null
+}
+
+/**
+ * Rewrite text that is the whole value of a template literal within `from`..`to` of
+ * the snippet: `{`Hello world`}` in an element, or a backtick attribute value.
+ *
+ * Returns the updated snippet, or null when no template literal holds exactly this text.
+ */
+function tryTemplateLiteralChange(snippet: string, from: number, to: number, original: string, replacement: string): string | null {
+	const literal = /`((?:[^`\\]|\\[\s\S])*)`/g
+	literal.lastIndex = from
+	for (let match = literal.exec(snippet); match && match.index + match[0].length <= to; match = literal.exec(snippet)) {
+		// With an interpolation the rendered text is not the source's, so it never matches.
+		if (decodeJsString(match[1]!) !== original) continue
+		const end = match.index + match[0].length
+		const escapeNbsp = /\\u00[aA]0/.test(match[0])
+		return snippet.slice(0, match.index) + encodeJsString(replacement, '`', escapeNbsp) + snippet.slice(end)
+	}
 	return null
 }
 

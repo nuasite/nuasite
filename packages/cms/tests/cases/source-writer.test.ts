@@ -1253,6 +1253,21 @@ date: 2026-03-10
 				.toEqual({ success: true, content: `<p>{sent ? 'Sent {ok}' : 'Failed'}</p>` })
 		})
 
+		test('a template literal escapes a backtick, an interpolation and a backslash', () => {
+			expect(edit('<h1>{`Hello world`}</h1>', { originalValue: 'Hello world', newValue: 'Say `hi` ${name} C:\\dir {x}' }))
+				.toEqual({ success: true, content: '<h1>{`Say \\`hi\\` \\${name} C:\\\\dir {x}`}</h1>' })
+		})
+
+		test('a template literal is found by the text it renders', () => {
+			expect(edit('<h1>{`Say \\`hi\\` C:\\\\dir`}</h1>', { originalValue: 'Say `hi` C:\\dir', newValue: 'Say `hello` C:\\dir' }))
+				.toEqual({ success: true, content: '<h1>{`Say \\`hello\\` C:\\\\dir`}</h1>' })
+		})
+
+		test('a backtick prop is a template literal', () => {
+			expect(edit('<BaseLayout description=`Hello world` />', { originalValue: 'Hello world', newValue: 'Hello `world` ${x}' }))
+				.toEqual({ success: true, content: '<BaseLayout description=`Hello \\`world\\` \\${x}` />' })
+		})
+
 		test('a quoted prop takes the text as it is', () => {
 			expect(edit('<BaseLayout description="Hello world" />', { originalValue: 'Hello world', newValue: 'Hello {world' }))
 				.toEqual({ success: true, content: '<BaseLayout description="Hello {world" />' })
