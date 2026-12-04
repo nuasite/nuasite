@@ -145,7 +145,10 @@ describe('createEditorHost', () => {
 		// Astro renders the entity as written, and the browser shows a brace.
 		await host.processPage('/', renderedPage('/project', 'Hello &#123;world'))
 		const { body: second } = await fetchJson<PageManifest>(host, '/index.json')
-		expect((await save(host, [textChange(entryWithText(second, 'Hello {world'), 'Hello {world}')])).body).toEqual({ updated: 1 })
+		const escaped = entryWithText(second, 'Hello {world')
+		// Text the source finder cannot match is locked in the editor.
+		expect(escaped.textResolved).toBeUndefined()
+		expect((await save(host, [textChange(escaped, 'Hello {world}')])).body).toEqual({ updated: 1 })
 		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Hello &#123;world&#125;</h1>')
 	})
 

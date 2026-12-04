@@ -3,6 +3,7 @@ import { parse as parseYaml } from 'yaml'
 
 import { isHugoStyleEntry } from '../astro-image-paths.ts'
 import { getProjectRoot } from '../config.ts'
+import { decodeEntities } from '../handlers/element-span.ts'
 import { projectFiles } from '../project/context.ts'
 import type { Attribute, CollectionDefinition, ManifestEntry } from '../types.ts'
 import { escapeRegex, generateSourceHash, resolveSourcePath } from '../utils.ts'
@@ -39,17 +40,14 @@ import type { CachedParsedFile, CollectionReferenceIndex, ImageMatch, PageSource
  * Normalize text for comparison (handles escaping and entities)
  */
 export function normalizeText(text: string): string {
-	return text
+	const unescaped = text
 		.trim()
 		.replace(/\\'/g, "'") // Escaped single quotes
 		.replace(/\\"/g, '"') // Escaped double quotes
-		.replace(/&#39;/g, "'") // HTML entity for apostrophe
-		.replace(/&quot;/g, '"') // HTML entity for quote
-		.replace(/&apos;/g, "'") // HTML entity for apostrophe (alternative)
-		.replace(/&amp;/g, '&') // HTML entity for ampersand
-		.replace(/&nbsp;/gi, ' ') // HTML entity for non-breaking space
 		.replace(/<br\s*\/?>/gi, '\n') // Normalize <br> tags to newlines
 		.replace(/<wbr\s*\/?>/gi, '') // Strip <wbr> tags (word break opportunity, no visible content)
+	// Entities are decoded once the tags are handled, so an escaped `&lt;br&gt;` stays text.
+	return decodeEntities(unescaped)
 		.replace(/\s+/g, ' ') // Normalize whitespace
 		.toLowerCase()
 }
