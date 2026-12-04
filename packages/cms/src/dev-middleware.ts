@@ -1,5 +1,4 @@
 import { createCmsCore, createNodeFs, resolveByteRange } from '@nuasite/cms-core'
-import { existsSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -21,6 +20,8 @@ interface ViteDevServerLike {
 		use: (middleware: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void
 	}
 	transformIndexHtml: (url: string, html: string) => Promise<string>
+	/** Vite's resolved config; a non-Vite host (pletivo) may have none. */
+	config?: { server?: { fs?: { allow?: readonly string[] } } }
 	watcher?: {
 		on: (event: string, listener: (...args: any[]) => void) => any
 		removeListener: (event: string, listener: (...args: any[]) => void) => any
@@ -50,12 +51,17 @@ function isReadOnlyRequest(req: IncomingMessage): boolean {
 	return req.headers[READ_ONLY_REQUEST_HEADER] !== undefined
 }
 
+function isUnder(file: string, directory: string): boolean {
+	return file === directory || file.startsWith(directory.endsWith('/') ? directory : `${directory}/`)
+}
+
 /**
  * Whether a request may ask Vite for a file outside the root, read the way Vite's transform and `/@fs/` middlewares
- * read it: a leading `//` collapsed, `decodeURI`, a `/@id/` prefix dropped. Vite serves such a file as `/@fs/<path>`,
- * and as a bare absolute path when the root has no file at it.
+ * read it: a leading `//` collapsed, `decodeURI`, a `/@id/` prefix dropped. Vite serves such a file at `/@fs/<path>`,
+ * and at the bare absolute path, which it also completes with an extension, an index file or a package's `main`.
+ * So every absolute path under a directory Vite may serve (`server.fs.allow`) but not under the root counts.
  */
-function isOutsideRootRead(req: IncomingMessage, root: string): boolean {
+function isOutsideRootRead(req: IncomingMessage, root: string, allowed: readonly string[]): boolean {
 	const url = req.url || '/'
 	let file: string
 	try {
@@ -68,8 +74,7 @@ function isOutsideRootRead(req: IncomingMessage, root: string): boolean {
 	if (file.startsWith('/@id/')) file = file.slice('/@id/'.length)
 	if (IMAGE_FILE.test(file)) return false
 	if (file.startsWith('/@fs/')) return true
-	// A file only: a page route such as `/home` or `/media` names a directory on the host too.
-	return path.isAbsolute(file) && !existsSync(path.join(root, file)) && statSync(file, { throwIfNoEntry: false })?.isFile() === true
+	return !isUnder(file, root) && allowed.some(directory => isUnder(file, directory))
 }
 
 export function createDevMiddleware(
@@ -85,8 +90,9 @@ export function createDevMiddleware(
 
 	// First, ahead of Vite's own middlewares, which serve files outside the root.
 	const root = getProjectRoot()
+	const allowed = server.config?.server?.fs?.allow ?? []
 	server.middlewares.use((req, res, next) => {
-		if (isReadOnlyRequest(req) && isOutsideRootRead(req, root)) {
+		if (isReadOnlyRequest(req) && isOutsideRootRead(req, root, allowed)) {
 			res.statusCode = 403
 			res.setHeader('Content-Type', 'text/plain; charset=utf-8')
 			res.end('This preview is read only.')

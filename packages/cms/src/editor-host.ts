@@ -517,4 +517,5 @@ function injectIntoHead(html: string, snippet: string): string {
 	}
 	return `${snippet}\n${html}`
 }
+export { READ_ONLY_REQUEST_HEADER } from './read-only-request.ts'
 export { type ReloadClientOptions, reloadClientScript } from './reload-client.ts'

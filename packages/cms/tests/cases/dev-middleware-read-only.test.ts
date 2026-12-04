@@ -54,6 +54,8 @@ beforeAll(async () => {
 	await fs.writeFile(path.join(root, 'data.json'), '{"own":"file"}')
 	await fs.writeFile(path.join(outside, 'secret.ts'), `export const secret = "${SECRET}"\n`)
 	await fs.writeFile(path.join(outside, 'hero.png'), 'not really a png')
+	await fs.mkdir(path.join(outside, 'lib'))
+	await fs.writeFile(path.join(outside, 'lib', 'index.ts'), `export const lib = "${SECRET}"\n`)
 
 	const manifestWriter = new ManifestWriter('cms-manifest.json')
 	manifestWriter.addPage('/about', {}, {})
@@ -108,21 +110,26 @@ describe('dev middleware: a read-only request', () => {
 		expect((await get(`/@fs${outside}/secret.ts`)).body).toContain(SECRET)
 	})
 
-	test('gets no file outside the root, by any of the paths Vite serves one at', async () => {
-		const paths = [
-			`/@fs${outside}/secret.ts`,
-			`/@fs${outside}/secret.ts?import`,
-			`/@id//@fs${outside}/secret.ts`,
-			`${outside}/secret.ts`,
-			`${outside}/secret.ts?import`,
-			`//@fs${outside}/secret.ts`,
-			`/src/../../shared/secret.ts`,
-			`/src/%2e%2e/%2e%2e/shared/secret.ts`,
-		]
-		for (const rawPath of paths) {
-			const response = await get(rawPath, READ_ONLY)
-			expect({ rawPath, status: response.status, leaked: response.body.includes(SECRET) }).toEqual({ rawPath, status: 403, leaked: false })
-		}
+	test.each([
+		'/@fs{outside}/secret.ts',
+		'/@fs{outside}/secret.ts?import',
+		'/@id//@fs{outside}/secret.ts',
+		'{outside}/secret.ts',
+		'{outside}/secret.ts?import',
+		'{outside}/secret',
+		'/@id/{outside}/secret?import',
+		'{outside}/lib',
+		'//@fs{outside}/secret.ts',
+		'/src/../../shared/secret.ts',
+		'/src/%2e%2e/%2e%2e/shared/secret.ts',
+	])('gets no file outside the root at %s', async template => {
+		const response = await get(template.replace('{outside}', outside), READ_ONLY)
+		expect({ status: response.status, leaked: response.body.includes(SECRET) }).toEqual({ status: 403, leaked: false })
+	})
+
+	test('an editor gets what Vite completes an extension-less path to', async () => {
+		expect((await get(`${outside}/secret`)).body).toContain(SECRET)
+		expect((await get(`${outside}/lib`)).body).toContain(SECRET)
 	})
 
 	test("still loads an image outside the root: Astro dev serves an imported image's `.src` from /@fs/", async () => {
@@ -130,9 +137,8 @@ describe('dev middleware: a read-only request', () => {
 		expect(image.status).toBe(200)
 	})
 
-	test('a page whose path names a directory outside the root goes on to the site', async () => {
-		const page = await get(outside, READ_ONLY)
-		expect(page.status).not.toBe(403)
+	test('a page route that names a host directory Vite may not serve goes on to the site', async () => {
+		expect((await get('/home', READ_ONLY)).status).not.toBe(403)
 	})
 
 	test('still loads a module in the root', async () => {
