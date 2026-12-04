@@ -158,8 +158,7 @@ function generatePageContent(
 	title: string,
 	layoutImport: { importPath: string; componentName: string } | null,
 ): string {
-	const escapedTitle = title.replace(/'/g, "\\'").replace(/`/g, '\\`')
-	const htmlTitle = escapeHtml(title)
+	const textTitle = escapeTemplateText(title)
 
 	if (layoutImport) {
 		const { importPath, componentName } = layoutImport
@@ -167,9 +166,9 @@ function generatePageContent(
 import ${componentName} from '${importPath}'
 ---
 
-<${componentName} title="${escapedTitle}" description="">
+<${componentName} title=${propValue(title)} description="">
 \t<main>
-\t\t<h1>${htmlTitle}</h1>
+\t\t<h1>${textTitle}</h1>
 \t</main>
 </${componentName}>
 `
@@ -183,11 +182,11 @@ import ${componentName} from '${importPath}'
 \t<head>
 \t\t<meta charset="utf-8" />
 \t\t<meta name="viewport" content="width=device-width" />
-\t\t<title>${escapedTitle}</title>
+\t\t<title>${textTitle}</title>
 \t</head>
 \t<body>
 \t\t<main>
-\t\t\t<h1>${htmlTitle}</h1>
+\t\t\t<h1>${textTitle}</h1>
 \t\t</main>
 \t</body>
 </html>
@@ -195,9 +194,26 @@ import ${componentName} from '${importPath}'
 }
 
 function replacePageTitle(content: string, newTitle: string): string {
-	let result = content
-	result = result.replace(/(title\s*=\s*")([^"]*)(")/, `$1${newTitle}$3`)
-	result = result.replace(/(<title>)([^<]*)(<\/title>)/, `$1${newTitle}$3`)
-	result = result.replace(/(<h1[^>]*>)([^<]*)(<\/h1>)/, `$1${escapeHtml(newTitle)}$3`)
-	return result
+	// Replacer functions, so a `$` in the title is not read as a replacement pattern.
+	const textTitle = escapeTemplateText(newTitle)
+	return content
+		.replace(/title\s*=\s*"[^"]*"/, () => `title=${propValue(newTitle)}`)
+		.replace(/(<title>)[^<]*(<\/title>)/, (_, open: string, close: string) => open + textTitle + close)
+		.replace(/(<h1[^>]*>)[^<]*(<\/h1>)/, (_, open: string, close: string) => open + textTitle + close)
+}
+
+/**
+ * A component prop. Astro's build passes a quoted value on as written, entities
+ * included, so only a `"` needs the value spelled as an expression.
+ */
+function propValue(text: string): string {
+	return text.includes('"') ? `{${JSON.stringify(text)}}` : `"${text}"`
+}
+
+/**
+ * Text for an Astro template: besides the HTML escapes, `{` and `}` open and close
+ * an expression there.
+ */
+function escapeTemplateText(text: string): string {
+	return escapeHtml(text).replace(/\{/g, '&#123;').replace(/\}/g, '&#125;')
 }

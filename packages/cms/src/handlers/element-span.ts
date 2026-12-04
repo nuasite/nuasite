@@ -280,6 +280,8 @@ export const NAMED_ENTITIES: Record<string, string> = {
 	trade: '\u2122',
 	times: '\u00D7',
 	euro: '\u20AC',
+	lbrace: '{',
+	rbrace: '}',
 }
 
 function decodeEntities(text: string): string {

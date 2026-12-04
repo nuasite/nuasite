@@ -1194,6 +1194,75 @@ date: 2026-03-10
 			expect(result).toEqual({ success: true, content: '<h3>!<strong>bar</strong> foo</h3>' })
 		})
 	})
+
+	// A lone `{` written as typed opens an expression and a `<` a tag; the site's build then fails.
+	describe('typed text in a template stays text', () => {
+		const edit = (snippet: string, change: Partial<ChangePayload>) =>
+			applyTextChange(snippet, makeChange({ sourceSnippet: snippet, ...change }), emptyManifest)
+
+		test('a lone brace', () => {
+			expect(edit('<h1>Hello world</h1>', { originalValue: 'Hello world', newValue: 'Hello {world' }))
+				.toEqual({ success: true, content: '<h1>Hello &#123;world</h1>' })
+		})
+
+		test('a tag and an expression', () => {
+			expect(edit('<h1>Hello world</h1>', { originalValue: 'Hello world', newValue: 'a <b c={ d}' }))
+				.toEqual({ success: true, content: '<h1>a &lt;b c=&#123; d&#125;</h1>' })
+		})
+
+		test("the editor's line break stays a tag", () => {
+			expect(edit('<p>One<br>two</p>', { originalValue: 'One<br>two', newValue: 'One {x}<br>two' }))
+				.toEqual({ success: true, content: '<p>One &#123;x&#125;<br>two</p>' })
+		})
+
+		test('the tags of an html value stay, its text is escaped', () => {
+			const snippet = '<h2>Hello <span class="a">world</span></h2>'
+			expect(
+				edit(snippet, {
+					originalValue: 'Hello world',
+					newValue: 'Hello {world}',
+					htmlValue: 'Hello {<span class="a">world</span>}',
+					hasStyledContent: true,
+				}),
+			)
+				.toEqual({ success: true, content: '<h2>Hello &#123;<span class="a">world</span>&#125;</h2>' })
+		})
+
+		test('next to an entity the source spells', () => {
+			expect(edit('<p>Tom &amp; Jerry</p>', { originalValue: 'Tom & Jerry', newValue: 'Tom & {Jerry}' }))
+				.toEqual({ success: true, content: '<p>Tom &amp; &#123;Jerry&#125;</p>' })
+		})
+
+		test('spliced into a run next to inline markup', () => {
+			expect(edit('<li><strong>Kurzy</strong> pro lidi.</li>', { originalValue: 'Kurzy pro lidi.', newValue: 'Kurzy pro {lidi}.' }))
+				.toEqual({ success: true, content: '<li><strong>Kurzy</strong> pro &#123;lidi&#125;.</li>' })
+		})
+
+		test('around a nested element', () => {
+			expect(edit('<p>Write <a href="/x">us</a> now</p>', { originalValue: 'Write {{cms:cms-1}} now', newValue: 'Write {{cms:cms-1}} {now}' }))
+				.toEqual({ success: true, content: '<p>Write <a href="/x">us</a> &#123;now&#125;</p>' })
+		})
+
+		test('text escaped by an earlier edit is found and edited again', () => {
+			expect(edit('<h1>Hello &#123;world</h1>', { originalValue: 'Hello {world', newValue: 'Hello {world}' }))
+				.toEqual({ success: true, content: '<h1>Hello &#123;world&#125;</h1>' })
+		})
+
+		test('a string literal in an expression takes the text as it is', () => {
+			expect(edit(`<p>{sent ? 'Sent' : 'Failed'}</p>`, { originalValue: 'Sent', newValue: 'Sent {ok}' }))
+				.toEqual({ success: true, content: `<p>{sent ? 'Sent {ok}' : 'Failed'}</p>` })
+		})
+
+		test('a quoted prop takes the text as it is', () => {
+			expect(edit('<BaseLayout description="Hello world" />', { originalValue: 'Hello world', newValue: 'Hello {world' }))
+				.toEqual({ success: true, content: '<BaseLayout description="Hello {world" />' })
+		})
+
+		test('a markdown body is not a template', () => {
+			expect(edit('Hello world', { originalValue: 'Hello world', newValue: 'Hello {world', sourcePath: '/post.md' }))
+				.toEqual({ success: true, content: 'Hello {world' })
+		})
+	})
 })
 
 describe('applyAttributeChanges', () => {
