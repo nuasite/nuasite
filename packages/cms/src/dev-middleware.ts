@@ -20,7 +20,7 @@ interface ViteDevServerLike {
 		use: (middleware: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void
 	}
 	transformIndexHtml: (url: string, html: string) => Promise<string>
-	/** Vite's resolved config; a non-Vite host (pletivo) may have none. */
+	/** Vite's resolved config; a non-Vite host (pletivo) has no `server.fs`. */
 	config?: { server?: { fs?: { allow?: readonly string[] } } }
 	watcher?: {
 		on: (event: string, listener: (...args: any[]) => void) => any

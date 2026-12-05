@@ -98,7 +98,7 @@ Known ways past the refusals:
 Other limits:
 
 - A page module that lives outside the root (a component of a workspace package, which Vite serves from `/@fs/`) does not load for a read-only request.
-- If `server.fs.allow` contains `/`, every read-only path outside the root is refused, page routes included.
+- A read-only request whose URL path lies under a directory in `server.fs.allow` outside the root is refused, even when it names a page route. With `/` in `server.fs.allow`, that is nearly every request (`/`, `/src/…`, `/@vite/client`), so the preview does not render.
 - On a host that is not Vite (pletivo), there is no `server.fs.allow`, so absolute paths are not refused. The manifest, `/@fs/` and dot-segment refusals still apply.
 - The host must refuse `/_nua/*` itself.
 
