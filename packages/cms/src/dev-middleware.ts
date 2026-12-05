@@ -10,6 +10,7 @@ import { handleCors, sendError } from './handlers/request-utils.ts'
 import type { ManifestWriter } from './manifest-writer.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
 import { currentProjectContext } from './project/context.ts'
+import { READ_ONLY_REQUEST_HEADER } from './read-only-request.ts'
 import type { CmsMarkerOptions, ComponentDefinition } from './types.ts'
 import { normalizePagePath } from './utils.ts'
 
@@ -19,6 +20,8 @@ interface ViteDevServerLike {
 		use: (middleware: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void
 	}
 	transformIndexHtml: (url: string, html: string) => Promise<string>
+	/** Vite's resolved config; a non-Vite host (pletivo) has no `server.fs`. */
+	config?: { server?: { fs?: { allow?: readonly string[] } } }
 	watcher?: {
 		on: (event: string, listener: (...args: any[]) => void) => any
 		removeListener: (event: string, listener: (...args: any[]) => void) => any
@@ -41,6 +44,40 @@ export interface DevMiddlewareOptions {
 	collectionOverrides?: CollectionOverrides
 }
 
+/** What a rendered page loads from outside the root: Astro dev serves an imported image's `.src` from `/@fs/`. */
+const IMAGE_FILE = /\.(avif|webp|png|jpe?g|gif|svg|ico)$/i
+
+function isReadOnlyRequest(req: IncomingMessage): boolean {
+	return req.headers[READ_ONLY_REQUEST_HEADER] !== undefined
+}
+
+function isUnder(file: string, directory: string): boolean {
+	return file === directory || file.startsWith(directory.endsWith('/') ? directory : `${directory}/`)
+}
+
+/**
+ * Whether a request may ask Vite for a file outside the root, read the way Vite's transform and `/@fs/` middlewares
+ * read it: a leading `//` collapsed, `decodeURI`, a `/@id/` prefix dropped. Vite serves such a file at `/@fs/<path>`,
+ * and at the bare absolute path, which it also completes with an extension, an index file or a package's `main`.
+ * So every absolute path under a directory Vite may serve (`server.fs.allow`) but not under the root counts.
+ * Best effort, not a file access boundary: symlinks, aliases and bare specifiers get past it (README, "Read-only requests").
+ */
+function isOutsideRootRead(req: IncomingMessage, root: string, allowed: readonly string[]): boolean {
+	const url = req.url || '/'
+	let file: string
+	try {
+		// Vite resolves a dot segment it gets raw against the root, so `/src/../../x` leaves it; a page never asks for one.
+		if (/(^|\/)\.\.?(\/|$)/.test(decodeURI(url.split('?')[0] ?? ''))) return true
+		file = decodeURI(new URL(url.replace(/^\/{2,}/, '/'), 'http://localhost').pathname)
+	} catch {
+		return true
+	}
+	if (file.startsWith('/@id/')) file = file.slice('/@id/'.length)
+	if (IMAGE_FILE.test(file)) return false
+	if (file.startsWith('/@fs/')) return true
+	return !isUnder(file, root) && allowed.some(directory => isUnder(file, directory))
+}
+
 export function createDevMiddleware(
 	server: ViteDevServerLike,
 	config: Required<CmsMarkerOptions>,
@@ -51,6 +88,19 @@ export function createDevMiddleware(
 ) {
 	const isPublicStaticFile = options.isPublicStaticFile ?? (() => false)
 	const editor = new EditorService({ context: currentProjectContext(), config, manifestWriter, componentDefinitions })
+
+	// First, ahead of Vite's own middlewares, which serve files outside the root.
+	const root = getProjectRoot()
+	const allowed = server.config?.server?.fs?.allow ?? []
+	server.middlewares.use((req, res, next) => {
+		if (isReadOnlyRequest(req) && isOutsideRootRead(req, root, allowed)) {
+			res.statusCode = 403
+			res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+			res.end('This preview is read only.')
+			return
+		}
+		next()
+	})
 
 	// Serve uploaded media files directly from disk.
 	// Vite's public dir middleware caches file listings, so newly uploaded files
@@ -146,7 +196,7 @@ export function createDevMiddleware(
 	// Serve global CMS manifest (component definitions, available colors, collection definitions, and settings)
 	server.middlewares.use(async (req, res, next) => {
 		const pathname = (req.url || '').split('?')[0]
-		if (pathname === '/cms-manifest.json') {
+		if (pathname === '/cms-manifest.json' && !isReadOnlyRequest(req)) {
 			res.setHeader('Content-Type', 'application/json')
 			res.setHeader('Access-Control-Allow-Origin', '*')
 			res.setHeader('Cache-Control', 'no-store')
@@ -158,6 +208,11 @@ export function createDevMiddleware(
 
 	// Serve per-page manifest endpoints (e.g., /about.json for /about page)
 	server.middlewares.use(async (req, res, next) => {
+		// A read-only request gets the site's own `.json` file, never a page manifest.
+		if (isReadOnlyRequest(req)) {
+			next()
+			return
+		}
 		const url = new URL(req.url || '/', 'http://localhost')
 
 		// Match /*.json pattern (but not files that actually exist)

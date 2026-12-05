@@ -79,6 +79,29 @@ When no `proxy` is configured, the integration spins up a local API at `/_nua/cm
 | GET     | `/_nua/cms/deployment/status` | Returns `{ currentDeployment: null, pendingCount: 0 }` |
 | OPTIONS | `/_nua/cms/*`                 | CORS preflight                                         |
 
+### Read-only requests
+
+A host that serves the site to someone who may only look at it (a read-only viewer, a share-link visitor) sets the `x-nua-read-only` request header (`READ_ONLY_REQUEST_HEADER`, exported from `@nuasite/cms` and `@nuasite/cms/editor-host`). Any value counts.
+
+- Neither the dev middleware nor the editor host (`@nuasite/cms/editor-host`) answers such a request with the global manifest (`/cms-manifest.json`) or a page manifest (`/<page>.json`). The request goes on to the site, so the site's own `.json` files still load.
+- On a Vite dev server, a read-only request gets 403 for a path that reaches a file outside the root: `/@fs/…`, `/@id//@fs/…`, any absolute path under Vite's `server.fs.allow` but not under the root (Vite completes these with an extension, an index file or a package's `main`), and a raw path with a dot segment. Image files are the exception: Astro dev serves an imported image's `src` from `/@fs/`.
+
+**The Vite dev server is not a file access boundary.** These refusals close the common ways a read-only request asks Vite for a file outside the root, not every way. Vite resolves a request through its plugins, aliases, symlinks and `server.fs` options, so a read-only visitor can still read files Vite is willing to serve. A host that must keep files from a visitor isolates the dev server instead: run it in a sandbox that holds only what the visitor may see.
+
+Known ways past the refusals:
+
+- Files under the root stay readable (`/src/…`, `/node_modules/…`), as a dev server serves them to render the page. This includes a workspace package linked into the root's `node_modules`.
+- A bare specifier or a `resolve.alias` that resolves outside the root (`/@id/<package>/…`, `/@id/<alias>/…`).
+- A symlinked absolute path that leads into a directory under `server.fs.allow` (on Linux, `/proc/self/root/<path>`). Vite follows the link; the refusal compares the path as written.
+- With `server.fs.strict: false`, Vite serves any file on the host, and an absolute path outside `server.fs.allow` is not refused.
+
+Other limits:
+
+- A page module that lives outside the root (a component of a workspace package, which Vite serves from `/@fs/`) does not load for a read-only request.
+- A read-only request whose URL path lies under a directory in `server.fs.allow` outside the root is refused, even when it names a page route. With `/` in `server.fs.allow`, that is nearly every request (`/`, `/src/…`, `/@vite/client`), so the preview does not render.
+- On a host that is not Vite (pletivo), there is no `server.fs.allow`, so absolute paths are not refused. The manifest, `/@fs/` and dot-segment refusals still apply.
+- The host must refuse `/_nua/*` itself.
+
 ### Update Payload
 
 The `POST /update` endpoint accepts a batch of changes:

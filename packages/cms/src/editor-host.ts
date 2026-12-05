@@ -12,6 +12,7 @@ import { PAGE_REVISION_META } from './page-revision.ts'
 import { type AstroParse, createProjectContext, runInProjectContext } from './project/context.ts'
 import { currentRequestScope, InFlight, runInRequestScope } from './project/request-scope.ts'
 import type { CompileAstro } from './project/source-guard.ts'
+import { READ_ONLY_REQUEST_HEADER } from './read-only-request.ts'
 import { reloadClientScript } from './reload-client.ts'
 import { scanCollectionsWithoutOverrides } from './scan-cache.ts'
 import { parseTailwindConfig, parseTextStyles } from './tailwind-colors.ts'
@@ -302,6 +303,8 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 			}
 		}
 		if (request.method !== 'GET' && request.method !== 'HEAD') return undefined
+		// A read-only request gets the site's own `.json` file, never a manifest.
+		if (request.headers.has(READ_ONLY_REQUEST_HEADER)) return undefined
 		if (url.pathname === '/cms-manifest.json') {
 			await currentDefinitions()
 			return noStore(jsonResponse(await service.globalManifest()))
@@ -514,4 +517,5 @@ function injectIntoHead(html: string, snippet: string): string {
 	}
 	return `${snippet}\n${html}`
 }
+export { READ_ONLY_REQUEST_HEADER } from './read-only-request.ts'
 export { type ReloadClientOptions, reloadClientScript } from './reload-client.ts'
