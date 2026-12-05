@@ -60,6 +60,7 @@ function isUnder(file: string, directory: string): boolean {
  * read it: a leading `//` collapsed, `decodeURI`, a `/@id/` prefix dropped. Vite serves such a file at `/@fs/<path>`,
  * and at the bare absolute path, which it also completes with an extension, an index file or a package's `main`.
  * So every absolute path under a directory Vite may serve (`server.fs.allow`) but not under the root counts.
+ * Best effort, not a file access boundary: symlinks, aliases and bare specifiers get past it (README, "Read-only requests").
  */
 function isOutsideRootRead(req: IncomingMessage, root: string, allowed: readonly string[]): boolean {
 	const url = req.url || '/'
