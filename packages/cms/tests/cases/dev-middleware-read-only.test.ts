@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs/promises'
-import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { createServer, type ViteDevServer } from 'vite'
@@ -27,19 +27,61 @@ let outside: string
 let server: ViteDevServer
 let port: number
 
-/** A GET with the path sent as it is: `fetch` would resolve its dot segments before Vite saw them. */
+/** Decodes a `Transfer-Encoding: chunked` body; chunk sizes count bytes. */
+function unchunk(body: Buffer): Buffer {
+	const chunks: Buffer[] = []
+	let offset = 0
+	while (offset < body.length) {
+		const lineEnd = body.indexOf('\r\n', offset)
+		const size = Number.parseInt(body.subarray(offset, lineEnd).toString('latin1'), 16)
+		if (!(size > 0)) break
+		chunks.push(body.subarray(lineEnd + 2, lineEnd + 2 + size))
+		offset = lineEnd + 2 + size + 2
+	}
+	return Buffer.concat(chunks)
+}
+
+/** The status and body of a complete HTTP/1.1 response, or null while bytes are missing. */
+function parseResponse(response: Buffer, ended: boolean): { status: number; body: string } | null {
+	const headerEnd = response.indexOf('\r\n\r\n')
+	if (headerEnd === -1) return null
+	const head = response.subarray(0, headerEnd).toString('latin1')
+	const body = response.subarray(headerEnd + 4)
+	const status = Number(head.split(' ')[1])
+	const length = /^content-length:\s*(\d+)$/im.exec(head)?.[1]
+	if (length !== undefined) return body.length >= Number(length) ? { status, body: body.subarray(0, Number(length)).toString('utf8') } : null
+	if (/^transfer-encoding:\s*chunked$/im.test(head)) {
+		return body.indexOf('0\r\n\r\n') === 0 || body.includes('\r\n0\r\n\r\n') ? { status, body: unchunk(body).toString('utf8') } : null
+	}
+	return ended ? { status, body: body.toString('utf8') } : null
+}
+
+/**
+ * A GET with the path sent as it is, written to the socket: `fetch`, and the `node:http` client of Bun 1.3,
+ * resolve dot segments (encoded ones too) before Vite sees them. The server may keep the socket open, so the
+ * response ends at its length, not at the close.
+ */
 function get(rawPath: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
 	return new Promise((resolve, reject) => {
-		const request = http.request({ host: '127.0.0.1', port, path: rawPath, headers }, response => {
-			let body = ''
-			response.setEncoding('utf8')
-			response.on('data', chunk => {
-				body += chunk
-			})
-			response.on('end', () => resolve({ status: response.statusCode ?? 0, body }))
+		const lines = [`GET ${rawPath} HTTP/1.1`, 'Host: 127.0.0.1', 'Connection: close']
+		for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`)
+		const socket = net.connect(port, '127.0.0.1', () => socket.write(`${lines.join('\r\n')}\r\n\r\n`))
+		let received = Buffer.alloc(0)
+		const settle = (ended: boolean) => {
+			const response = parseResponse(received, ended)
+			if (response !== null) {
+				socket.destroy()
+				resolve(response)
+			} else if (ended) {
+				reject(new Error(`Incomplete response to ${rawPath}`))
+			}
+		}
+		socket.on('data', chunk => {
+			received = Buffer.concat([received, typeof chunk === 'string' ? Buffer.from(chunk) : chunk])
+			settle(false)
 		})
-		request.on('error', reject)
-		request.end()
+		socket.on('end', () => settle(true))
+		socket.on('error', reject)
 	})
 }
 
