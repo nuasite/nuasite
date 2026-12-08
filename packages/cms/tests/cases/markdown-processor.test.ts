@@ -24,6 +24,15 @@ describe('addMarkdownPlugins', () => {
 		expect(options.remarkPlugins).toEqual([remarkA])
 	})
 
+	test('adds the plugins to the top-level lists on Astro 6, which has no processor', () => {
+		const markdown = { remarkPlugins: [] as unknown[], rehypePlugins: [] as unknown[] }
+		const config = { markdown } as any
+		expect(addMarkdownPlugins(config, { remarkPlugins: [remarkA], rehypePlugins: [rehypeB] })).toBe(true)
+		addMarkdownPlugins(config, { remarkPlugins: [remarkA] })
+		expect(markdown.remarkPlugins).toEqual([remarkA])
+		expect(markdown.rehypePlugins).toEqual([rehypeB])
+	})
+
 	test('leaves a processor that does not run remark plugins alone', () => {
 		const { config, options } = configWith('satteri')
 		expect(addMarkdownPlugins(config, { remarkPlugins: [remarkA] })).toBe(false)

@@ -1,10 +1,11 @@
 import type { AstroConfig } from 'astro'
 
-type MarkdownPlugins = AstroConfig['markdown']['remarkPlugins']
+type RemarkPlugins = AstroConfig['markdown']['remarkPlugins']
+type RehypePlugins = AstroConfig['markdown']['rehypePlugins']
 
 interface UnifiedOptions {
-	remarkPlugins: MarkdownPlugins
-	rehypePlugins: MarkdownPlugins
+	remarkPlugins: RemarkPlugins
+	rehypePlugins: RehypePlugins
 }
 
 /**
@@ -28,13 +29,16 @@ export function unifiedOptionsOf(config: Pick<AstroConfig, 'markdown'>): Unified
  * `@astrojs/mdx` read its `options` when they render, so adding to them in `astro:config:setup` is
  * enough. A plugin already on the list is not added again, since the hook can run more than once.
  *
+ * Astro 6 has no `markdown.processor` and runs the top-level `remarkPlugins` / `rehypePlugins` itself, so there the
+ * plugins go on those lists.
+ *
  * Returns `false` when the processor does not run remark/rehype plugins (Sätteri, or a third-party one).
  */
 export function addMarkdownPlugins(
 	config: Pick<AstroConfig, 'markdown'>,
-	plugins: { remarkPlugins?: MarkdownPlugins; rehypePlugins?: MarkdownPlugins },
+	plugins: { remarkPlugins?: RemarkPlugins; rehypePlugins?: RehypePlugins },
 ): boolean {
-	const options = unifiedOptionsOf(config)
+	const options = config.markdown && config.markdown.processor === undefined ? config.markdown : unifiedOptionsOf(config)
 	if (!options) return false
 	for (const plugin of plugins.remarkPlugins ?? []) {
 		if (!options.remarkPlugins.includes(plugin)) options.remarkPlugins.push(plugin)
