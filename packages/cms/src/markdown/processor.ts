@@ -30,7 +30,7 @@ export function unifiedOptionsOf(config: Pick<AstroConfig, 'markdown'>): Unified
  * enough. A plugin already on the list is not added again, since the hook can run more than once.
  *
  * Astro 6 has no `markdown.processor` and runs the top-level `remarkPlugins` / `rehypePlugins` itself, so there the
- * plugins go on those lists.
+ * plugins go on those lists. That covers `.md` only: nua's `@astrojs/mdx` needs Astro 7 and runs no plugins on Astro 6.
  *
  * Returns `false` when the processor does not run remark/rehype plugins (Sätteri, or a third-party one).
  */
