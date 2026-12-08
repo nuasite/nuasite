@@ -4,7 +4,7 @@ import { createProjectContext, type ProjectContext, runInProjectContext } from '
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import { InFlight, runInRequestScope } from '../../src/project/request-scope.ts'
 import { getCachedParsedFile } from '../../src/source-finder/ast-parser.ts'
-import { getDirtyFiles, getTextSearchIndex, markFileDirty } from '../../src/source-finder/cache.ts'
+import { clearSourceFinderCache, getDirtyFiles, getTextSearchIndex, isSearchIndexInitialized, markFileDirty } from '../../src/source-finder/cache.ts'
 import { aliasedImportCandidates } from '../../src/source-finder/import-aliases.ts'
 import { initializeSearchIndex, reindexDirtyFiles } from '../../src/source-finder/search-index.ts'
 import { acquireFileLock, FileLockTimeoutError } from '../../src/utils.ts'
@@ -172,6 +172,43 @@ describe('search index after a request the runtime cut off', () => {
 		expect(textEntries(context, 'src/components/Card.astro', 'new title')).toBe(1)
 		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
 		expect(runInProjectContext(context, () => getDirtyFiles().has(card))).toBe(false)
+	})
+
+	test('a parse that read a file before a full clear is neither joined nor kept after it', async () => {
+		const { fs, context } = project()
+		const card = `${ROOT}/src/components/Card.astro`
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		// Outside a request, where lookups share a parse in flight: a later request cannot join one at all.
+		const stale = runInProjectContext(context, () => getCachedParsedFile(card))
+		await held.hit
+
+		// Changed outside the editor, so no file is marked dirty: only the full clear tells the cache.
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'New title'))
+		runInProjectContext(context, clearSourceFinderCache)
+		const fresh = runInProjectContext(context, () => getCachedParsedFile(card))
+		held.release()
+
+		expect((await fresh)?.content).toContain('New title')
+		expect((await stale)?.content).toContain('Card title')
+		expect((await runInProjectContext(context, () => getCachedParsedFile(card)))?.content).toContain('New title')
+	})
+
+	test('an index build that read a file before a full clear keeps nothing, and the next use builds from the current file', async () => {
+		const { fs, context } = project()
+		const held = holdNextRead(fs, 'src/components/Card.astro')
+		const stale = inRequest(context, initializeSearchIndex)
+		await held.hit
+
+		await fs.writeFile('src/components/Card.astro', CARD.replace('Card title', 'New title'))
+		runInProjectContext(context, clearSourceFinderCache)
+		held.release()
+		await stale
+
+		expect(runInProjectContext(context, isSearchIndexInitialized)).toBe(false)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
+		await inRequest(context, initializeSearchIndex)
+		expect(textEntries(context, 'src/components/Card.astro', 'new title')).toBe(1)
+		expect(textEntries(context, 'src/components/Card.astro', 'card title')).toBe(0)
 	})
 
 	test('a file that changed while a build read is indexed again by the next reindex', async () => {
