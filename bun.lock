@@ -15,7 +15,7 @@
     },
     "packages/agent-summary": {
       "name": "@nuasite/agent-summary",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "devDependencies": {
         "@types/bun": "catalog:build",
         "astro": "catalog:astro",
@@ -27,7 +27,7 @@
     },
     "packages/astro-fragments": {
       "name": "@nuasite/astro-fragments",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "node-html-parser": "catalog:parsers",
       },
@@ -43,7 +43,7 @@
     },
     "packages/checks": {
       "name": "@nuasite/checks",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "node-html-parser": "catalog:parsers",
       },
@@ -58,7 +58,7 @@
     },
     "packages/cli": {
       "name": "@nuasite/cli",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "bin": {
         "nua": "src/index.ts",
       },
@@ -77,7 +77,7 @@
     },
     "packages/cms": {
       "name": "@nuasite/cms",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@astrojs/compiler": "catalog:astro",
         "@babel/parser": "catalog:parsers",
@@ -136,7 +136,7 @@
     },
     "packages/cms-client": {
       "name": "@nuasite/cms-client",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@nuasite/cms-types": "workspace:*",
       },
@@ -149,7 +149,7 @@
     },
     "packages/cms-core": {
       "name": "@nuasite/cms-core",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@babel/parser": "catalog:parsers",
         "@jridgewell/trace-mapping": "^0.3.31",
@@ -170,7 +170,7 @@
     },
     "packages/cms-mdx-editor": {
       "name": "@nuasite/cms-mdx-editor",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@milkdown/core": "catalog:editor",
         "@milkdown/plugin-listener": "catalog:editor",
@@ -200,7 +200,7 @@
     },
     "packages/cms-sidecar": {
       "name": "@nuasite/cms-sidecar",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "bin": {
         "cms-sidecar": "src/cli.ts",
       },
@@ -221,7 +221,7 @@
     },
     "packages/cms-studio": {
       "name": "@nuasite/cms-studio",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "bin": {
         "cms-studio": "src/cli.ts",
       },
@@ -248,7 +248,7 @@
     },
     "packages/cms-types": {
       "name": "@nuasite/cms-types",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "devDependencies": {
         "@types/bun": "catalog:build",
       },
@@ -258,7 +258,7 @@
     },
     "packages/collections-admin": {
       "name": "@nuasite/collections-admin",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@nuasite/cms-client": "workspace:*",
         "@nuasite/cms-mdx-editor": "workspace:*",
@@ -278,7 +278,7 @@
     },
     "packages/components": {
       "name": "@nuasite/components",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@nuasite/cms-types": "workspace:*",
       },
@@ -292,7 +292,7 @@
     },
     "packages/core": {
       "name": "@nuasite/core",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "devDependencies": {
         "@astrojs/check": "catalog:astro",
         "@astrojs/mdx": "catalog:astro",
@@ -305,7 +305,7 @@
     },
     "packages/llm-enhancements": {
       "name": "@nuasite/llm-enhancements",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@nuasite/cms-core": "workspace:*",
         "node-html-parser": "catalog:parsers",
@@ -330,7 +330,7 @@
     },
     "packages/notes": {
       "name": "@nuasite/notes",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "preact": "catalog:editor",
       },
@@ -345,7 +345,7 @@
     },
     "packages/nua": {
       "name": "@nuasite/nua",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@astrojs/markdown-remark": "catalog:astro",
         "@astrojs/mdx": "catalog:astro",
@@ -376,7 +376,7 @@
     },
     "packages/playground": {
       "name": "playground",
-      "version": "0.72.5",
+      "version": "0.73.0-beta.1",
       "dependencies": {
         "@nuasite/cms": "workspace:*",
         "@nuasite/nua": "workspace:*",
@@ -1908,17 +1908,17 @@
 
     "vite/rolldown/@rolldown/binding-linux-arm-gnueabihf": ["@rolldown/binding-linux-arm-gnueabihf@1.4.0", "", { "os": "linux", "cpu": "arm" }, "sha512-uIqIOaVL+fXepn9456vCfc6kd1Vej9juCiQHP55tifjtKOvl6k4zVTeEUNcJUHXCSSmDgcTuvMtQU8o9SaDQrQ=="],
 
-    "vite/rolldown/@rolldown/binding-linux-arm64-gnu": ["@rolldown/binding-linux-arm64-gnu@1.4.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-OLLIjbthXdV25tvt0t/Jg1lOQb3BIIBRd3FwBpIR8w5pLJW5RkWwEEU6izcmh8kTBFOz79MKukqNrt5BNuYLCw=="],
+    "vite/rolldown/@rolldown/binding-linux-arm64-gnu": ["@rolldown/binding-linux-arm64-gnu@1.4.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-OLLIjbthXdV25tvt0t/Jg1lOQb3BIIBRd3FwBpIR8w5pLJW5RkWwEEU6izcmh8kTBFOz79MKukqNrt5BNuYLCw=="],
 
-    "vite/rolldown/@rolldown/binding-linux-arm64-musl": ["@rolldown/binding-linux-arm64-musl@1.4.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-m82cq/8eVjEwNHiqY50PWlMUH7H41PJVuj4B5i6oHjRLvst5uelqfE4ssd+pOcRW0bFn4cyzZ50gXimZghlwSg=="],
+    "vite/rolldown/@rolldown/binding-linux-arm64-musl": ["@rolldown/binding-linux-arm64-musl@1.4.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-m82cq/8eVjEwNHiqY50PWlMUH7H41PJVuj4B5i6oHjRLvst5uelqfE4ssd+pOcRW0bFn4cyzZ50gXimZghlwSg=="],
 
-    "vite/rolldown/@rolldown/binding-linux-ppc64-gnu": ["@rolldown/binding-linux-ppc64-gnu@1.4.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-PE0c4F0YSFEu8Ce0QnCoI63gtFQqT2WrJM2PGN3lcR0iXL6CNLMx9h2NrGf4nOWurIvjKBUx8SJ0ol11jNvj+Q=="],
+    "vite/rolldown/@rolldown/binding-linux-ppc64-gnu": ["@rolldown/binding-linux-ppc64-gnu@1.4.0", "", { "os": "linux", "cpu": "ppc64" }, "sha512-PE0c4F0YSFEu8Ce0QnCoI63gtFQqT2WrJM2PGN3lcR0iXL6CNLMx9h2NrGf4nOWurIvjKBUx8SJ0ol11jNvj+Q=="],
 
-    "vite/rolldown/@rolldown/binding-linux-s390x-gnu": ["@rolldown/binding-linux-s390x-gnu@1.4.0", "", { "os": "linux", "cpu": "s390x", "libc": "glibc" }, "sha512-dZdyz6Jopus+HPoGUnFu+y2zJoBdueWw+WV1B3nOaKi//sUnxp6gjLNYlb/srfPnFR/aSX4n3JbdhclzZgDRDA=="],
+    "vite/rolldown/@rolldown/binding-linux-s390x-gnu": ["@rolldown/binding-linux-s390x-gnu@1.4.0", "", { "os": "linux", "cpu": "s390x" }, "sha512-dZdyz6Jopus+HPoGUnFu+y2zJoBdueWw+WV1B3nOaKi//sUnxp6gjLNYlb/srfPnFR/aSX4n3JbdhclzZgDRDA=="],
 
-    "vite/rolldown/@rolldown/binding-linux-x64-gnu": ["@rolldown/binding-linux-x64-gnu@1.4.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-ORhO42q6+vHmpu9jns2WB3WoBYGLJLJYqtFJLRow0J+WqdGls0W6WTfYIPS6U0/j4JRzkcdH/KEAi1Pa83mcjQ=="],
+    "vite/rolldown/@rolldown/binding-linux-x64-gnu": ["@rolldown/binding-linux-x64-gnu@1.4.0", "", { "os": "linux", "cpu": "x64" }, "sha512-ORhO42q6+vHmpu9jns2WB3WoBYGLJLJYqtFJLRow0J+WqdGls0W6WTfYIPS6U0/j4JRzkcdH/KEAi1Pa83mcjQ=="],
 
-    "vite/rolldown/@rolldown/binding-linux-x64-musl": ["@rolldown/binding-linux-x64-musl@1.4.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw=="],
+    "vite/rolldown/@rolldown/binding-linux-x64-musl": ["@rolldown/binding-linux-x64-musl@1.4.0", "", { "os": "linux", "cpu": "x64" }, "sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw=="],
 
     "vite/rolldown/@rolldown/binding-openharmony-arm64": ["@rolldown/binding-openharmony-arm64@1.4.0", "", { "os": "none", "cpu": "arm64" }, "sha512-xR9cPk5OrPYlvVfbnI9VdomeeGweeuVAlcZ+KepplkhRkmG3+ySWW7tAvdPCfH0qXprZUSYUrK5zeGH8/YsyEw=="],
 
