@@ -1,0 +1,10 @@
+---
+import { editable } from '@nuasite/cms-types'
+import { fieldText, type TextProps } from './types'
+
+export type Props = TextProps
+
+const { field, as: Tag = 'span', ...rest } = Astro.props as TextProps
+---
+
+<Tag {...rest} {...editable(field)}>{fieldText(field.value)}</Tag>

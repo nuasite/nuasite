@@ -1,11 +1,13 @@
 ---
+import { editable } from '@nuasite/cms-types'
 import type { CloudflareImageTransformOptions, ImageProps } from './types'
-import { serializeOptions } from './utils'
+import { fieldImageSrc, serializeOptions } from './utils'
 
 export type Props = ImageProps
 
 const {
-  src,
+  field,
+  src: srcProp,
   alt,
   widths = [480, 768, 1024, 1400],
   sizes = '(min-width: 1024px) 50vw, 100vw',
@@ -18,6 +20,9 @@ const {
   decoding = 'async',
   ...rest
 } = Astro.props as ImageProps
+
+const src = srcProp ?? fieldImageSrc(field?.value)
+const fieldAttributes = field ? editable(field) : {}
 
 const isAbsoluteSrc = typeof src === 'string' && (src.startsWith('http://') || src.startsWith('https://'))
 const parsedSrc = isAbsoluteSrc ? new URL(src) : null
@@ -70,4 +75,5 @@ const fallbackSrc = shouldTransform ? buildUrl(effectiveWidths[effectiveWidths.l
   loading={loading}
   decoding={decoding}
   {...rest}
+  {...fieldAttributes}
 />

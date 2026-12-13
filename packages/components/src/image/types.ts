@@ -1,3 +1,5 @@
+import type { FieldRef } from '@nuasite/cms-types'
+
 /** Passthrough `<img>` props accepted by the Astro component. */
 interface BaseProps extends astroHTML.JSX.ImgHTMLAttributes {}
 
@@ -88,6 +90,12 @@ export type CloudflareImageTransformOptions = {
 
 /** Props for the responsive Cloudflare image component. */
 export type ImageProps = BaseProps & {
+	/**
+	 * An image field, from `fieldsOf(entry)`: `f.cover`. Supplies `src` when it is not given
+	 * (a path, or the `src` of an `image()` field's metadata) and marks the image with
+	 * `data-nua-field`, so the editor knows which field it shows.
+	 */
+	field?: FieldRef
 	/** Width breakpoints used to build `srcset` (defaults applied). */
 	widths?: number[]
 	/** `sizes` attribute string. */

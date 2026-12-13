@@ -52,3 +52,11 @@ export const serializeOptions = (options: CloudflareImageTransformOptions) =>
 		})
 		.filter(Boolean)
 		.join(',')
+
+/** The `src` an image field holds: a path or URL, or the `src` of an `image()` field's metadata. */
+export const fieldImageSrc = (value: unknown): string | undefined => {
+	if (typeof value === 'string') return value
+	if (typeof value !== 'object' || value === null) return undefined
+	const { src } = value as { src?: unknown }
+	return typeof src === 'string' ? src : undefined
+}
