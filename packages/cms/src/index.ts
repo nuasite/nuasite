@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createLocalStorageAdapter, createNodeFs, createPublicStaticFileChecker, parseProjectCmsConfig } from '@nuasite/cms-core'
+import type { EditingMode } from '@nuasite/cms-types'
 import { processBuildOutput } from './build-processor.ts'
 import type { CollectionOverrides } from './collection-overrides.ts'
 import { ComponentRegistry } from './component-registry.ts'
@@ -69,6 +70,16 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 		 * when that happens. This way the two can never disagree.
 		 */
 		locale?: string
+		/**
+		 * Which elements of a page the inline editor offers:
+		 * - `'auto'` (default): every text and image it can trace back to a source, found by matching.
+		 * - `'mixed'`: the same, and an element marked with `data-nua-field` (from `editable()` or the
+		 *   `Text`, `List` and `Image` components) is edited through its field address, never by matching.
+		 * - `'explicit'`: only marked elements, and components.
+		 *
+		 * Read from the Astro config source like `locale`, so it only takes effect as a string literal there.
+		 */
+		editing?: EditingMode
 		/** Open the entry editor's metadata (frontmatter) panel by default instead of collapsed. */
 		openMetadataByDefault?: boolean
 		/**
@@ -312,7 +323,15 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 					// the source does not give for this page is dropped here (`undefined` does not
 					// serialize), not passed through — with a warning, since the option was set and
 					// did nothing.
-					const { locale } = await parseProjectCmsConfig(createNodeFs(getProjectRoot()))
+					const { locale, editing } = await parseProjectCmsConfig(createNodeFs(getProjectRoot()))
+					// Read from the source like the locale, so the sidecar and the page agree on it.
+					manifestWriter.setEditingMode(editing ?? 'auto')
+					if (cmsConfig?.editing !== undefined && cmsConfig.editing !== (editing ?? 'auto')) {
+						logger.warn(
+							`cmsConfig.editing "${cmsConfig.editing}" is not what the Astro config source gives (${editing ? `"${editing}"` : 'nothing'}),`
+								+ ` so "${editing ?? 'auto'}" is used. Write it as one of 'auto', 'mixed' or 'explicit' where the CMS options are passed.`,
+						)
+					}
 					if (cmsConfig?.locale !== undefined && cmsConfig.locale !== locale) {
 						// Three different reasons end up here, and the log line cannot tell which: the value
 						// is not a literal in the source; it is, on a CMS instance that is not the one a
@@ -328,7 +347,7 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 								+ ` (they come from a helper, an import, a spread, a conditional or nested \`integrations\` entry, or mergeConfig).`,
 						)
 					}
-					const configScript = `window.NuaCmsConfig = ${JSON.stringify({ ...resolvedCmsConfig, locale })};`
+					const configScript = `window.NuaCmsConfig = ${JSON.stringify({ ...resolvedCmsConfig, locale, editing: editing ?? 'auto' })};`
 
 					injectScript(
 						'page',

@@ -1,5 +1,5 @@
 import type { CmsOpenEntryMessage } from '../types.ts'
-import { fetchManifest, getMarkdownContent, saveBatchChanges } from './api.ts'
+import { fetchManifest, type FieldEdit, fieldEntryKey, getMarkdownContent, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
@@ -280,6 +280,7 @@ export async function startEditMode(
 		signals.setManifest(manifest)
 		const entryCount = getManifestEntryCount(manifest)
 		logDebug(config.debug, 'Loaded manifest with', entryCount, 'entries')
+		fieldBaseHashesLoading = loadFieldBaseHashes(config.apiBase, manifest)
 	} catch (err) {
 		console.error('[CMS] Failed to load manifest:', err)
 		return
@@ -318,6 +319,26 @@ export async function startEditMode(
 			)
 		}
 	}
+}
+
+/** The file hash each entry with marked fields on the page was loaded against, by `<collection>/<id>`; see `saveFieldEdits`. */
+const fieldBaseHashes = new Map<string, string>()
+/** The read of {@link fieldBaseHashes} the page started; a save waits for it, so an edit is not sent before its hash is known. */
+let fieldBaseHashesLoading: Promise<void> = Promise.resolve()
+
+/** Read the file hash of every entry the page's marked fields lie in, once per entry. */
+async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Promise<void> {
+	fieldBaseHashes.clear()
+	const addressByEntry = new Map<string, string>()
+	for (const entry of Object.values(manifest.entries)) {
+		if (entry.fieldAddress) addressByEntry.set(fieldEntryKey(entry.fieldAddress), entry.fieldAddress)
+	}
+	await Promise.all(
+		[...addressByEntry].map(async ([key, address]) => {
+			const hash = await readFieldHash(apiBase, address)
+			if (hash) fieldBaseHashes.set(key, hash)
+		}),
+	)
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */
@@ -945,7 +966,20 @@ export async function saveAllChanges(
 		const manifest = signals.manifest.value
 		console.log('[CMS] Manifest entries keys:', Object.keys(manifest.entries).slice(0, 10))
 
-		const changes: ChangePayload[] = dirtyChanges.map(([cmsId, change]) => {
+		// An element marked with a field address is written through it; everything else by its source snippet.
+		const fieldEdits: FieldEdit[] = []
+		const fallbackOf = (element: HTMLElement | undefined) => element?.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+		for (const [cmsId, change] of dirtyChanges) {
+			const address = manifest.entries[cmsId]?.fieldAddress
+			if (address) fieldEdits.push({ cmsId, address, value: change.newText, fallbackFrom: fallbackOf(change.element) })
+		}
+		for (const [cmsId, change] of dirtyImageChanges) {
+			const address = manifest.entries[cmsId]?.fieldAddress
+			if (address) fieldEdits.push({ cmsId, address, value: change.newSrc, fallbackFrom: fallbackOf(change.element) })
+		}
+		const bySnippet = <T>(list: Array<[string, T]>) => list.filter(([cmsId]) => !manifest.entries[cmsId]?.fieldAddress)
+
+		const changes: ChangePayload[] = bySnippet(dirtyChanges).map(([cmsId, change]) => {
 			const entry = manifest.entries[cmsId]
 
 			// Debug: log entry lookup
@@ -980,7 +1014,7 @@ export async function saveAllChanges(
 		})
 
 		// Add image changes to the payload
-		dirtyImageChanges.forEach(([cmsId, change]) => {
+		bySnippet(dirtyImageChanges).forEach(([cmsId, change]) => {
 			const entry = manifest.entries[cmsId]
 			changes.push({
 				cmsId,
@@ -1121,13 +1155,19 @@ export async function saveAllChanges(
 			})
 		})
 
-		const result = await saveBatchChanges(config.apiBase, {
-			changes,
-			meta: {
-				source: 'inline-editor',
-				url: window.location.href,
-			},
-		})
+		if (fieldEdits.length > 0) await fieldBaseHashesLoading
+		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
+		const batchResult = changes.length > 0
+			? await saveBatchChanges(config.apiBase, {
+				changes,
+				meta: {
+					source: 'inline-editor',
+					url: window.location.href,
+				},
+			})
+			: { updated: 0 }
+		const errors = [...(fieldResult.errors ?? []), ...(batchResult.errors ?? [])]
+		const result = { updated: fieldResult.updated + batchResult.updated, ...(errors.length > 0 ? { errors } : {}) }
 
 		// Update all dirty text changes to mark as saved
 		signals.batch(() => {

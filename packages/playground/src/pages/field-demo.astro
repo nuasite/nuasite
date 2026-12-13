@@ -1,0 +1,22 @@
+---
+// Field references: the heading and the tagline are marked with `editable()`, so with
+// `cmsConfig.editing: 'mixed'` or `'explicit'` the inline editor writes them to
+// src/content/site/site.json by their field address. The paragraph below is not marked:
+// `'explicit'` leaves it alone, `'auto'` and `'mixed'` find its source by matching.
+import { editable, fieldsOf } from '@nuasite/cms/fields'
+import { getEntry } from 'astro:content'
+import DocLayout from '../components/DocLayout.astro'
+
+const site = await getEntry('site', 'site')
+if (!site) throw new Error('src/content/site/site.json is missing')
+const f = fieldsOf(site)
+---
+
+<DocLayout title="Field references" description="Elements marked with a field address.">
+	<div class="mx-auto max-w-3xl px-6 py-16">
+		<h1 class="text-4xl font-bold tracking-tight text-white" {...editable(f.name)}>{f.name.value}</h1>
+		<p class="mt-3 text-lg text-indigo-300" {...editable(f.tagline)}>{f.tagline.value}</p>
+		<p class="mt-8 text-slate-400">This paragraph is written in the page itself and carries no field address.</p>
+		<p class="mt-4 text-slate-400">Neither does this one, so only the two lines above are editable in explicit mode.</p>
+	</div>
+</DocLayout>

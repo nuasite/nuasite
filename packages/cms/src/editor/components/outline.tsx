@@ -370,7 +370,8 @@ export function Outline(
 
 			const hasColorSwatches = colorClasses && (colorClasses.bg?.value || colorClasses.text?.value) && onColorClick
 			const hasEditableAttributes = entry?.attributes && Object.keys(entry.attributes).length > 0
-			const needsElementLevelStyling = entry?.allowStyling === false && onTextStyleChange
+			// An element marked with a field address is edited only through it: its classes live in a template the entry does not name.
+			const needsElementLevelStyling = entry?.allowStyling === false && !entry.fieldAddress && onTextStyleChange
 
 			// Show unified toolbar if there are swatches, attribute button, or element-level text styling
 			if ((hasColorSwatches || hasEditableAttributes || needsElementLevelStyling) && (onColorClick || onAttributeClick || onTextStyleChange)) {

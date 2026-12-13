@@ -798,6 +798,9 @@ export async function enhanceManifestWithSourceSnippets(
 
 	// Process entries in parallel for better performance
 	const entryPromises = Object.entries(entries).map(async ([id, entry]) => {
+		// An element marked with a field address is edited through it: no snippet is looked up.
+		if (entry.fieldAddress) return [id, entry] as const
+
 		// Handle image entries specially - find the line with src attribute
 		if (entry.imageMetadata?.src) {
 			// Astro `image()` URLs (`/_image?href=/@fs/.../src/content/<collection>/<...>`)
@@ -1206,7 +1209,7 @@ export async function enhanceManifestWithSourceSnippets(
 
 		for (const [id, entry] of Object.entries(enhanced)) {
 			const text = entry.text?.trim()
-			if (!text || entry.referenceCollection) continue
+			if (!text || entry.referenceCollection || entry.fieldAddress) continue
 
 			let source: SourceLocation | undefined
 			if (entry.collectionName) {

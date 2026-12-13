@@ -18,7 +18,8 @@ export function entryHandoverFor(el: HTMLElement): CmsOpenEntryMessage | undefin
 	const cmsId = el.getAttribute(CSS.ID_ATTRIBUTE)
 	const manifest = signals.manifest.value
 	const entry = cmsId ? manifest.entries[cmsId] : undefined
-	if (!entry) return undefined
+	// An element marked with a field address is edited in place, through that address.
+	if (!entry || entry.fieldAddress) return undefined
 	const pathname = window.location.pathname
 
 	// A reference's text is read from the referenced entry, but picking it edits the referencing one.

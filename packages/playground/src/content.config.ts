@@ -1,4 +1,4 @@
-import { n } from '@nuasite/cms'
+import { defineCmsSingleton, n } from '@nuasite/cms'
 import { glob } from 'astro/loaders'
 import { defineCollection, reference } from 'astro:content'
 
@@ -66,7 +66,17 @@ const projectsCollection = defineCollection({
 	}),
 })
 
+const siteSingleton = defineCmsSingleton({
+	loader: glob({ pattern: 'site.json', base: 'src/content/site' }),
+	schema: n.object({
+		name: n.text(),
+		tagline: n.text(),
+	}),
+	cms: { label: 'Site settings' },
+})
+
 export const collections = {
+	site: siteSingleton,
 	tags: tagsCollection,
 	services: servicesCollection,
 	blog: blogCollection,

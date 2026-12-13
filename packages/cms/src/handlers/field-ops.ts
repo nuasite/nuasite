@@ -1,0 +1,194 @@
+/**
+ * Edits addressed by a field address (`<collection>/<id>#<path>`), what an element marked with
+ * `data-nua-field`, `data-nua-list` or `data-nua-item` carries. The address names the entry, so
+ * the file comes from the collection scan and nothing is looked up by matching text: an address
+ * the scan does not know, or a path its fields do not declare, is refused, never written as a
+ * stray key.
+ */
+
+import type { CmsCore } from '@nuasite/cms-core'
+import { type CollectionDefinition, type FieldDefinition, parseFieldAddress } from '@nuasite/cms-types'
+
+type Segment = string | number
+
+/** What a field route answers: the JSON body and its status. */
+export interface FieldResponse {
+	status: number
+	body: { success: boolean; error?: string; value?: unknown; sourceHash?: string }
+}
+
+export interface FieldWriteBody {
+	/** The value's address; for `add-item` the list's, for `remove-item` the item's. */
+	address: string
+	/** The new value (`update`), or the item to add (`add-item`). */
+	value?: unknown
+	/** Where `add-item` inserts; the end of the list when absent. */
+	index?: number
+	/** The entry file's hash the edit was made against: a file that changed since is not written. */
+	baseHash?: string
+	/**
+	 * The locale the page showed this value from, when the requested locale lacked it
+	 * (`data-nua-fallback`). A list on the way to the value that the locale does not hold is
+	 * then first copied whole from that locale, so editing one item keeps the others.
+	 */
+	fallbackFrom?: string
+}
+
+export type FieldWriteOperation = 'update' | 'add-item' | 'remove-item'
+
+const fail = (status: number, error: string): FieldResponse => ({ status, body: { success: false, error } })
+
+function segmentsOf(path: string): Segment[] {
+	return path.split('.').map(segment => /^\d+$/.test(segment) ? Number(segment) : segment)
+}
+
+/** The field a path names, and whether it names an item of that (array) field; `null` when the fields do not declare it. */
+export function declaredField(fields: FieldDefinition[], path: string): { field: FieldDefinition; item: boolean } | null {
+	let node: { field: FieldDefinition; item: boolean } | null = null
+	let scope: FieldDefinition[] | null = fields
+	for (const segment of segmentsOf(path)) {
+		if (typeof segment === 'number') {
+			if (!node || node.item || node.field.type !== 'array') return null
+			node = { field: node.field, item: true }
+			scope = node.field.itemType === 'object' ? (node.field.fields ?? []) : null
+		} else {
+			const found: FieldDefinition | undefined = scope?.find(field => field.name === segment)
+			if (!found) return null
+			node = { field: found, item: false }
+			scope = found.type === 'object' ? (found.fields ?? []) : null
+		}
+	}
+	return node
+}
+
+const isContainer = (value: unknown): value is Record<string | number, unknown> => typeof value === 'object' && value !== null
+
+function valueAt(data: unknown, segments: Segment[]): unknown {
+	let current = data
+	for (const segment of segments) {
+		if (!isContainer(current)) return undefined
+		current = current[segment]
+	}
+	return current
+}
+
+/**
+ * The container `segments` name inside `data`, made on the way where missing. A missing list of
+ * a translated value is copied from the fallback locale's same list when there is one.
+ */
+function containerAt(
+	data: Record<string, unknown>,
+	segments: Segment[],
+	fallbackFrom: string | undefined,
+): Record<string | number, unknown> | string {
+	let current: Record<string | number, unknown> = data
+	for (let i = 0; i < segments.length; i++) {
+		const segment = segments[i]!
+		// A list item on the way must exist: an edit never makes a list longer by writing past its end.
+		if (Array.isArray(current) && (typeof segment !== 'number' || segment >= current.length)) {
+			return `No item ${segment} in ${segments.slice(0, i).join('.')}`
+		}
+		let next = current[segment]
+		if (!isContainer(next)) {
+			if (next !== undefined && next !== null) return `${segments.slice(0, i + 1).join('.')} is not an object or a list`
+			const wantsList = typeof segments[i + 1] === 'number'
+			const fallback = wantsList ? fallbackValue(data, segments.slice(0, i + 1), fallbackFrom) : undefined
+			next = Array.isArray(fallback) ? structuredClone(fallback) : wantsList ? [] : {}
+			current[segment] = next
+		}
+		current = next as Record<string | number, unknown>
+	}
+	return current
+}
+
+/** The same path under the fallback locale's translations, when `prefix` lies under the requested locale's. */
+function fallbackValue(data: unknown, prefix: Segment[], fallbackFrom: string | undefined): unknown {
+	if (fallbackFrom === undefined || prefix[0] !== 'translations' || prefix.length < 3) return undefined
+	return valueAt(data, ['translations', fallbackFrom, ...prefix.slice(2)])
+}
+
+/** The scanned collection of that name; only the scan's own keys count, never `constructor` and the like. */
+export function scannedCollection(definitions: Record<string, CollectionDefinition> | undefined, name: string): CollectionDefinition | undefined {
+	return definitions && Object.hasOwn(definitions, name) ? definitions[name] : undefined
+}
+
+/** The body of a field write, or why it is refused: an address always, a value for `update` and `add-item`. */
+function checkedBody(operation: FieldWriteOperation, body: unknown): FieldWriteBody | FieldResponse {
+	if (!isContainer(body) || Array.isArray(body) || typeof body.address !== 'string') return fail(400, 'address is required')
+	if (operation !== 'remove-item' && !('value' in body)) return fail(400, 'value is required')
+	if (body.baseHash !== undefined && typeof body.baseHash !== 'string') return fail(400, 'baseHash must be a string')
+	if (body.fallbackFrom !== undefined && typeof body.fallbackFrom !== 'string') return fail(400, 'fallbackFrom must be a string')
+	return body as unknown as FieldWriteBody
+}
+
+/** The entry an address names, as the scan knows it, and the declared field its path names. */
+function resolve(address: string, definitions: Record<string, CollectionDefinition>) {
+	const parsed = parseFieldAddress(address)
+	if (!parsed) return fail(400, `Not a field address: ${address}`)
+	const definition = scannedCollection(definitions, parsed.collection)
+	if (!definition) return fail(404, `No collection "${parsed.collection}" in the scan`)
+	if (!definition.entries?.some(entry => entry.slug === parsed.id)) return fail(404, `No entry "${parsed.id}" in collection "${parsed.collection}"`)
+	const declared = declaredField(definition.fields, parsed.path)
+	if (!declared) return fail(400, `Collection "${parsed.collection}" declares no field "${parsed.path}"`)
+	return { ...parsed, ...declared, segments: segmentsOf(parsed.path) }
+}
+
+/** The value at an address and the hash of its entry's file, for an edit to send back as `baseHash`. */
+export async function readField(address: string, core: CmsCore, definitions: Record<string, CollectionDefinition>): Promise<FieldResponse> {
+	const target = resolve(address, definitions)
+	if ('status' in target) return target
+	const entry = await core.getEntry(target.collection, target.id)
+	if (!entry) return fail(404, `Entry file not found: ${target.collection}/${target.id}`)
+	return { status: 200, body: { success: true, value: valueAt(entry.frontmatter, target.segments), sourceHash: entry.sourceHash } }
+}
+
+/** Write one field edit: the whole top-level value it lies in goes to `updateEntry`, so the rest of the entry is left as it is. */
+export async function writeField(
+	operation: FieldWriteOperation,
+	request: unknown,
+	core: CmsCore,
+	definitions: Record<string, CollectionDefinition>,
+): Promise<FieldResponse> {
+	const body = checkedBody(operation, request)
+	if ('status' in body) return body
+	const target = resolve(body.address, definitions)
+	if ('status' in target) return target
+	if (operation === 'add-item' && (target.item || target.field.type !== 'array')) return fail(400, `${body.address} is not a list`)
+	if (operation === 'remove-item' && !target.item) return fail(400, `${body.address} is not a list item`)
+
+	const entry = await core.getEntry(target.collection, target.id)
+	if (!entry) return fail(404, `Entry file not found: ${target.collection}/${target.id}`)
+	if (body.baseHash !== undefined && body.baseHash !== entry.sourceHash) {
+		return fail(409, `${target.collection}/${target.id} changed since it was loaded; reload and edit again`)
+	}
+
+	const data = structuredClone(entry.frontmatter)
+	const { segments } = target
+	const top = segments[0]
+	if (typeof top !== 'string') return fail(400, `Not a field address: ${body.address}`)
+
+	if (operation === 'add-item') {
+		const list = containerAt(data, segments, body.fallbackFrom)
+		if (typeof list === 'string') return fail(400, list)
+		if (!Array.isArray(list)) return fail(400, `${target.path} is not a list`)
+		const index = body.index === undefined ? list.length : body.index
+		if (!Number.isInteger(index) || index < 0 || index > list.length) return fail(400, `No position ${index} in ${target.path}`)
+		list.splice(index, 0, body.value)
+	} else {
+		const last = segments[segments.length - 1]!
+		const parent = containerAt(data, segments.slice(0, -1), body.fallbackFrom)
+		if (typeof parent === 'string') return fail(400, parent)
+		if (typeof last === 'number') {
+			if (!Array.isArray(parent) || last >= parent.length) return fail(400, `No item ${last} in ${segments.slice(0, -1).join('.')}`)
+			if (operation === 'remove-item') parent.splice(last, 1)
+			else parent[last] = body.value
+		} else {
+			parent[last] = body.value
+		}
+	}
+
+	const result = await core.updateEntry({ collection: target.collection, slug: target.id, frontmatter: { [top]: data[top] } })
+	if (!result.success) return fail(400, result.error ?? 'The entry was not written')
+	const written = await core.getEntry(target.collection, target.id)
+	return { status: 200, body: { success: true, sourceHash: written?.sourceHash } }
+}
