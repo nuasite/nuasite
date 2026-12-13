@@ -501,7 +501,7 @@ describe('createEditorHost', () => {
 		const host = await hostOver(project(), { editor: { src: '/editor.js', reloadUrl: '/_live' } })
 		const marked = await host.processPage('/', renderedPage('/project'), { revision: 'r1' })
 
-		expect(marked).toMatch(/<script>window\.NuaCmsConfig = \{"apiBase":"\/_nua\/cms","maxUploadSize":20971520\};<\/script>/)
+		expect(marked).toMatch(/<script>window\.NuaCmsConfig = \{"apiBase":"\/_nua\/cms","maxUploadSize":20971520,"editing":"auto"\};<\/script>/)
 		expect(marked).toContain('<meta name="nuasite-cms-page-revision" content="r1">')
 		expect(marked).toContain('<script type="module" src="/editor.js" data-nuasite-cms></script>')
 		expect(marked).toContain('"revision":"r1"')
@@ -839,6 +839,37 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		const next = host.processPage('/', renderedPage('/project'))
 		expect(await settlesWithinASecond(next)).toBe(true)
 		expect(await next).toContain('window.NuaCmsConfig')
+	})
+})
+
+describe('createEditorHost editing mode', () => {
+	const configWith = (editing: string) =>
+		`import { defineConfig } from '@nuasite/nua/config'\nexport default defineConfig({ nua: { cms: { cmsConfig: { editing: '${editing}' } } } })\n`
+
+	/** The page above with its heading marked by a field address, and the card's heading left unmarked. */
+	function markedPage(root: string): string {
+		return renderedPage(root).replace('<h1 ', '<h1 data-nua-field="site/site#name" ')
+	}
+
+	test('marks only the elements with a field address when the config source says explicit, and reads the config again after it changes', async () => {
+		const fs = project()
+		await fs.writeFile('astro.config.mjs', configWith('explicit'))
+		const host = await hostOver(fs, { editor: { src: '/cms-editor.js' } })
+
+		const html = await host.processPage('/', markedPage('/project'))
+		expect(html).toContain('"editing":"explicit"')
+		const { body: explicit } = await fetchJson<PageManifest>(host, '/index.json')
+		// The head's `<title>` stays: the SEO panel edits it, not the page.
+		const inBody = Object.values(explicit.entries).filter(entry => entry.tag !== 'title')
+		expect(inBody.map(entry => [entry.text, entry.fieldAddress])).toEqual([['Hello world', 'site/site#name']])
+
+		await fs.writeFile('astro.config.mjs', configWith('auto'))
+		host.invalidate(['astro.config.mjs'])
+		const again = await host.processPage('/', markedPage('/project'))
+		expect(again).toContain('"editing":"auto"')
+		const { body: auto } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(Object.values(auto.entries).map(entry => entry.text)).toContain('Card title')
+		expect(Object.values(auto.entries).some(entry => entry.fieldAddress)).toBe(false)
 	})
 })
 

@@ -280,7 +280,7 @@ export async function startEditMode(
 		signals.setManifest(manifest)
 		const entryCount = getManifestEntryCount(manifest)
 		logDebug(config.debug, 'Loaded manifest with', entryCount, 'entries')
-		void loadFieldBaseHashes(config.apiBase, manifest)
+		fieldBaseHashesLoading = loadFieldBaseHashes(config.apiBase, manifest)
 	} catch (err) {
 		console.error('[CMS] Failed to load manifest:', err)
 		return
@@ -323,6 +323,8 @@ export async function startEditMode(
 
 /** The file hash each entry with marked fields on the page was loaded against, by `<collection>/<id>`; see `saveFieldEdits`. */
 const fieldBaseHashes = new Map<string, string>()
+/** The read of {@link fieldBaseHashes} the page started; a save waits for it, so an edit is not sent before its hash is known. */
+let fieldBaseHashesLoading: Promise<void> = Promise.resolve()
 
 /** Read the file hash of every entry the page's marked fields lie in, once per entry. */
 async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Promise<void> {
@@ -1153,6 +1155,7 @@ export async function saveAllChanges(
 			})
 		})
 
+		if (fieldEdits.length > 0) await fieldBaseHashesLoading
 		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
 		const batchResult = changes.length > 0
 			? await saveBatchChanges(config.apiBase, {

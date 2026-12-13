@@ -22,10 +22,10 @@ const DEFINITIONS: Record<string, CollectionDefinition> = {
 	},
 }
 
-async function mark(editing?: EditingMode) {
+async function mark(editing?: EditingMode, html = HTML) {
 	let n = 0
 	return processHtml(
-		HTML,
+		html,
 		'/index',
 		{
 			attributeName: 'data-cms-id',
@@ -68,6 +68,25 @@ describe('editing modes', () => {
 		expect(byText(entries, 'Plain text found by matching')?.fieldAddress).toBeUndefined()
 		expect(byText(entries, 'Other')?.fieldAddress).toBeUndefined()
 		expect(byText(entries, 'Not an address')?.fieldAddress).toBeUndefined()
+	})
+
+	test('a marked text is plain: the editor offers no formatting the field route would drop', async () => {
+		const { entries } = await mark('mixed')
+		expect(byText(entries, 'Welcome')?.allowStyling).toBe(false)
+	})
+
+	test('an element with a malformed address is matched as usual, whether or not the page has a valid one', async () => {
+		const malformed = '<main><p data-nua-field="nope">Malformed <em>inside</em></p></main>'
+		const alone = await mark('mixed', malformed)
+		const beside = await mark('mixed', `${malformed}<h2 data-nua-field="site/site#name">Name</h2>`)
+		expect(byText(alone.entries, 'Malformed inside')).toBeDefined()
+		expect(byText(beside.entries, 'Malformed inside')?.fieldAddress).toBeUndefined()
+		expect(byText(beside.entries, 'Name')?.fieldAddress).toBe('site/site#name')
+	})
+
+	test('an address naming a property every object has marks the element with no file, and does not throw', async () => {
+		const { entries } = await mark('mixed', '<main><h2 data-nua-field="constructor/x#y">Odd</h2></main>')
+		expect(byText(entries, 'Odd')).toMatchObject({ fieldAddress: 'constructor/x#y', sourcePath: undefined })
 	})
 
 	test("'explicit' offers only the marked elements", async () => {

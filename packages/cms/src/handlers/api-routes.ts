@@ -23,7 +23,7 @@ import { scanCollections } from '../scan-cache.ts'
 import { handleAddArrayItem, handleRemoveArrayItem } from './array-ops.ts'
 import { tryAstroImageUpload } from './astro-image-upload.ts'
 import { handleInsertComponent, handleRemoveComponent } from './component-ops.ts'
-import { type FieldWriteBody, type FieldWriteOperation, readField, writeField } from './field-ops.ts'
+import { type FieldWriteOperation, readField, writeField } from './field-ops.ts'
 import { handleCheckSlugExists } from './page-ops.ts'
 import { BodyTooLargeError, errorResponse, jsonResponse, parseJsonRequest, parseMultipartFile, readRequestBody } from './request-utils.ts'
 import { handleUpdate } from './source-writer.ts'
@@ -119,7 +119,7 @@ function getCore(route: string, handler: (core: CmsCore) => Promise<unknown>): [
 /** POST route for a field-address edit; the read, the hash check and the write happen as one mutation. */
 function fieldWrite(route: string, operation: FieldWriteOperation): [string, RouteHandler] {
 	return [`POST:${route}`, async ({ request, core, manifestWriter }) => {
-		const body = await parseJsonRequest<FieldWriteBody>(request)
+		const body = await parseJsonRequest<unknown>(request)
 		const { status, body: result } = await currentProjectContext().mutate(() =>
 			writeField(operation, body, core, manifestWriter.getCollectionDefinitions())
 		)

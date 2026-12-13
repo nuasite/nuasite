@@ -96,6 +96,23 @@ describe('field routes', () => {
 		expect(await site()).toEqual(before)
 	})
 
+	test('a collection name the scan does not hold as its own is unknown, not a property of every object', async () => {
+		for (const address of ['constructor/x#y', 'toString/x#y', '__proto__/x#y']) {
+			expect((await readField(address, core, definitions)).status).toBe(404)
+			expect((await writeField('update', { address, value: 'x' }, core, definitions)).status).toBe(404)
+		}
+	})
+
+	test('a body without a string address, or an update without a value, is refused and nothing is written', async () => {
+		for (const body of [null, 'site/site#name', [], {}, { address: 1, value: 'x' }]) {
+			expect((await writeField('update', body, core, definitions)).status).toBe(400)
+		}
+		expect((await writeField('update', { address: 'site/site#name' }, core, definitions)).status).toBe(400)
+		expect((await writeField('add-item', { address: 'site/site#translations.en.links' }, core, definitions)).status).toBe(400)
+		expect((await writeField('update', { address: 'site/site#name', value: 'x', baseHash: 1 }, core, definitions)).status).toBe(400)
+		expect(await site()).toEqual(SITE)
+	})
+
 	test('a translated key on an entry without translations is written under the locale', async () => {
 		const result = await writeField('update', { address: 'plain/plain#translations.cs.tagline', value: 'Krátce' }, core, definitions)
 		expect(result.status).toBe(200)

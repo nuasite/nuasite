@@ -107,11 +107,25 @@ function fallbackValue(data: unknown, prefix: Segment[], fallbackFrom: string | 
 	return valueAt(data, ['translations', fallbackFrom, ...prefix.slice(2)])
 }
 
+/** The scanned collection of that name; only the scan's own keys count, never `constructor` and the like. */
+export function scannedCollection(definitions: Record<string, CollectionDefinition> | undefined, name: string): CollectionDefinition | undefined {
+	return definitions && Object.hasOwn(definitions, name) ? definitions[name] : undefined
+}
+
+/** The body of a field write, or why it is refused: an address always, a value for `update` and `add-item`. */
+function checkedBody(operation: FieldWriteOperation, body: unknown): FieldWriteBody | FieldResponse {
+	if (!isContainer(body) || Array.isArray(body) || typeof body.address !== 'string') return fail(400, 'address is required')
+	if (operation !== 'remove-item' && !('value' in body)) return fail(400, 'value is required')
+	if (body.baseHash !== undefined && typeof body.baseHash !== 'string') return fail(400, 'baseHash must be a string')
+	if (body.fallbackFrom !== undefined && typeof body.fallbackFrom !== 'string') return fail(400, 'fallbackFrom must be a string')
+	return body as unknown as FieldWriteBody
+}
+
 /** The entry an address names, as the scan knows it, and the declared field its path names. */
 function resolve(address: string, definitions: Record<string, CollectionDefinition>) {
 	const parsed = parseFieldAddress(address)
 	if (!parsed) return fail(400, `Not a field address: ${address}`)
-	const definition = definitions[parsed.collection]
+	const definition = scannedCollection(definitions, parsed.collection)
 	if (!definition) return fail(404, `No collection "${parsed.collection}" in the scan`)
 	if (!definition.entries?.some(entry => entry.slug === parsed.id)) return fail(404, `No entry "${parsed.id}" in collection "${parsed.collection}"`)
 	const declared = declaredField(definition.fields, parsed.path)
@@ -131,10 +145,12 @@ export async function readField(address: string, core: CmsCore, definitions: Rec
 /** Write one field edit: the whole top-level value it lies in goes to `updateEntry`, so the rest of the entry is left as it is. */
 export async function writeField(
 	operation: FieldWriteOperation,
-	body: FieldWriteBody,
+	request: unknown,
 	core: CmsCore,
 	definitions: Record<string, CollectionDefinition>,
 ): Promise<FieldResponse> {
+	const body = checkedBody(operation, request)
+	if ('status' in body) return body
 	const target = resolve(body.address, definitions)
 	if ('status' in target) return target
 	if (operation === 'add-item' && (target.item || target.field.type !== 'array')) return fail(400, `${body.address} is not a list`)

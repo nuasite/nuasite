@@ -1,4 +1,5 @@
 import { type CmsCommit, type CmsFileSystem, createCmsCore, parseProjectCmsConfig } from '@nuasite/cms-core'
+import type { EditingMode } from '@nuasite/cms-types'
 import path from 'node:path'
 import { applyCollectionOverrides, type CollectionOverrides } from './collection-overrides.ts'
 import { ComponentRegistry } from './component-registry.ts'
@@ -286,7 +287,28 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 		return Promise.all(new Set([...latestLoads.values()].map(running => running.load))).then(() => undefined)
 	}
 
-	const injection = options.editor ? editorInjection(options.editor, options) : undefined
+	// The locale and the editing mode come from the config source, as for the dev server and the
+	// sidecar, and are read again after a change of the config. Only a settled read is kept: a
+	// pending one a cut-off request left behind would never settle.
+	let settingsRead: ProjectCmsSettings | undefined
+	let settingsGeneration = 0
+	const readingSettings = new InFlight<number, ProjectCmsSettings>()
+	function currentSettings(): Promise<ProjectCmsSettings> {
+		if (settingsRead) return Promise.resolve(settingsRead)
+		const generation = settingsGeneration
+		return readingSettings.join(generation, async () => {
+			const { locale, editing } = await parseProjectCmsConfig(options.fs)
+			const read = { locale, editing: editing ?? 'auto' }
+			if (generation === settingsGeneration) settingsRead = read
+			return read
+		})
+	}
+	function markSettingsStale(): void {
+		settingsRead = undefined
+		settingsGeneration++
+	}
+
+	const injection = options.editor ? editorInjection(options.editor, options, currentSettings) : undefined
 
 	async function answer(request: Request): Promise<Response | undefined> {
 		const url = new URL(request.url)
@@ -321,6 +343,7 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 		processPage(pagePath, html, pageOptions) {
 			return runInRequestScope(async () => {
 				await currentDefinitions()
+				manifestWriter.setEditingMode((await currentSettings()).editing)
 				const marked = await service.processPage(pagePath, html, { waitUntil: pageOptions?.waitUntil, sourcesOnDemand: pageOptions?.sourcesOnDemand })
 				if (!injection) return marked
 				return injectIntoHead(marked, await injection(pageOptions?.revision))
@@ -337,6 +360,7 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 					context.state.clear()
 					invalidateCollectionRoutesCache()
 					markDefinitionsStale(DEFINITIONS_PARTS)
+					markSettingsStale()
 					return
 				}
 				for (const changed of changedPaths) {
@@ -348,6 +372,7 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 						manifestWriter.clearCollectionPathnames()
 					}
 					markDefinitionsStale(definitionsAffectedBy(relative, config, collectionPaths))
+					if (ASTRO_CONFIG_FILE.test(relative)) markSettingsStale()
 				}
 			})
 		},
@@ -355,6 +380,12 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 }
 
 type CmsLocale = Awaited<ReturnType<typeof parseProjectCmsConfig>>['locale']
+
+/** The CMS settings read from the Astro config source. */
+interface ProjectCmsSettings {
+	locale: CmsLocale
+	editing: EditingMode
+}
 
 type EditorDefinitionsSave = (definitions: EditorDefinitions) => Promise<void> | void
 
@@ -446,9 +477,12 @@ function mdxComponentNames(definitions: Record<string, ComponentDefinition>, mdx
 	return Object.values(definitions).filter(def => dirs.some(dir => def.file.startsWith(dir))).map(def => def.name)
 }
 
+/** The Astro config file, root-relative. */
+const ASTRO_CONFIG_FILE = /^astro\.config\.[cm]?[jt]s$/
+
 /** The parts of the definitions a change of `relative` can alter; `collectionPaths` are where the served collections load from. */
 function definitionsAffectedBy(relative: string, config: Required<CmsMarkerOptions>, collectionPaths: readonly string[]): DefinitionsPart[] {
-	if (/^astro\.config\.[cm]?[jt]s$/.test(relative)) return [...DEFINITIONS_PARTS]
+	if (ASTRO_CONFIG_FILE.test(relative)) return [...DEFINITIONS_PARTS]
 	const under = (dir: string) => {
 		const trimmed = dir.replace(/\/$/, '')
 		return relative === trimmed || relative.startsWith(`${trimmed}/`)
@@ -473,25 +507,16 @@ function scriptJson(value: unknown): string {
 function editorInjection(
 	editor: NonNullable<EditorHostOptions['editor']>,
 	options: EditorHostOptions,
+	settings: () => Promise<ProjectCmsSettings>,
 ): (revision: string | undefined) => Promise<string> {
-	// The locale comes from the config source, as for the dev server and the sidecar. Only a settled
-	// read is kept: a pending one a cut-off request left behind would never settle.
-	let read: { locale: CmsLocale } | undefined
-	const reading = new InFlight<'locale', CmsLocale>()
-	const locale = async (): Promise<CmsLocale> => {
-		if (read) return read.locale
-		return reading.join('locale', async () => {
-			const { locale } = await parseProjectCmsConfig(options.fs)
-			read = { locale }
-			return locale
-		})
-	}
 	return async revision => {
+		const { locale, editing } = await settings()
 		const cmsConfig = {
 			...(editor.cmsConfig ?? {}),
 			...(editor.cmsConfig?.apiBase ? {} : { apiBase: '/_nua/cms' }),
 			maxUploadSize: options.maxUploadSize ?? DEFAULT_MAX_UPLOAD_SIZE,
-			locale: await locale(),
+			locale,
+			editing,
 		}
 		const tags = [
 			`<script>window.NuaCmsConfig = ${scriptJson(cmsConfig)};</script>`,

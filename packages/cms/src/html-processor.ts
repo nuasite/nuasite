@@ -2,6 +2,7 @@ import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
+import { scannedCollection } from './handlers/field-ops.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
 
 import { extractBackgroundImageClasses, extractColorClasses, extractTextStyleClasses } from './tailwind-colors.ts'
@@ -319,8 +320,19 @@ export async function processHtml(
 			fieldTargets.set(id, { address, collection: parsed.collection, entryId: parsed.id, path: parsed.path })
 		}
 	}
-	/** Whether matching should skip a node: `'explicit'` matches nothing, `'mixed'` nothing inside a marked field. */
-	const leftToFields = (node: HTMLNode): boolean => editing === 'explicit' || (fieldTargets.size > 0 && !!node.closest('[data-nua-field]'))
+	/**
+	 * Whether matching should skip a node: `'explicit'` matches nothing, `'mixed'` nothing inside an
+	 * element the field pass marked. An element with a malformed address is matched as usual.
+	 */
+	const leftToFields = (node: HTMLNode): boolean => {
+		if (editing === 'explicit') return true
+		if (fieldTargets.size === 0) return false
+		for (let current: HTMLNode | null = node; current; current = current.parentNode as HTMLNode | null) {
+			const id = current.getAttribute?.(attributeName)
+			if (id && fieldTargets.has(id)) return true
+		}
+		return false
+	}
 
 	// First pass: detect and mark component root elements
 	// A component root is detected by data-astro-source-file pointing to a component directory
@@ -1130,7 +1142,7 @@ function fieldEntry(
 	node: HTMLNode,
 	collectionDefinitions: Record<string, CollectionDefinition> | undefined,
 ): ManifestEntry {
-	const entryFile = collectionDefinitions?.[field.collection]?.entries?.find(entry => entry.slug === field.entryId)?.sourcePath
+	const entryFile = scannedCollection(collectionDefinitions, field.collection)?.entries?.find(entry => entry.slug === field.entryId)?.sourcePath
 	const isImage = base.tag === 'img'
 	const src = node.getAttribute('src') ?? ''
 	return {
@@ -1143,6 +1155,8 @@ function fieldEntry(
 		collectionSlug: field.entryId,
 		fieldPath: field.path,
 		fieldAddress: field.address,
+		// The field route writes the plain text: formatting offered here would be dropped on save.
+		allowStyling: false,
 		stableId: generateStableId(base.tag, field.address, entryFile ?? ''),
 		imageMetadata: isImage
 			? { src, alt: node.getAttribute('alt') || '', srcSet: node.getAttribute('srcset') || undefined, sizes: node.getAttribute('sizes') || undefined }

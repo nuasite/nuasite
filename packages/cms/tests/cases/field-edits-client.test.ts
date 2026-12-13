@@ -41,8 +41,20 @@ describe('saveFieldEdits', () => {
 		const result = await saveFieldEdits('/api', [
 			{ cmsId: 'cms-0', address: 'refused/x#title', value: 'A' },
 			{ cmsId: 'cms-1', address: 'site/site#title', value: 'B' },
-		], new Map())
+		], new Map([['refused/x', 'h0'], ['site/site', 'h0']]))
 		expect(result).toEqual({ updated: 1, errors: [{ cmsId: 'cms-0', error: 'changed' }] })
+	})
+
+	test('an edit of an entry whose hash was never read is not sent', async () => {
+		const sent: Array<Record<string, unknown>> = []
+		stubFieldRoute(sent)
+		const result = await saveFieldEdits('/api', [
+			{ cmsId: 'cms-0', address: 'blog/post#title', value: 'A' },
+			{ cmsId: 'cms-1', address: 'site/site#title', value: 'B' },
+		], new Map([['site/site', 'h0']]))
+		expect(sent.map(body => body.address)).toEqual(['site/site#title'])
+		expect(result.updated).toBe(1)
+		expect(result.errors?.map(error => error.cmsId)).toEqual(['cms-0'])
 	})
 
 	test('the entry key is the address up to its path', () => {

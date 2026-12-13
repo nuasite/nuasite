@@ -149,18 +149,25 @@ export async function readFieldHash(apiBase: string, address: string): Promise<s
  * Write field edits one by one; one the server refuses fails only itself, like a change in `update`.
  * `hashes` holds the file hash each entry was loaded against, by {@link fieldEntryKey}: it is sent as
  * `baseHash`, so an edit over a change made elsewhere is refused, and each write replaces it with the
- * hash it left, so the next edit of the same entry is not refused for the one before it.
+ * hash it left, so the next edit of the same entry is not refused for the one before it. An edit of
+ * an entry with no hash is not sent.
  */
 export async function saveFieldEdits(apiBase: string, edits: FieldEdit[], hashes: Map<string, string>): Promise<SaveBatchResponse> {
 	let updated = 0
 	const errors: Array<{ cmsId: string; error: string }> = []
 	for (const edit of edits) {
 		const key = fieldEntryKey(edit.address)
+		const baseHash = hashes.get(key)
+		// Without the hash the page was loaded against, a change made elsewhere would be overwritten unseen.
+		if (baseHash === undefined) {
+			errors.push({ cmsId: edit.cmsId, error: `Could not read ${key} when the page loaded; reload and edit again` })
+			continue
+		}
 		const res = await fetchWithTimeout(`${apiBase}/field/update`, {
 			method: 'POST',
 			credentials: 'include',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ address: edit.address, value: edit.value, fallbackFrom: edit.fallbackFrom, baseHash: hashes.get(key) }),
+			body: JSON.stringify({ address: edit.address, value: edit.value, fallbackFrom: edit.fallbackFrom, baseHash }),
 		})
 		const body: { success?: boolean; error?: string; sourceHash?: string } = await res.json().catch(() => ({}))
 		if (res.ok && body.success) {
