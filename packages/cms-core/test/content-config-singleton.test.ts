@@ -1,4 +1,4 @@
-import { checkContent, collectionScanReport, createNodeFs, parseConfigSource, scanCollections } from '@nuasite/cms-core'
+import { checkContent, collectionScanReport, createCmsCore, createNodeFs, parseConfigSource, scanCollections } from '@nuasite/cms-core'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -113,6 +113,43 @@ export const collections = { site, blog }
 		expect(collections['blog'] && 'singleton' in collections['blog']).toBe(false)
 		// Nothing the scan could not follow: defineCmsSingleton hands its loader on like defineCmsCollection.
 		expect(collectionScanReport(collections)).toBeUndefined()
+	})
+
+	test('a YAML singleton outside src/ is scanned, written and checked like a JSON one', async () => {
+		await write({
+			'src/content.config.ts': `import { defineCmsSingleton, n } from '@nuasite/cms'
+import { glob } from 'astro/loaders'
+const home = defineCmsSingleton({
+	loader: glob({ pattern: 'home.yaml', base: './content/pages' }),
+	schema: n.object({ title: n.text(), features: n.array(n.object({ label: n.text() })) }),
+})
+const site = defineCmsSingleton({
+	loader: glob({ pattern: 'site.yaml', base: './content' }),
+	schema: n.object({ name: n.text() }),
+})
+export const collections = { home, site }
+`,
+			'content/pages/home.yaml': 'title: Welcome\nfeatures:\n  - label: Fast\n',
+			'content/pages/about.yaml': 'title: About\nfeatures: []\n',
+			'content/site.yaml': 'name: Example\n',
+		})
+		const nodeFs = createNodeFs(root)
+
+		const collections = await scanCollections(nodeFs)
+		expect(collections['home']?.singleton).toBe(true)
+		expect(collections['home']?.fileExtension).toBe('yaml')
+		expect(collections['home']?.entries?.map(e => e.slug)).toEqual(['home'])
+		expect(collections['home']?.entries?.[0]?.data).toEqual({ title: 'Welcome', features: [{ label: 'Fast' }] })
+		// The pattern names one file: a sibling page in the same folder is not part of the singleton,
+		// and `content/pages/*` under the site singleton's base is not either.
+		expect(collections['site']?.entries?.map(e => e.slug)).toEqual(['site'])
+
+		const core = createCmsCore(nodeFs)
+		expect((await core.updateEntry({ collection: 'home', slug: 'home', frontmatter: { title: 'Hello' } })).success).toBe(true)
+		expect((await core.addArrayItem({ collection: 'home', slug: 'home', field: 'features', value: { label: 'Safe' } })).success).toBe(true)
+		expect(await fs.readFile(path.join(root, 'content/pages/home.yaml'), 'utf8')).toBe('title: Hello\nfeatures:\n  - label: Fast\n  - label: Safe\n')
+
+		expect((await checkContent(nodeFs)).findings).toEqual([])
 	})
 
 	test('a singleton with its one file passes the check', async () => {
