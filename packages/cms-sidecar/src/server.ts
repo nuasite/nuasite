@@ -150,7 +150,20 @@ function mediaFailure(message: string): Response {
 	return error(code, message)
 }
 
+/**
+ * Whether a body is sent as JSON: `application/json` (with parameters or without) or an
+ * `application/*+json` type. A body sent as `text/plain` or a form needs no CORS preflight, so a
+ * page of any site could send it; a JSON route refuses it.
+ */
+function sentAsJson(req: Request): boolean {
+	const essence = req.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
+	return essence === 'application/json' || /^application\/[a-z0-9.!#$&^_-]+\+json$/.test(essence)
+}
+
+const NOT_JSON = 'Content-Type must be application/json'
+
 async function parseJson<T>(req: Request): Promise<{ ok: true; value: T } | { ok: false; response: Response }> {
+	if (!sentAsJson(req)) return { ok: false, response: error('validation', NOT_JSON) }
 	try {
 		// `JSON.parse` returns `any`, which flows to `T` without a cast. Body shapes
 		// are field-validated per route before use, never trusted blindly.
@@ -166,6 +179,7 @@ async function parseJson<T>(req: Request): Promise<{ ok: true; value: T } | { ok
 async function parseOptionalJson<T>(req: Request): Promise<{ ok: true; value: T | undefined } | { ok: false; response: Response }> {
 	const text = await req.text()
 	if (text.trim() === '') return { ok: true, value: undefined }
+	if (!sentAsJson(req)) return { ok: false, response: error('validation', NOT_JSON) }
 	try {
 		// See `parseJson`: the route validates every field it reads.
 		const value: T = JSON.parse(text)

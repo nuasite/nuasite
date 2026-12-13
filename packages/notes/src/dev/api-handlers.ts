@@ -27,7 +27,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { applySuggestion } from '../apply/apply-suggestion.ts'
 import type { NotesJsonStore } from '../storage/json-store.ts'
 import type { NoteItem, NoteItemPatch, NoteRange, NoteRole, NoteStatus, NoteType } from '../storage/types.ts'
-import { parseJsonBody, sendError, sendJson } from './request-utils.ts'
+import { isForeignRequest, isWriteMethod, parseJsonBody, RequestRefusedError, sendError, sendJson } from './request-utils.ts'
 
 /** Read the requester's role from a request header. Defaults to client. */
 function readRole(req: IncomingMessage): NoteRole {
@@ -76,6 +76,28 @@ function getQuery(url: string): URLSearchParams {
 }
 
 export async function handleNotesApiRoute(
+	route: string,
+	req: IncomingMessage,
+	res: ServerResponse,
+	ctx: NotesApiContext,
+): Promise<void> {
+	// Only the dev server's own pages write: a page of another site open in the same browser is refused.
+	if (isWriteMethod(req.method) && isForeignRequest(req)) {
+		sendError(res, 'Cross-origin writes are refused', 403)
+		return
+	}
+	try {
+		await routeNotesRequest(route, req, res, ctx)
+	} catch (error) {
+		if (error instanceof RequestRefusedError && !res.headersSent) {
+			sendError(res, error.message, error.status, req)
+			return
+		}
+		throw error
+	}
+}
+
+async function routeNotesRequest(
 	route: string,
 	req: IncomingMessage,
 	res: ServerResponse,

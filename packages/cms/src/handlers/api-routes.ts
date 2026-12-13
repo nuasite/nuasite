@@ -25,7 +25,20 @@ import { tryAstroImageUpload } from './astro-image-upload.ts'
 import { handleInsertComponent, handleRemoveComponent } from './component-ops.ts'
 import { type FieldWriteOperation, readField, writeField } from './field-ops.ts'
 import { handleCheckSlugExists } from './page-ops.ts'
-import { BodyTooLargeError, errorResponse, jsonResponse, parseJsonRequest, parseMultipartFile, readRequestBody } from './request-utils.ts'
+import {
+	BodyTooLargeError,
+	errorResponse,
+	foreignWriteResponse,
+	isForeignNodeRequest,
+	isWriteMethod,
+	jsonResponse,
+	nodeRequestHost,
+	parseJsonRequest,
+	parseMultipartFile,
+	readRequestBody,
+	RequestRefusedError,
+	sendError,
+} from './request-utils.ts'
 import { handleUpdate } from './source-writer.ts'
 
 /** What the editor API routes work with; the request itself comes with each call. */
@@ -428,12 +441,16 @@ function lastSlug(sourcePath: string): string {
  * sent (still percent-encoded); the query is read from `request.url`.
  */
 export async function handleCmsApiRequest(route: string, request: Request, deps: ApiDependencies): Promise<Response> {
+	// Only the dev server's own pages write: a page of another site open in the same browser is refused.
+	const foreign = foreignWriteResponse(request)
+	if (foreign) return foreign
 	const ctx: ApiContext = { ...deps, request, url: new URL(request.url) }
 	try {
 		return await routeRequest(route, ctx)
 	} catch (error) {
 		// A project context with a commit fence refused writes based on files that changed meanwhile.
 		if (error instanceof CmsCommitConflictError) return jsonResponse({ success: false, error: error.message, conflict: true }, 409)
+		if (error instanceof RequestRefusedError) return errorResponse(error.message, error.status)
 		throw error
 	}
 }
@@ -474,9 +491,17 @@ export interface RouteContext extends ApiDependencies {
 /** {@link handleCmsApiRequest} for a `node:http` request, as the Astro dev server hands it over. */
 export async function handleCmsApiRoute(ctx: RouteContext): Promise<void> {
 	const { req, res, route, ...deps } = ctx
-	const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+	// Checked here as well as in `handleCmsApiRequest`: a `Request` built in this process may drop
+	// `Origin`, a header the Fetch spec keeps for the browser to set.
+	if (isWriteMethod(req.method) && isForeignNodeRequest(req)) {
+		sendError(res, 'Cross-origin writes are refused', 403)
+		return
+	}
+	const url = new URL(req.url ?? '/', `http://${nodeRequestHost(req) ?? 'localhost'}`)
 	const headers = new Headers()
 	for (const [name, value] of Object.entries(req.headers)) {
+		// HTTP/2 pseudo-headers (`:authority`, `:path`, ...) are not header names `Headers` accepts.
+		if (name.startsWith(':')) continue
 		if (typeof value === 'string') headers.set(name, value)
 		else if (Array.isArray(value)) { for (const item of value) headers.append(name, item) }
 	}

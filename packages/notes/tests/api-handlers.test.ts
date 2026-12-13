@@ -21,12 +21,18 @@ afterEach(async () => {
 	await fs.rm(tempDir, { recursive: true, force: true })
 })
 
-function mockReq(method: string, url: string, body?: unknown, role?: 'agency' | 'client'): IncomingMessage {
+function mockReq(
+	method: string,
+	url: string,
+	body?: unknown,
+	role?: 'agency' | 'client',
+	headers: IncomingMessage['headers'] = {},
+): IncomingMessage {
 	const bodyStr = body ? JSON.stringify(body) : ''
 	const stream = Readable.from([Buffer.from(bodyStr, 'utf-8')]) as IncomingMessage
 	stream.method = method
 	stream.url = url
-	stream.headers = { origin: 'http://localhost:4321' }
+	stream.headers = { host: 'localhost:4321', origin: 'http://localhost:4321', 'content-type': 'application/json', ...headers }
 	if (role) stream.headers['x-nua-role'] = role
 	return stream
 }
@@ -76,6 +82,46 @@ async function createItem(opts: { page?: string; type?: 'comment' | 'suggestion'
 }
 
 describe('handleNotesApiRoute', () => {
+	describe('requests from other sites', () => {
+		const payload = { page: '/test', type: 'comment', targetCmsId: 'cms-0', body: 'A note', author: 'reviewer' }
+
+		async function create(headers: IncomingMessage['headers']) {
+			const res = mockRes()
+			await handleNotesApiRoute('create', mockReq('POST', '/_nua/notes/create', payload, undefined, headers), res, ctx)
+			return res
+		}
+
+		test('a write from a page of another site is refused and nothing is stored', async () => {
+			for (const origin of ['https://elsewhere.example', 'http://localhost:9999', 'null']) {
+				expect((await create({ origin }))._status).toBe(403)
+			}
+			expect((await store.readPage('/test')).items).toEqual([])
+		})
+
+		test('a write from the dev server itself, from behind a proxy, or with no Origin is let through', async () => {
+			expect((await create({}))._status).toBe(201)
+			expect((await create({ origin: 'https://preview.example', 'x-forwarded-host': 'preview.example' }))._status).toBe(201)
+			expect((await create({ origin: undefined }))._status).toBe(201)
+			// HTTP/2 (an HTTPS dev server): no Host, the host is :authority; a default port is no port.
+			expect((await create({ host: undefined, ':authority': 'localhost:4321', origin: 'http://localhost:4321' }))._status).toBe(201)
+			expect((await create({ origin: 'https://preview.example', 'x-forwarded-host': 'preview.example:443' }))._status).toBe(201)
+		})
+
+		test('a JSON route refuses a body that is not sent as JSON', async () => {
+			expect((await create({ 'content-type': 'text/plain' }))._status).toBe(415)
+			expect((await create({ 'content-type': 'application/x-www-form-urlencoded' }))._status).toBe(415)
+			expect((await create({ 'content-type': 'application/json; charset=utf-8' }))._status).toBe(201)
+			expect((await store.readPage('/test')).items).toHaveLength(1)
+		})
+
+		test('a read is not affected by the write check', async () => {
+			const res = mockRes()
+			const req = mockReq('GET', '/_nua/notes/list?page=/test', undefined, undefined, { origin: 'https://elsewhere.example' })
+			await handleNotesApiRoute('list', req, res, ctx)
+			expect(res._status).toBe(200)
+		})
+	})
+
 	describe('GET /list', () => {
 		test('returns empty page for new page', async () => {
 			const req = mockReq('GET', '/_nua/notes/list?page=/about')

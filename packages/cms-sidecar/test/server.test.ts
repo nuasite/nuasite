@@ -490,6 +490,18 @@ describe('cms-sidecar HTTP server (/cms/v1)', () => {
 		expect((await jsonOf<ApiError>(res)).code).toBe('not_found')
 	})
 
+	test('a JSON route refuses a body not sent as JSON, and writes nothing', async () => {
+		const { server, root } = await freshServer()
+		const body = JSON.stringify({ slug: 'sneaked', frontmatter: { title: 'x' }, body: '' })
+		const variants: Array<Record<string, string>> = [{ 'content-type': 'text/plain' }, { 'content-type': 'application/x-www-form-urlencoded' }, {}]
+		for (const headers of variants) {
+			const res = await server.fetch(new Request(`${BASE}/collections/blog/entries`, { method: 'POST', headers, body: new Blob([body]) }))
+			expect(res.status).toBe(400)
+			expect(await jsonOf<ApiError>(res)).toEqual({ error: 'Content-Type must be application/json', code: 'validation' })
+		}
+		expect(await fs.exists(path.join(root, 'src/content/blog/sneaked.md'))).toBe(false)
+	})
+
 	test('POST …/entries creates an entry and returns sourceHash', async () => {
 		const { server } = await freshServer()
 		const res = await call(server, 'POST', '/collections/blog/entries', {
