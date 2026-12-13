@@ -133,20 +133,42 @@ export interface FieldEdit {
 	fallbackFrom?: string
 }
 
-/** Write field edits one by one; one the server refuses fails only itself, like a change in `update`. */
-export async function saveFieldEdits(apiBase: string, edits: FieldEdit[]): Promise<SaveBatchResponse> {
+/** The entry an address names, `<collection>/<id>`: what a file hash belongs to. */
+export function fieldEntryKey(address: string): string {
+	return address.slice(0, address.indexOf('#'))
+}
+
+/** The hash of the entry file an address lies in, as the field route reads it; `undefined` when it cannot be read. */
+export async function readFieldHash(apiBase: string, address: string): Promise<string | undefined> {
+	const res = await fetchWithTimeout(`${apiBase}/field?address=${encodeURIComponent(address)}`, { credentials: 'include' }).catch(() => undefined)
+	const body: { sourceHash?: string } | undefined = res?.ok ? await res.json().catch(() => undefined) : undefined
+	return body?.sourceHash
+}
+
+/**
+ * Write field edits one by one; one the server refuses fails only itself, like a change in `update`.
+ * `hashes` holds the file hash each entry was loaded against, by {@link fieldEntryKey}: it is sent as
+ * `baseHash`, so an edit over a change made elsewhere is refused, and each write replaces it with the
+ * hash it left, so the next edit of the same entry is not refused for the one before it.
+ */
+export async function saveFieldEdits(apiBase: string, edits: FieldEdit[], hashes: Map<string, string>): Promise<SaveBatchResponse> {
 	let updated = 0
 	const errors: Array<{ cmsId: string; error: string }> = []
 	for (const edit of edits) {
+		const key = fieldEntryKey(edit.address)
 		const res = await fetchWithTimeout(`${apiBase}/field/update`, {
 			method: 'POST',
 			credentials: 'include',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ address: edit.address, value: edit.value, fallbackFrom: edit.fallbackFrom }),
+			body: JSON.stringify({ address: edit.address, value: edit.value, fallbackFrom: edit.fallbackFrom, baseHash: hashes.get(key) }),
 		})
-		const body: { success?: boolean; error?: string } = await res.json().catch(() => ({}))
-		if (res.ok && body.success) updated++
-		else errors.push({ cmsId: edit.cmsId, error: body.error ?? `Save failed (${res.status})` })
+		const body: { success?: boolean; error?: string; sourceHash?: string } = await res.json().catch(() => ({}))
+		if (res.ok && body.success) {
+			updated++
+			if (body.sourceHash) hashes.set(key, body.sourceHash)
+		} else {
+			errors.push({ cmsId: edit.cmsId, error: body.error ?? `Save failed (${res.status})` })
+		}
 	}
 	return errors.length > 0 ? { updated, errors } : { updated }
 }

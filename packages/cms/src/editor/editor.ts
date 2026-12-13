@@ -1,5 +1,5 @@
 import type { CmsOpenEntryMessage } from '../types.ts'
-import { fetchManifest, type FieldEdit, getMarkdownContent, saveBatchChanges, saveFieldEdits } from './api.ts'
+import { fetchManifest, type FieldEdit, fieldEntryKey, getMarkdownContent, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
@@ -280,6 +280,7 @@ export async function startEditMode(
 		signals.setManifest(manifest)
 		const entryCount = getManifestEntryCount(manifest)
 		logDebug(config.debug, 'Loaded manifest with', entryCount, 'entries')
+		void loadFieldBaseHashes(config.apiBase, manifest)
 	} catch (err) {
 		console.error('[CMS] Failed to load manifest:', err)
 		return
@@ -318,6 +319,24 @@ export async function startEditMode(
 			)
 		}
 	}
+}
+
+/** The file hash each entry with marked fields on the page was loaded against, by `<collection>/<id>`; see `saveFieldEdits`. */
+const fieldBaseHashes = new Map<string, string>()
+
+/** Read the file hash of every entry the page's marked fields lie in, once per entry. */
+async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Promise<void> {
+	fieldBaseHashes.clear()
+	const addressByEntry = new Map<string, string>()
+	for (const entry of Object.values(manifest.entries)) {
+		if (entry.fieldAddress) addressByEntry.set(fieldEntryKey(entry.fieldAddress), entry.fieldAddress)
+	}
+	await Promise.all(
+		[...addressByEntry].map(async ([key, address]) => {
+			const hash = await readFieldHash(apiBase, address)
+			if (hash) fieldBaseHashes.set(key, hash)
+		}),
+	)
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */
@@ -1134,7 +1153,7 @@ export async function saveAllChanges(
 			})
 		})
 
-		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits) : { updated: 0 }
+		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
 		const batchResult = changes.length > 0
 			? await saveBatchChanges(config.apiBase, {
 				changes,
