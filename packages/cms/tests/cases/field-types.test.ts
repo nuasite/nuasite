@@ -1,4 +1,4 @@
-import { defineCmsCollection, n } from '@nuasite/cms'
+import { defineCmsCollection, defineCmsSingleton, n } from '@nuasite/cms'
 import { glob } from 'astro/loaders'
 import { describe, expect, test } from 'bun:test'
 
@@ -41,6 +41,20 @@ describe('defineCmsCollection — runtime config normalization', () => {
 			loader: glob({ pattern: '**/*.md', base: './content/x' }),
 			schema: n.object({ title: n.text() }),
 		})
+		expect((result as { type?: string }).type).toBe('content_layer')
+	})
+})
+
+describe('defineCmsSingleton — the same Astro config as defineCmsCollection', () => {
+	test('strips the `cms` block and stamps `type: content_layer` on the loader collection', () => {
+		const loader = glob({ pattern: 'site.json', base: './src/content/site' })
+		const result = defineCmsSingleton({
+			loader,
+			schema: n.object({ name: n.text() }),
+			cms: { label: 'Site settings' },
+		})
+		expect('cms' in result).toBe(false)
+		expect(result.loader).toBe(loader)
 		expect((result as { type?: string }).type).toBe('content_layer')
 	})
 })

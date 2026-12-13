@@ -272,3 +272,31 @@ export function defineCmsCollection<T extends Record<string, unknown>>(
 	}
 	return rest
 }
+
+/**
+ * Define a collection that is one file with one entry: site settings, a footer, the copy of
+ * one page. Same as {@link defineCmsCollection} with `cms: { singleton: true }`, so the
+ * scanner reports the collection as a `singleton`: the flag an editor goes by to open its
+ * one entry instead of listing the collection (the built-in collection browsers do not use
+ * it yet).
+ *
+ * Point the loader at the one file. The entry's id is the file name without its extension
+ * (`site.json` → `site`), and that is the id to read it by.
+ *
+ * @example
+ * ```ts
+ * export const site = defineCmsSingleton({
+ *   loader: glob({ pattern: 'site.json', base: './src/content/site' }),
+ *   schema: n.object({ name: n.text(), footer: n.textarea() }),
+ *   cms: { label: 'Site settings' },
+ * })
+ *
+ * // in a page
+ * const site = await getEntry('site', 'site')
+ * ```
+ */
+export function defineCmsSingleton<T extends Record<string, unknown>>(
+	config: T & { cms?: Omit<CollectionLayout, 'singleton'> },
+): Omit<T, 'cms'> {
+	return defineCmsCollection(config)
+}

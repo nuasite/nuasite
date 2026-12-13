@@ -262,6 +262,8 @@ async function legacyConfigFinding(fs: CmsFileSystem, file: string, srcDir: stri
 
 /** How many of the directories that hold stray entries a finding names. */
 const STRAY_DIRS_SHOWN = 3
+/** How many of a singleton's surplus entries a finding names. */
+const SINGLETON_ENTRIES_SHOWN = 3
 
 /**
  * A declared collection whose loader base does not exist.
@@ -384,6 +386,18 @@ export async function checkContent(fs: CmsFileSystem, options: CheckContentOptio
 				file: loaded.base,
 				field: name,
 				message: `Collection "${name}" matched no entries under ${loaded.base}/.`,
+			})
+		} else if (loaded.entries.length > 1 && config.get(name)?.singleton) {
+			// It builds, but a singleton is edited as one entry, so an editor that goes by the flag leaves the others unedited.
+			findings.push({
+				severity: 'warning',
+				code: 'config/singleton-entries',
+				file: configFile,
+				field: name,
+				message: `Singleton "${name}" matched ${loaded.entries.length} entries under ${loaded.base}/: `
+					+ loaded.entries.slice(0, SINGLETON_ENTRIES_SHOWN).map(entry => entry.file).join(', ')
+					+ (loaded.entries.length > SINGLETON_ENTRIES_SHOWN ? ', …' : '') + '.',
+				hint: `Narrow the loader's pattern to the one file, or declare "${name}" with defineCmsCollection.`,
 			})
 		}
 	}

@@ -1315,6 +1315,53 @@ describe('cms-sidecar — collection-browser metadata from the content config', 
 	})
 })
 
+/** A singleton needs no route of its own: its one entry is read and written like any other. */
+describe('cms-sidecar — singletons', () => {
+	async function serverWithSingleton(): Promise<{ server: CmsSidecarServer; root: string }> {
+		const { server, root } = await freshServer()
+		const configPath = path.join(root, 'src', 'content', 'config.ts')
+		const config = await fs.readFile(configPath, 'utf8')
+		await fs.writeFile(
+			configPath,
+			config
+				.replace(`import { n } from '@nuasite/cms'`, `import { defineCmsSingleton, n } from '@nuasite/cms'\nimport { glob } from 'astro/loaders'`)
+				.replace(
+					'export const collections = { blog, authors, people }',
+					`const site = defineCmsSingleton({
+	loader: glob({ pattern: 'site.json', base: './src/content/site' }),
+	schema: z.object({ name: n.text(), links: z.array(z.string()) }),
+})
+export const collections = { blog, authors, people, site }`,
+				),
+		)
+		await fs.mkdir(path.join(root, 'src', 'content', 'site'), { recursive: true })
+		await fs.writeFile(path.join(root, 'src', 'content', 'site', 'site.json'), JSON.stringify({ name: 'Example', links: ['/'] }, null, '\t'))
+		return { server, root }
+	}
+
+	test('GET /collections flags it and lists its one entry', async () => {
+		const { server } = await serverWithSingleton()
+		const defs = await jsonOf<CollectionDefinition[]>(await call(server, 'GET', '/collections'))
+		const site = defs.find(d => d.name === 'site')
+		expect(site?.singleton).toBe(true)
+		expect(site?.entries?.map(e => e.slug)).toEqual(['site'])
+		expect(defs.find(d => d.name === 'blog')?.singleton).toBeUndefined()
+	})
+
+	test('its entry is read, patched and its arrays grown through the ordinary entry routes', async () => {
+		const { server, root } = await serverWithSingleton()
+		expect((await call(server, 'GET', '/collections/site/entries/site')).status).toBe(200)
+
+		const patch = await call(server, 'PATCH', '/collections/site/entries/site', { frontmatter: { name: 'Renamed' } })
+		expect(patch.status).toBe(200)
+		const add = await call(server, 'POST', '/collections/site/entries/site/array', { field: 'links', value: '/contact' })
+		expect(add.status).toBe(200)
+
+		const written = JSON.parse(await fs.readFile(path.join(root, 'src', 'content', 'site', 'site.json'), 'utf8'))
+		expect(written).toEqual({ name: 'Renamed', links: ['/', '/contact'] })
+	})
+})
+
 describe('cms-sidecar merged media listing (?includeProjectImages)', () => {
 	/**
 	 * A third-party adapter reduced to what the merge actually consumes: a caller-supplied

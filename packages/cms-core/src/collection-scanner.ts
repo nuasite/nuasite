@@ -809,6 +809,9 @@ function applyParsedConfig(
 		if (parsedColl.hidden) def.hidden = parsedColl.hidden
 		if (parsedColl.order !== undefined) def.order = parsedColl.order
 		if (parsedColl.group) def.group = parsedColl.group
+		// `defineCmsSingleton`: one file, one entry. A loader matching more is the content check's
+		// to report (`config/singleton-entries`); the scan still lists every entry it found.
+		if (parsedColl.singleton) def.singleton = true
 		// Declarative entry-title source from `defineCmsCollection({ cms: { titleField } })`.
 		// The scan derived titles by fallback; re-derive them from the declared field.
 		if (parsedColl.titleField) {
