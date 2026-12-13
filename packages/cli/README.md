@@ -172,6 +172,28 @@ Two limits are worth knowing:
 Whenever the live rules do not run, the report says why — one line in the human
 output, and a `liveSchemas` field (`"ran"` or the reason) in `--json`.
 
+#### Field markers
+
+The code pass also reads the field markers in your `.astro` templates
+(`{...editable(f.title)}`, `<Text field={f.title} />`, a literal
+`data-nua-field="site/site#title"`) and checks them against the content config.
+An address is put together while the page renders, so a wrong one builds fine
+and only fails when an editor saves the element:
+
+- `markers/bad-field` (error): the marker names a collection the config does
+  not declare, an entry the collection does not hold, or a field its schema does
+  not declare.
+- `markers/unmarked-text` (warning, only with `cmsConfig.editing: 'mixed'`): an
+  element shows a value of an entry (`{post.data.title}`, `{f.title.value}`) with
+  no marker on it or around it, so the editor has to find its source by matching
+  the text. Text written in the template itself is not reported: it is edited in
+  the template.
+
+Only what a file states is judged: a tree built by `fieldsOf()` over a
+`getEntry()` or `getCollection()` in the same file. A tree or entry that comes in
+as a prop is left alone, a field is called undeclared only when the collection's
+field list is complete, and only the top-level field of a path is checked.
+
 `check` is new in 0.51.0. Most projects do not depend on `@nuasite/cli` directly
 — it arrives through `@nuasite/nua`, which pins it exactly — so a project on an
 older `@nuasite/nua` has an older `nua` and answers `Unknown command: check`
