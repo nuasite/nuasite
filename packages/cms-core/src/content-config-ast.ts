@@ -85,6 +85,8 @@ export interface ParsedCollection {
 	order?: number
 	/** Section heading in collection browsers, from a `defineCmsCollection({ cms: { group } })` block. */
 	group?: string
+	/** One file with one entry: declared with `defineCmsSingleton`, or a `defineCmsCollection({ cms: { singleton: true } })` block. */
+	singleton?: true
 }
 
 export type ParsedConfig = Map<string, ParsedCollection>
@@ -422,6 +424,7 @@ function readConfigSource(source: string): ContentConfigRead {
 	const collectionDecls = new Map<string, t.ObjectExpression>()
 	const exportMap = new Map<string, string>() // varName → collectionName
 	const inlineCollections = new Map<string, t.ObjectExpression>() // collectionName → defineCollection arg (inline form)
+	const singletonArgs = new Set<t.ObjectExpression>() // args handed to `defineCmsSingleton`
 
 	for (const stmt of ast.program.body) {
 		const varDecl = stmt.type === 'ExportNamedDeclaration' && stmt.declaration?.type === 'VariableDeclaration'
@@ -449,6 +452,7 @@ function readConfigSource(source: string): ContentConfigRead {
 						const inlineArg = prop.value.arguments[0]
 						if (inlineArg?.type === 'ObjectExpression') {
 							inlineCollections.set(key, inlineArg)
+							if (isSingletonCallee(prop.value.callee)) singletonArgs.add(inlineArg)
 						}
 					}
 				}
@@ -459,6 +463,7 @@ function readConfigSource(source: string): ContentConfigRead {
 				const arg = decl.init.arguments[0]
 				if (arg?.type === 'ObjectExpression') {
 					collectionDecls.set(decl.id.name, arg)
+					if (isSingletonCallee(decl.init.callee)) singletonArgs.add(arg)
 				}
 			}
 		}
@@ -496,7 +501,9 @@ function readConfigSource(source: string): ContentConfigRead {
 		const titleField = cmsProperty?.type === 'ObjectProperty' ? parseCmsTitleField(cmsProperty.value, bindings) : undefined
 		const fragment = cmsProperty?.type === 'ObjectProperty' ? parseCmsFragment(cmsProperty.value, bindings) : undefined
 		const previewOf = cmsProperty?.type === 'ObjectProperty' ? parseCmsPreviewOf(cmsProperty.value, bindings) : undefined
-		const nav = cmsProperty?.type === 'ObjectProperty' ? parseCmsNav(cmsProperty.value, bindings) : undefined
+		const parsedNav = cmsProperty?.type === 'ObjectProperty' ? parseCmsNav(cmsProperty.value, bindings) : undefined
+		// `defineCmsSingleton` is the spelled-out form of `cms: { singleton: true }`.
+		const nav = singletonArgs.has(decl) ? { ...parsedNav, singleton: true as const } : parsedNav
 
 		// `fragment` (no page of its own) and `pathname` (compose the entry's page URL)
 		// contradict each other. Report it rather than silently preferring one — over this
@@ -661,10 +668,15 @@ function stringArray(node: t.ArrayExpression): string[] {
 	return out
 }
 
+/** The calls that declare a collection; the `@nuasite/cms` ones strip their `cms` block and return the Astro config. */
+const DEFINE_COLLECTION_CALLS = ['defineCollection', 'defineCmsCollection', 'defineCmsSingleton']
+
 function isDefineCollectionCallee(callee: t.Node): boolean {
-	// `defineCmsCollection` (the @nuasite/cms wrapper carrying a `cms` layout block)
-	// is treated identically — at runtime it strips `cms` and returns the Astro config.
-	return callee.type === 'Identifier' && (callee.name === 'defineCollection' || callee.name === 'defineCmsCollection')
+	return callee.type === 'Identifier' && DEFINE_COLLECTION_CALLS.includes(callee.name)
+}
+
+function isSingletonCallee(callee: t.Node): boolean {
+	return callee.type === 'Identifier' && callee.name === 'defineCmsSingleton'
 }
 
 /**
@@ -755,13 +767,13 @@ function parseCmsPreviewOf(node: t.Node, bindings: Bindings): string | undefined
  * shape-tolerant contract as {@link parseCmsTitleField}: a key whose value is not the
  * expected literal (or is an empty string) is skipped, leaving the default in place. `label`
  * and `group` also take a template literal without substitutions. As with `fragment`, only
- * the literal `true` hides a collection.
+ * the literal `true` hides a collection, and only the literal `true` makes it a `singleton`.
  */
-function parseCmsNav(node: t.Node, bindings: Bindings): Pick<ParsedCollection, 'label' | 'hidden' | 'order' | 'group'> | undefined {
+function parseCmsNav(node: t.Node, bindings: Bindings): Pick<ParsedCollection, 'label' | 'hidden' | 'order' | 'group' | 'singleton'> | undefined {
 	const resolved = resolveExpression(node, bindings)
 	if (resolved.type !== 'ObjectExpression') return undefined
 
-	const nav: Pick<ParsedCollection, 'label' | 'hidden' | 'order' | 'group'> = {}
+	const nav: Pick<ParsedCollection, 'label' | 'hidden' | 'order' | 'group' | 'singleton'> = {}
 	for (const prop of resolved.properties) {
 		if (prop.type !== 'ObjectProperty') continue
 		const key = propertyKeyName(prop.key)
@@ -770,8 +782,8 @@ function parseCmsNav(node: t.Node, bindings: Bindings): Pick<ParsedCollection, '
 			// A plain string or a template literal without substitutions: both are static text.
 			const text = extractStaticString(value, bindings)
 			if (text) nav[key] = text
-		} else if (key === 'hidden') {
-			if (value.type === 'BooleanLiteral' && value.value) nav.hidden = true
+		} else if (key === 'hidden' || key === 'singleton') {
+			if (value.type === 'BooleanLiteral' && value.value) nav[key] = true
 		} else if (key === 'order') {
 			if (value.type === 'NumericLiteral') {
 				nav.order = value.value
@@ -890,7 +902,7 @@ export function configOptionMentions(source: string, name: string): Array<string
 }
 
 /** The loaders' own calls. They read what they are handed and hand it on unchanged. */
-const READER_CALLS = ['glob', 'file', 'defineCollection', 'defineCmsCollection']
+const READER_CALLS = ['glob', 'file', ...DEFINE_COLLECTION_CALLS]
 
 /** Wrappers that change nothing about a value, the ones {@link resolveExpression} sees through. */
 const VALUE_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion'])
@@ -1276,7 +1288,7 @@ function readDeclaredLoader(value: t.Node, bindings: Bindings, trusted: Set<stri
 		node.type === 'CallExpression' && node.callee.type === 'Identifier' && names.includes(node.callee.name) && trusted.has(node.callee.name)
 
 	const declaration = resolveExpression(value, bindings)
-	if (!isCallOf(declaration, ['defineCollection', 'defineCmsCollection']) || !declaration.arguments[0]) return {}
+	if (!isCallOf(declaration, DEFINE_COLLECTION_CALLS) || !declaration.arguments[0]) return {}
 	const options = resolveExpression(declaration.arguments[0], bindings)
 	if (options.type !== 'ObjectExpression' || mentionsThis(options)) return {}
 

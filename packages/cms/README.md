@@ -414,6 +414,28 @@ The sidecar serves the result as `locale` in `GET /cms/v1/config`, and the in-pa
 
 A project that declares neither (or a value that is not a usable locale) is compared as English, where a diacritic only breaks a tie, so "Č" sorts with "C". Digits compare as numbers ("Sekce 2" before "Sekce 10").
 
+### Singletons
+
+Content that exists once (site settings, a footer, the copy of one page) is a collection of one file. Declare it with `defineCmsSingleton`, which takes the same options as `defineCmsCollection` and points its loader at that file:
+
+```typescript
+import { defineCmsSingleton, n } from '@nuasite/cms'
+import { glob } from 'astro/loaders'
+
+const site = defineCmsSingleton({
+	loader: glob({ pattern: 'site.json', base: 'src/content/site' }),
+	schema: n.object({
+		name: n.text(),
+		links: n.array(n.object({ label: n.text(), href: n.url() })),
+	}),
+	cms: { label: 'Site settings' },
+})
+```
+
+The entry's id is the file name without its extension, so a page reads it with `getEntry('site', 'site')`. The scan reports the collection with `singleton: true` and its one entry in `entries`, and editors open that entry directly instead of listing the collection. It is read and written through the ordinary entry routes (`GET`/`PATCH /cms/v1/collections/site/entries/site` on the sidecar), arrays included.
+
+`defineCmsCollection({ cms: { singleton: true } })` declares the same thing. Only the literal `true` counts. A singleton whose loader matches more than one file still builds; the content check reports it as `config/singleton-entries`.
+
 ## Component Operations
 
 Components in `componentDirs` (default: `src/components/`) are scanned for props and registered as insertable/removable elements. The editor can:

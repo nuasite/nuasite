@@ -251,6 +251,12 @@ export interface CollectionLayout {
 	order?: number
 	/** Section heading the collection is listed under in collection browsers. */
 	group?: string
+	/**
+	 * The collection is one file: site settings, a footer, the copy of one page. Its loader
+	 * matches a single entry, which editors open directly instead of listing.
+	 * `defineCmsSingleton` sets it; only the literal `true` counts.
+	 */
+	singleton?: boolean
 }
 
 /** Per-entry metadata for collection browsing */
@@ -346,6 +352,12 @@ export interface CollectionDefinition {
 	order?: number
 	/** Section heading the collection is listed under, from `defineCmsCollection({ cms: { group } })`. */
 	group?: string
+	/**
+	 * The collection is one file with one entry, declared with `defineCmsSingleton` (or
+	 * `defineCmsCollection({ cms: { singleton: true } })`). Its entry is `entries[0]`: read and
+	 * write it through the ordinary entry routes with that slug.
+	 */
+	singleton?: true
 }
 
 /** Represents a content collection entry (markdown file) */

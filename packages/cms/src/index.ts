@@ -488,6 +488,7 @@ export {
 	type DateHints,
 	type DateTime,
 	defineCmsCollection,
+	defineCmsSingleton,
 	type Email,
 	FIELD_TYPES,
 	type FileHints,
