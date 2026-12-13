@@ -98,6 +98,83 @@ async function save(host: EditorHost, changes: ReturnType<typeof textChange>[]) 
 	})
 }
 
+/**
+ * A request as a host's server hands it over, with the browser's `Origin`. A `Request` built in
+ * the test drops that header (the Fetch spec leaves it to the browser), so it is put back here.
+ */
+function fromBrowser(url: string, init: RequestInit & { origin: string }): Request {
+	const request = new Request(url, init)
+	const headers = new Headers(request.headers)
+	headers.set('origin', init.origin)
+	Object.defineProperty(request, 'headers', { value: headers })
+	return request
+}
+
+async function sendFrom(host: EditorHost, origin: string, body: string, headers: Record<string, string> = {}) {
+	const response = await host.fetch(
+		fromBrowser('http://preview.test/_nua/cms/update', { method: 'POST', origin, headers: { 'content-type': 'application/json', ...headers }, body }),
+	)
+	return response?.status
+}
+
+describe('createEditorHost requests from other sites', () => {
+	/** A page of the project and the heading's text change, ready to send. */
+	async function setUp() {
+		const fs = project()
+		const host = await hostOver(fs)
+		await host.processPage('/', renderedPage('/project'))
+		const { body: manifest } = await fetchJson<PageManifest>(host, '/index.json')
+		const body = JSON.stringify({ changes: [textChange(entryWithText(manifest, 'Hello world'), 'Welcome')], meta: { source: 'test', url: '' } })
+		return { fs, host, body }
+	}
+
+	test('a write from a page of another site is refused and the file is left as it was', async () => {
+		const { fs, host, body } = await setUp()
+		for (const origin of ['https://elsewhere.example', 'http://preview.test:8080', 'null']) {
+			expect(await sendFrom(host, origin, body)).toBe(403)
+		}
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Hello world</h1>')
+	})
+
+	test('a write from the host itself goes through', async () => {
+		const { fs, host, body } = await setUp()
+		expect(await sendFrom(host, 'http://preview.test', body)).toBe(200)
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Welcome</h1>')
+	})
+
+	test('a write from behind a proxy that forwards its host goes through', async () => {
+		const { fs, host, body } = await setUp()
+		expect(await sendFrom(host, 'https://share.example', body, { 'x-forwarded-host': 'share.example' })).toBe(200)
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Welcome</h1>')
+	})
+
+	test('a JSON route refuses a body that is not sent as JSON', async () => {
+		const { fs, host, body } = await setUp()
+		for (const contentType of ['text/plain', 'application/x-www-form-urlencoded', undefined]) {
+			const headers: Record<string, string> = contentType ? { 'content-type': contentType } : {}
+			const response = await host.fetch(new Request('http://preview.test/_nua/cms/update', { method: 'POST', headers, body: new Blob([body]) }))
+			expect(response?.status).toBe(415)
+		}
+		expect(await fs.readFile('src/pages/index.astro')).toContain('<h1>Hello world</h1>')
+		const { status } = await fetchJson(host, '/_nua/cms/update', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{' })
+		expect(status).toBe(415)
+		const invalid = await fetchJson(host, '/_nua/cms/update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' })
+		expect(invalid.status).toBe(400)
+	})
+
+	test('a preflight from another site is refused; one from the host itself is answered with its own origin', async () => {
+		const { host } = await setUp()
+		const preflight = (origin: string) =>
+			host.fetch(fromBrowser('http://preview.test/_nua/cms/update', { method: 'OPTIONS', origin, headers: { 'access-control-request-method': 'POST' } }))
+		const foreign = await preflight('https://elsewhere.example')
+		expect(foreign?.status).toBe(403)
+		expect(foreign?.headers.get('access-control-allow-origin')).toBeNull()
+		const own = await preflight('http://preview.test')
+		expect(own?.status).toBe(204)
+		expect(own?.headers.get('access-control-allow-origin')).toBe('http://preview.test')
+	})
+})
+
 describe('createEditorHost', () => {
 	test('builds the page manifest from annotated HTML and saves a text change through the filesystem', async () => {
 		const fs = project()
@@ -357,6 +434,7 @@ describe('createEditorHost', () => {
 
 		const { body } = await fetchJson<{ success: boolean }>(host, '/_nua/cms/insert-component', {
 			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
 				position: 'after',
 				referenceComponentId: card.id,

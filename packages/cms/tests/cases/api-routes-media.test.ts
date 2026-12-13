@@ -47,6 +47,9 @@ async function callRoute<T>(
 	body?: unknown,
 ): Promise<{ status: number; body: T }> {
 	const server = createServer((req, res) => {
+		// The test's `fetch` is happy-dom's, which sends `Origin: null` like a page with no origin of its own.
+		// These requests stand for the editor on the dev server's own page, so that is dropped.
+		delete req.headers.origin
 		handleCmsApiRoute({ ...context, req, res, route }).catch((error: unknown) => {
 			res.statusCode = 500
 			res.end(String(error))

@@ -27,28 +27,85 @@ export function readBody(req: IncomingMessage, maxSize: number = MAX_BODY_SIZE):
 	})
 }
 
+/** A request refused before any route runs, with the status to answer it with. */
+export class RequestRefusedError extends Error {
+	readonly status: number
+
+	constructor(message: string, status: number) {
+		super(message)
+		this.status = status
+		this.name = 'RequestRefusedError'
+	}
+}
+
+function headerValue(value: string | string[] | undefined): string | undefined {
+	return Array.isArray(value) ? value[0] : value
+}
+
+/** Whether a `Content-Type` names JSON: `application/json` (with parameters or without) or an `application/*+json` type. */
+export function isJsonContentType(contentType: string | null | undefined): boolean {
+	const essence = contentType?.split(';')[0]?.trim().toLowerCase() ?? ''
+	return essence === 'application/json' || /^application\/[a-z0-9.!#$&^_-]+\+json$/.test(essence)
+}
+
+/**
+ * Whether a browser page of another site sent the request: its `Origin` names a host other than
+ * the one the request was addressed to (`Host`) and the one a proxy in front of the dev server
+ * forwarded (`X-Forwarded-Host`). A request without `Origin` does not come from a page, since a
+ * browser sends it with every write; `Origin: null` (a sandboxed frame, a local file) is foreign.
+ */
+export function isForeignRequest(req: IncomingMessage): boolean {
+	const origin = headerValue(req.headers.origin)
+	if (origin === undefined) return false
+	let originHost: string
+	try {
+		originHost = new URL(origin).host.toLowerCase()
+	} catch {
+		return true
+	}
+	if (!originHost) return true
+	const own = [req.headers.host, headerValue(req.headers['x-forwarded-host'])?.split(',')[0]]
+		.map(value => value?.trim().toLowerCase())
+		.filter(Boolean)
+	return !own.includes(originHost)
+}
+
+/** Whether `method` may change something. */
+export function isWriteMethod(method: string | undefined): boolean {
+	return !['GET', 'HEAD', 'OPTIONS'].includes((method ?? 'GET').toUpperCase())
+}
+
+/**
+ * The JSON body of a request, refused (`RequestRefusedError`) unless its `Content-Type` says JSON:
+ * a body sent as `text/plain` or a form needs no preflight, so it could come from any page.
+ */
 export async function parseJsonBody<T>(req: IncomingMessage): Promise<T> {
+	if (!isJsonContentType(headerValue(req.headers['content-type']))) throw new RequestRefusedError('Content-Type must be application/json', 415)
 	const buf = await readBody(req)
 	if (buf.length === 0) return {} as T
 	try {
 		return JSON.parse(buf.toString('utf-8')) as T
 	} catch {
-		throw new Error('Invalid JSON in request body')
+		throw new RequestRefusedError('Invalid JSON in request body', 400)
 	}
 }
 
-function getCorsOrigin(req: IncomingMessage): string {
-	return req.headers.origin ?? '*'
+/** The origin a response may name in `Access-Control-Allow-Origin`: the request's own, never a foreign one. */
+function getCorsOrigin(req: IncomingMessage): string | undefined {
+	const origin = headerValue(req.headers.origin)
+	return origin && !isForeignRequest(req) ? origin : undefined
+}
+
+function corsHeaders(origin: string | undefined): Record<string, string> {
+	return {
+		...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
+		'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+		'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+	}
 }
 
 export function sendJson(res: ServerResponse, data: unknown, status = 200, req?: IncomingMessage): void {
-	res.writeHead(status, {
-		'Content-Type': 'application/json',
-		'Cache-Control': 'no-store',
-		'Access-Control-Allow-Origin': req ? getCorsOrigin(req) : '*',
-		'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-		'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-	})
+	res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req ? getCorsOrigin(req) : '*') })
 	res.end(JSON.stringify(data))
 }
 
@@ -56,14 +113,17 @@ export function sendError(res: ServerResponse, message: string, status = 400, re
 	sendJson(res, { error: message }, status, req)
 }
 
+/**
+ * Handle CORS preflight. Only the dev server's own pages are let through; they need no preflight
+ * anyway, so a page of another site is refused here before it can send a write.
+ */
 export function handleCors(req: IncomingMessage, res: ServerResponse): boolean {
 	if (req.method === 'OPTIONS') {
-		res.writeHead(204, {
-			'Access-Control-Allow-Origin': getCorsOrigin(req),
-			'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-			'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-			'Access-Control-Max-Age': '86400',
-		})
+		if (isForeignRequest(req)) {
+			res.writeHead(403)
+		} else {
+			res.writeHead(204, { ...corsHeaders(headerValue(req.headers.origin) ?? '*'), 'Access-Control-Max-Age': '86400' })
+		}
 		res.end()
 		return true
 	}
