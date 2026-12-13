@@ -1,6 +1,6 @@
 import { parse } from '@babel/parser'
 import type { ArrayExpression, File, Node, ObjectExpression } from '@babel/types'
-import type { CmsConfig, CmsListStyle } from '@nuasite/cms-types'
+import { type CmsConfig, type CmsListStyle, EDITING_MODES, type EditingMode } from '@nuasite/cms-types'
 import path from 'node:path'
 import { normalizeBasePath } from './base-path.ts'
 import { configOptionMentions, findLoadedContentConfig } from './content-config-ast.ts'
@@ -312,7 +312,14 @@ export function parseProjectCmsConfigSource(source: string): CmsConfig {
 
 	const cmsConfig = effectiveCmsConfig(ast, configObject, bindings)
 	const locale = parseLocale(cmsConfig, configObject, bindings)
-	return { listStyles: parseConfigListStyles(cmsConfig, bindings), ...(locale ? { locale } : {}) }
+	const editing = parseEditing(cmsConfig, bindings)
+	return { listStyles: parseConfigListStyles(cmsConfig, bindings), ...(locale ? { locale } : {}), ...(editing ? { editing } : {}) }
+}
+
+/** `cmsConfig.editing` when it is one of the {@link EDITING_MODES} as a static string; anything else counts as absent (`'auto'`). */
+function parseEditing(cmsConfig: ObjectExpression | null, bindings: Bindings): EditingMode | undefined {
+	const value = staticStringOf(cmsConfig, 'editing', bindings)
+	return EDITING_MODES.find(mode => mode === value)
 }
 
 /** Where Astro looks for its config, in its order (`astro/dist/core/config/config.js`): it takes the first there is. */

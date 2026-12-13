@@ -549,7 +549,23 @@ export interface CmsConfig {
 	 * declared, so it is not guaranteed to be a BCP 47 tag (Astro accepts a path like `'spanish'`).
 	 */
 	locale?: string
+	/**
+	 * Which elements of a page the inline editor offers, from `cmsConfig.editing` read the same
+	 * way as `locale`. Absent means `'auto'`.
+	 */
+	editing?: EditingMode
 }
+
+/**
+ * Which elements of a page the inline editor offers.
+ * - `'auto'`: every text and image it can trace back to a source, found by matching (the default).
+ * - `'mixed'`: the same, and elements marked with `data-nua-field` are edited through their field address.
+ * - `'explicit'`: only elements marked with `data-nua-field` (and components) are editable.
+ */
+export type EditingMode = 'auto' | 'mixed' | 'explicit'
+
+/** The values {@link EditingMode} takes. */
+export const EDITING_MODES: readonly EditingMode[] = ['auto', 'mixed', 'explicit']
 
 // ============================================================================
 // Page Operations (shared between server handlers and editor UI)
@@ -856,6 +872,14 @@ export interface ManifestEntry {
 	collectionSlug?: string
 	/** Schema field name when this entry was resolved to a specific collection field (e.g., 'image', 'cover'). */
 	collectionFieldName?: string
+	/**
+	 * For an element the page marks with `data-nua-field`: the dot path of the value inside the
+	 * entry's data (`translations.en.title`, `links.0.label`), as the address names it. The
+	 * entry is then edited through the field route by `fieldAddress`, never by a source snippet.
+	 */
+	fieldPath?: string
+	/** The element's full field address, `<collection>/<id>#<path>`, as rendered in `data-nua-field`. */
+	fieldAddress?: string
 	/** Path to the markdown content file (e.g., 'src/content/blog/my-post.md') */
 	contentPath?: string
 

@@ -1,4 +1,5 @@
 import { resolvePathnameFromSpec } from '@nuasite/cms-core'
+import type { EditingMode } from '@nuasite/cms-types'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { projectFiles } from './project/context.ts'
@@ -37,6 +38,7 @@ export class ManifestWriter {
 	private manifestFile: string
 	private componentDefinitions: Record<string, ComponentDefinition>
 	private collectionDefinitions: Record<string, CollectionDefinition> = {}
+	private editingMode: EditingMode = 'auto'
 	private availableColors: AvailableColors | undefined
 	private availableTextStyles: AvailableTextStyles | undefined
 	private mdxComponents: string[] | undefined
@@ -124,6 +126,15 @@ export class ManifestWriter {
 	 */
 	getCollectionDefinitions(): Record<string, CollectionDefinition> {
 		return this.collectionDefinitions
+	}
+
+	/** Which elements pages offer for editing, from the project's `cmsConfig.editing`. */
+	setEditingMode(mode: EditingMode): void {
+		this.editingMode = mode
+	}
+
+	getEditingMode(): EditingMode {
+		return this.editingMode
 	}
 
 	/**

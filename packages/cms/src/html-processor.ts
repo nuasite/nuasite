@@ -1,3 +1,4 @@
+import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
@@ -113,6 +114,8 @@ export interface ProcessHtmlOptions {
 	pageFiles?: readonly string[]
 	/** Collection definitions for resolving frontmatter text on listing pages */
 	collectionDefinitions?: Record<string, CollectionDefinition>
+	/** Which elements are offered for editing (see {@link EditingMode}); defaults to `'auto'`. */
+	editing?: EditingMode
 }
 
 export interface ProcessHtmlResult {
@@ -271,6 +274,7 @@ export async function processHtml(
 		seo: seoOptions,
 		pageFiles,
 		collectionDefinitions,
+		editing = 'auto',
 	} = options
 
 	const root = parse(html, {
@@ -298,6 +302,25 @@ export async function processHtml(
 	const markdownRegionPaths = new Map<string, string>()
 	let collectionWrapperId: string | undefined
 	const componentCountPerParent = new Map<string, Map<string, number>>()
+
+	// Field pass: an element the page marks with a field address is edited through that address,
+	// so it is marked before anything else and the passes that find values by matching leave it
+	// and everything inside it alone. `'auto'` ignores the attribute, as before it existed.
+	const fieldTargets = new Map<string, { address: string; collection: string; entryId: string; path: string }>()
+	if (editing !== 'auto') {
+		for (const node of root.querySelectorAll('[data-nua-field]')) {
+			if (node.getAttribute(attributeName)) continue
+			const address = node.getAttribute('data-nua-field') ?? ''
+			const parsed = parseFieldAddress(address)
+			if (!parsed) continue
+			const id = getNextId()
+			node.setAttribute(attributeName, id)
+			if (node.tagName?.toLowerCase() === 'img') node.setAttribute('data-cms-img', 'true')
+			fieldTargets.set(id, { address, collection: parsed.collection, entryId: parsed.id, path: parsed.path })
+		}
+	}
+	/** Whether matching should skip a node: `'explicit'` matches nothing, `'mixed'` nothing inside a marked field. */
+	const leftToFields = (node: HTMLNode): boolean => editing === 'explicit' || (fieldTargets.size > 0 && !!node.closest('[data-nua-field]'))
 
 	// First pass: detect and mark component root elements
 	// A component root is detected by data-astro-source-file pointing to a component directory
@@ -696,6 +719,7 @@ export async function processHtml(
 	root.querySelectorAll('img').forEach((node) => {
 		// Skip if already marked
 		if (node.getAttribute(attributeName)) return
+		if (leftToFields(node)) return
 
 		// Skip images inside markdown wrapper - they are edited via the markdown editor
 		if (isInsideMarkdownWrapper(node)) return
@@ -744,6 +768,7 @@ export async function processHtml(
 	root.querySelectorAll('*').forEach((node) => {
 		// Skip already-marked elements
 		if (node.getAttribute(attributeName)) return
+		if (leftToFields(node)) return
 
 		// Skip elements inside markdown wrapper
 		if (isInsideMarkdownWrapper(node)) return
@@ -785,6 +810,7 @@ export async function processHtml(
 		if (excludeTags.includes(tag)) return
 		if (includeTags && !includeTags.includes(tag)) return
 		if (node.getAttribute(attributeName)) return // Already marked (images, collection wrapper)
+		if (leftToFields(node)) return
 
 		// Skip elements inside markdown wrapper - they are edited via the markdown editor
 		if (isInsideMarkdownWrapper(node)) return
@@ -1035,6 +1061,9 @@ export async function processHtml(
 				// All attributes with resolved values (isStatic will be updated later from source)
 				attributes,
 			}
+
+			const field = fieldTargets.get(id)
+			if (field) entries[id] = fieldEntry(entries[id]!, field, node, collectionDefinitions)
 		})
 	}
 
@@ -1086,6 +1115,39 @@ export async function processHtml(
 		collectionWrapperId,
 		seo,
 		collectionDefinitions,
+	}
+}
+
+/**
+ * The manifest entry of an element marked with a field address: the file is the entry's own,
+ * from the collection scan (the address names it, so nothing is looked up by matching text),
+ * and the value is edited through the address. A collection or entry the scan does not know
+ * keeps the address with no file, and the field route refuses it.
+ */
+function fieldEntry(
+	base: ManifestEntry,
+	field: { address: string; collection: string; entryId: string; path: string },
+	node: HTMLNode,
+	collectionDefinitions: Record<string, CollectionDefinition> | undefined,
+): ManifestEntry {
+	const entryFile = collectionDefinitions?.[field.collection]?.entries?.find(entry => entry.slug === field.entryId)?.sourcePath
+	const isImage = base.tag === 'img'
+	const src = node.getAttribute('src') ?? ''
+	return {
+		id: base.id,
+		tag: base.tag,
+		text: isImage ? (node.getAttribute('alt') || src) : getTextContent(node).trim(),
+		sourcePath: entryFile,
+		parentComponentId: base.parentComponentId,
+		collectionName: field.collection,
+		collectionSlug: field.entryId,
+		fieldPath: field.path,
+		fieldAddress: field.address,
+		stableId: generateStableId(base.tag, field.address, entryFile ?? ''),
+		imageMetadata: isImage
+			? { src, alt: node.getAttribute('alt') || '', srcSet: node.getAttribute('srcset') || undefined, sizes: node.getAttribute('sizes') || undefined }
+			: undefined,
+		attributes: base.attributes,
 	}
 }
 

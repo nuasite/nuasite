@@ -471,6 +471,29 @@ translations:
 
 With `{ locale }`, the fields of `translations[locale]` are lifted next to the shared ones: `f.title` reads `translations.en.title` and its path says so, so a template never spells `translations`. A key both shared and translated reads the translation. With `fallbackLocale`, a value the locale lacks is shown from the fallback, also below an object the locale holds (`seo.description` when the locale has only `seo.title`), while the ref keeps the requested locale's address (an edit writes the translation, never over the fallback) and carries `fallbackFrom`. A list is one value, taken whole from the locale that holds it, because its items need not line up across locales; the items of a list shown from the fallback carry addresses in a list the locale does not have yet, so a write to one of them first copies the whole list into the locale. On an entry that has `translations`, a key it holds nowhere is taken as translated: the shared fields are the ones held once and filled when the entry was created. Without `locale`, or on an entry with no `translations`, the tree mirrors `data`.
 
+### Editing Mode
+
+`cmsConfig.editing` decides which elements of a page the inline editor offers:
+
+```ts
+nua({ cms: { cmsConfig: { editing: 'mixed' } } })
+```
+
+- `'auto'` (default): every text and image the editor can trace to a source by matching, as without the setting. `data-nua-field` is ignored.
+- `'mixed'`: the same, and an element marked with `data-nua-field` is edited through its address, never by matching.
+- `'explicit'`: only elements marked with `data-nua-field` (and components). Nothing is found by matching.
+
+It is read from the Astro config source like `locale`, so it only takes effect written as a string literal (or a top-level `const`) where the CMS options are passed.
+
+A marked element's edit goes to the dev server's field routes, which take the entry from the collection scan, not from a source snippet:
+
+- `GET field?address=` answers `{ value, sourceHash }`.
+- `POST field/update` takes `{ address, value, baseHash?, fallbackFrom? }`.
+- `POST field/add-item` takes `{ address, value, index?, baseHash?, fallbackFrom? }`, with a list's address.
+- `POST field/remove-item` takes `{ address, baseHash?, fallbackFrom? }`, with an item's address.
+
+An address of an entry the scan does not know, or a path the collection's fields do not declare (its schema, or the fields inferred from its data when it declares none), is refused before anything is written. An edit whose `baseHash` no longer matches the file answers `409`. `fallbackFrom` is the locale the page showed the value from (`data-nua-fallback`): a list on the way that the requested locale lacks is first copied whole from that locale. The written value is not checked against the field's type.
+
 ## Component Operations
 
 Components in `componentDirs` (default: `src/components/`) are scanned for props and registered as insertable/removable elements. The editor can:

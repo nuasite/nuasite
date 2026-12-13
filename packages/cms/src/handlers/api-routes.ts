@@ -23,6 +23,7 @@ import { scanCollections } from '../scan-cache.ts'
 import { handleAddArrayItem, handleRemoveArrayItem } from './array-ops.ts'
 import { tryAstroImageUpload } from './astro-image-upload.ts'
 import { handleInsertComponent, handleRemoveComponent } from './component-ops.ts'
+import { type FieldWriteBody, type FieldWriteOperation, readField, writeField } from './field-ops.ts'
 import { handleCheckSlugExists } from './page-ops.ts'
 import { BodyTooLargeError, errorResponse, jsonResponse, parseJsonRequest, parseMultipartFile, readRequestBody } from './request-utils.ts'
 import { handleUpdate } from './source-writer.ts'
@@ -115,6 +116,17 @@ function getCore(route: string, handler: (core: CmsCore) => Promise<unknown>): [
 	return [`GET:${route}`, async ({ core }) => jsonResponse(await handler(core))]
 }
 
+/** POST route for a field-address edit; the read, the hash check and the write happen as one mutation. */
+function fieldWrite(route: string, operation: FieldWriteOperation): [string, RouteHandler] {
+	return [`POST:${route}`, async ({ request, core, manifestWriter }) => {
+		const body = await parseJsonRequest<FieldWriteBody>(request)
+		const { status, body: result } = await currentProjectContext().mutate(() =>
+			writeField(operation, body, core, manifestWriter.getCollectionDefinitions())
+		)
+		return jsonResponse(result, status)
+	}]
+}
+
 /** Custom handler for routes that don't fit the patterns above */
 function custom(method: string, route: string, handler: RouteHandler): [string, RouteHandler] {
 	return [`${method}:${route}`, handler]
@@ -184,6 +196,17 @@ const routeMap = new Map<string, RouteHandler>([
 	postMutation('remove-component', (body: Parameters<typeof handleRemoveComponent>[0], mw) => handleRemoveComponent(body, mw)),
 	postMutation('add-array-item', (body: Parameters<typeof handleAddArrayItem>[0], mw) => handleAddArrayItem(body, mw)),
 	postMutation('remove-array-item', (body: Parameters<typeof handleRemoveArrayItem>[0], mw) => handleRemoveArrayItem(body, mw)),
+
+	// Field addresses (`data-nua-field`): the entry comes from the scan, never from a snippet.
+	custom('GET', 'field', async ({ url, core, manifestWriter }) => {
+		const address = url.searchParams.get('address')
+		if (!address) return errorResponse('address query parameter required')
+		const { status, body } = await readField(address, core, manifestWriter.getCollectionDefinitions())
+		return jsonResponse(body, status)
+	}),
+	fieldWrite('field/update', 'update'),
+	fieldWrite('field/add-item', 'add-item'),
+	fieldWrite('field/remove-item', 'remove-item'),
 
 	// Markdown / entry CRUD — structural, delegated to cms-core
 	custom('GET', 'markdown/content', async ({ url, core, contentDir }) => {

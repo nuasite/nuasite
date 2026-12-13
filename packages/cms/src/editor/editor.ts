@@ -1,5 +1,5 @@
 import type { CmsOpenEntryMessage } from '../types.ts'
-import { fetchManifest, getMarkdownContent, saveBatchChanges } from './api.ts'
+import { fetchManifest, type FieldEdit, getMarkdownContent, saveBatchChanges, saveFieldEdits } from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
@@ -945,7 +945,20 @@ export async function saveAllChanges(
 		const manifest = signals.manifest.value
 		console.log('[CMS] Manifest entries keys:', Object.keys(manifest.entries).slice(0, 10))
 
-		const changes: ChangePayload[] = dirtyChanges.map(([cmsId, change]) => {
+		// An element marked with a field address is written through it; everything else by its source snippet.
+		const fieldEdits: FieldEdit[] = []
+		const fallbackOf = (element: HTMLElement | undefined) => element?.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+		for (const [cmsId, change] of dirtyChanges) {
+			const address = manifest.entries[cmsId]?.fieldAddress
+			if (address) fieldEdits.push({ cmsId, address, value: change.newText, fallbackFrom: fallbackOf(change.element) })
+		}
+		for (const [cmsId, change] of dirtyImageChanges) {
+			const address = manifest.entries[cmsId]?.fieldAddress
+			if (address) fieldEdits.push({ cmsId, address, value: change.newSrc, fallbackFrom: fallbackOf(change.element) })
+		}
+		const bySnippet = <T>(list: Array<[string, T]>) => list.filter(([cmsId]) => !manifest.entries[cmsId]?.fieldAddress)
+
+		const changes: ChangePayload[] = bySnippet(dirtyChanges).map(([cmsId, change]) => {
 			const entry = manifest.entries[cmsId]
 
 			// Debug: log entry lookup
@@ -980,7 +993,7 @@ export async function saveAllChanges(
 		})
 
 		// Add image changes to the payload
-		dirtyImageChanges.forEach(([cmsId, change]) => {
+		bySnippet(dirtyImageChanges).forEach(([cmsId, change]) => {
 			const entry = manifest.entries[cmsId]
 			changes.push({
 				cmsId,
@@ -1121,13 +1134,18 @@ export async function saveAllChanges(
 			})
 		})
 
-		const result = await saveBatchChanges(config.apiBase, {
-			changes,
-			meta: {
-				source: 'inline-editor',
-				url: window.location.href,
-			},
-		})
+		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits) : { updated: 0 }
+		const batchResult = changes.length > 0
+			? await saveBatchChanges(config.apiBase, {
+				changes,
+				meta: {
+					source: 'inline-editor',
+					url: window.location.href,
+				},
+			})
+			: { updated: 0 }
+		const errors = [...(fieldResult.errors ?? []), ...(batchResult.errors ?? [])]
+		const result = { updated: fieldResult.updated + batchResult.updated, ...(errors.length > 0 ? { errors } : {}) }
 
 		// Update all dirty text changes to mark as saved
 		signals.batch(() => {

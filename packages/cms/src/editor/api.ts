@@ -124,6 +124,33 @@ export async function saveBatchChanges(
 	return res.json().catch(() => ({ updated: 0 }))
 }
 
+/** An edit of an element marked with a field address, written through the field route instead of a source snippet. */
+export interface FieldEdit {
+	cmsId: string
+	address: string
+	value: unknown
+	/** The locale the page showed the value from (`data-nua-field`'s or its list's `data-nua-fallback`). */
+	fallbackFrom?: string
+}
+
+/** Write field edits one by one; one the server refuses fails only itself, like a change in `update`. */
+export async function saveFieldEdits(apiBase: string, edits: FieldEdit[]): Promise<SaveBatchResponse> {
+	let updated = 0
+	const errors: Array<{ cmsId: string; error: string }> = []
+	for (const edit of edits) {
+		const res = await fetchWithTimeout(`${apiBase}/field/update`, {
+			method: 'POST',
+			credentials: 'include',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ address: edit.address, value: edit.value, fallbackFrom: edit.fallbackFrom }),
+		})
+		const body: { success?: boolean; error?: string } = await res.json().catch(() => ({}))
+		if (res.ok && body.success) updated++
+		else errors.push({ cmsId: edit.cmsId, error: body.error ?? `Save failed (${res.status})` })
+	}
+	return errors.length > 0 ? { updated, errors } : { updated }
+}
+
 export interface InsertComponentResponse {
 	success: boolean
 	message?: string

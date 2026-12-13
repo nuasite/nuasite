@@ -66,6 +66,27 @@ describe('parseProjectCmsConfigSource', () => {
 	})
 })
 
+describe('parseProjectCmsConfigSource — editing', () => {
+	const withEditing = (value: string, prelude = '') => `
+		import { defineConfig } from '@nuasite/nua/config'
+		${prelude}
+		export default defineConfig({ nua: { cms: { cmsConfig: { editing: ${value} } } } })
+	`
+
+	test('reads each mode written as a literal or a top-level const', () => {
+		expect(parseProjectCmsConfigSource(withEditing(`'mixed'`)).editing).toBe('mixed')
+		expect(parseProjectCmsConfigSource(withEditing(`'explicit'`)).editing).toBe('explicit')
+		expect(parseProjectCmsConfigSource(withEditing(`'auto'`)).editing).toBe('auto')
+		expect(parseProjectCmsConfigSource(withEditing('MODE', `const MODE = 'explicit'`)).editing).toBe('explicit')
+	})
+
+	test('an unknown or unreadable value counts as absent', () => {
+		expect('editing' in parseProjectCmsConfigSource(withEditing(`'strict'`))).toBe(false)
+		expect('editing' in parseProjectCmsConfigSource(withEditing('process.env.MODE'))).toBe(false)
+		expect('editing' in parseProjectCmsConfigSource(CONFIG_SOURCE)).toBe(false)
+	})
+})
+
 // The project's language is what collection labels are compared in. Astro already has a
 // place for it, so it is read from there rather than asked for a second time.
 describe('parseProjectCmsConfigSource — locale from i18n.defaultLocale', () => {
