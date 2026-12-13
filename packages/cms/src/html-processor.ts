@@ -1161,7 +1161,7 @@ function fieldEntry(
 		imageMetadata: isImage
 			? { src, alt: node.getAttribute('alt') || '', srcSet: node.getAttribute('srcset') || undefined, sizes: node.getAttribute('sizes') || undefined }
 			: undefined,
-		attributes: base.attributes,
+		// No `attributes`: they live in the template, which the entry does not name, so the editor offers none to edit.
 	}
 }
 

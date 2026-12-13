@@ -70,9 +70,10 @@ describe('editing modes', () => {
 		expect(byText(entries, 'Not an address')?.fieldAddress).toBeUndefined()
 	})
 
-	test('a marked text is plain: the editor offers no formatting the field route would drop', async () => {
+	test('a marked text is plain: the editor offers no formatting the field route would drop, and no attributes', async () => {
 		const { entries } = await mark('mixed')
 		expect(byText(entries, 'Welcome')?.allowStyling).toBe(false)
+		expect(byText(entries, 'Welcome')?.attributes).toBeUndefined()
 	})
 
 	test('an element with a malformed address is matched as usual, whether or not the page has a valid one', async () => {
