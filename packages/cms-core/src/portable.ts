@@ -24,6 +24,13 @@ export {
 	parseEntry,
 } from './check-entries.ts'
 export { checkAgainstSchemas, type LiveCheckInput } from './check-live.ts'
+export {
+	type AstroTemplateAttribute,
+	type AstroTemplateNode,
+	checkFieldMarkers,
+	type MarkerCheckPorts,
+	type MarkerCheckSource,
+} from './check-markers.ts'
 export { checkFieldShapes, type ShapeCheckInput } from './check-shape.ts'
 export {
 	checkScriptSource,

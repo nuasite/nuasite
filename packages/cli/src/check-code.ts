@@ -13,10 +13,24 @@
  * plugin, which runs every stylesheet through Tailwind's CSS parser, Tailwind or not, and that
  * parser refuses what a browser quietly repairs: a rule cut off before its closing brace failed a
  * whole site's build while the editor preview, which concatenates the files, only lost its styles.
+ *
+ * The templates' field markers are checked against the content config on the way (`check-markers.ts` in
+ * cms-core): an address the editor cannot save to builds fine and only fails when someone edits it.
  */
 
-import { transform } from '@astrojs/compiler'
-import { type CheckFinding, checkScriptSource, type ScriptSyntaxError, type SourceCheckPorts, type SourceKind, sourceKind } from '@nuasite/cms-core'
+import { parse, transform } from '@astrojs/compiler'
+import {
+	checkFieldMarkers,
+	type CheckFinding,
+	checkScriptSource,
+	createNodeFs,
+	type MarkerCheckPorts,
+	type MarkerCheckSource,
+	type ScriptSyntaxError,
+	type SourceCheckPorts,
+	type SourceKind,
+	sourceKind,
+} from '@nuasite/cms-core'
 import { Glob } from 'bun'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -57,6 +71,10 @@ async function parseWithBun(code: string, loader: 'ts' | 'tsx'): Promise<ScriptS
 const BUN_PORTS: SourceCheckPorts = {
 	compileAstro: (source, filename) => transform(source, { filename, sourcemap: 'both' }),
 	parseScript: parseWithBun,
+}
+
+const MARKER_PORTS: MarkerCheckPorts = {
+	parseAstro: async source => (await parse(source, { position: true })).ast,
 }
 
 /**
@@ -155,6 +173,7 @@ export async function checkCode(root: string, { projectCode, only = null }: Code
 	const paths = sources.map(source => source.relative)
 
 	const compile = projectCode && sources.some(source => source.kind === 'css') ? await compileFor(root) : bundledCompile
+	const templates: MarkerCheckSource[] = []
 	for (const { relative, kind } of sources) {
 		files++
 		const absolute = path.join(root, relative)
@@ -163,7 +182,9 @@ export async function checkCode(root: string, { projectCode, only = null }: Code
 			? await checkCssFile(compile, absolute, relative, source)
 			: await checkScriptSource(relative, source, kind, BUN_PORTS, absolute)
 		if (finding) findings.push(finding)
+		if (kind === 'astro') templates.push({ file: relative, source })
 	}
+	findings.push(...await checkFieldMarkers(createNodeFs(root), templates, MARKER_PORTS))
 
 	return { findings, files, paths }
 }
