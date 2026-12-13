@@ -20,8 +20,8 @@
 
 import { parse, transform } from '@astrojs/compiler'
 import {
-	type CheckFinding,
 	checkFieldMarkers,
+	type CheckFinding,
 	checkScriptSource,
 	createNodeFs,
 	type MarkerCheckPorts,
