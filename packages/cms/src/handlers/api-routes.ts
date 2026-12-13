@@ -28,11 +28,11 @@ import { handleCheckSlugExists } from './page-ops.ts'
 import {
 	BodyTooLargeError,
 	errorResponse,
-	firstHeader,
 	foreignWriteResponse,
-	isForeignOrigin,
+	isForeignNodeRequest,
 	isWriteMethod,
 	jsonResponse,
+	nodeRequestHost,
 	parseJsonRequest,
 	parseMultipartFile,
 	readRequestBody,
@@ -493,13 +493,15 @@ export async function handleCmsApiRoute(ctx: RouteContext): Promise<void> {
 	const { req, res, route, ...deps } = ctx
 	// Checked here as well as in `handleCmsApiRequest`: a `Request` built in this process may drop
 	// `Origin`, a header the Fetch spec keeps for the browser to set.
-	if (isWriteMethod(req.method) && isForeignOrigin(req.headers.origin, req.headers.host, firstHeader(req.headers['x-forwarded-host']))) {
+	if (isWriteMethod(req.method) && isForeignNodeRequest(req)) {
 		sendError(res, 'Cross-origin writes are refused', 403)
 		return
 	}
-	const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+	const url = new URL(req.url ?? '/', `http://${nodeRequestHost(req) ?? 'localhost'}`)
 	const headers = new Headers()
 	for (const [name, value] of Object.entries(req.headers)) {
+		// HTTP/2 pseudo-headers (`:authority`, `:path`, ...) are not header names `Headers` accepts.
+		if (name.startsWith(':')) continue
 		if (typeof value === 'string') headers.set(name, value)
 		else if (Array.isArray(value)) { for (const item of value) headers.append(name, item) }
 	}

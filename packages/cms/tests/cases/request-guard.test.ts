@@ -2,7 +2,16 @@ import { describe, expect, test } from 'bun:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { handleCmsApiRoute, type RouteContext } from '../../src/handlers/api-routes'
-import { handleCors, isForeignOrigin, isJsonContentType, parseJsonBody, RequestRefusedError } from '../../src/handlers/request-utils'
+import {
+	handleCors,
+	isForeignNodeRequest,
+	isForeignOrigin,
+	isJsonContentType,
+	nodeRequestHost,
+	parseJsonBody,
+	RequestRefusedError,
+} from '../../src/handlers/request-utils'
+import { ADMIN_API_PREFIX, type AdminViteServerLike, createLocalAdminMiddleware } from '../../src/local-admin'
 
 function nodeRequest(method: string, url: string, headers: IncomingMessage['headers'], body = ''): IncomingMessage {
 	const req = Readable.from([Buffer.from(body)]) as IncomingMessage
@@ -27,12 +36,74 @@ function nodeResponse() {
 	return { res: res as unknown as ServerResponse, sent }
 }
 
+describe('local admin sidecar mount', () => {
+	type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void
+
+	function adminMount(): Middleware {
+		const middlewares: Middleware[] = []
+		const server: AdminViteServerLike = {
+			middlewares: { use: (mw: Middleware) => void middlewares.push(mw) },
+			transformIndexHtml: async (_url: string, html: string) => html,
+		} as unknown as AdminViteServerLike
+		createLocalAdminMiddleware(server, { contentDir: 'src/content', componentDirs: [], maxUploadSize: 1024, entryModuleId: '/admin.js' })
+		return middlewares[0]!
+	}
+
+	/** A response that records what the middleware wrote, through `writeHead` or `statusCode`. */
+	function recordingResponse() {
+		const sent: { status?: number; body?: string } = {}
+		const res = {
+			statusCode: 200,
+			setHeader() {},
+			writeHead(status: number) {
+				sent.status = status
+				return res
+			},
+			end(body?: string) {
+				sent.status ??= res.statusCode
+				sent.body = body ?? ''
+			},
+		}
+		return { res: res as unknown as ServerResponse, sent }
+	}
+
+	test('a write from a page of another site is refused before the sidecar is loaded', () => {
+		const { res, sent } = recordingResponse()
+		const req = nodeRequest('POST', `${ADMIN_API_PREFIX}/cms/v1/collections/blog/entries`, {
+			host: 'localhost:4321',
+			origin: 'https://elsewhere.example',
+			'content-type': 'text/plain',
+		})
+		adminMount()(req, res, () => {
+			throw new Error('passed on')
+		})
+		expect(sent.status).toBe(403)
+	})
+
+	test('a preflight from another site is refused', () => {
+		const { res, sent } = recordingResponse()
+		const headers = { host: 'localhost:4321', origin: 'https://elsewhere.example' }
+		const req = nodeRequest('OPTIONS', `${ADMIN_API_PREFIX}/cms/v1/collections/blog/entries`, headers)
+		adminMount()(req, res, () => {
+			throw new Error('passed on')
+		})
+		expect(sent.status).toBe(403)
+	})
+})
+
 describe('isForeignOrigin', () => {
 	test("an origin of the request's own host, or of the host a proxy forwarded, is not foreign", () => {
 		expect(isForeignOrigin('http://localhost:4321', 'localhost:4321')).toBe(false)
 		expect(isForeignOrigin('http://LOCALHOST:4321', 'localhost:4321')).toBe(false)
 		expect(isForeignOrigin('https://preview.example', 'localhost:4321', 'preview.example')).toBe(false)
 		expect(isForeignOrigin('https://preview.example', 'localhost:4321', 'preview.example, inner.example')).toBe(false)
+	})
+
+	test('a default port counts as no port, on either side; any other port must match', () => {
+		expect(isForeignOrigin('https://site.example', 'localhost:4321', 'site.example:443')).toBe(false)
+		expect(isForeignOrigin('https://site.example:443', 'localhost:4321', 'site.example')).toBe(false)
+		expect(isForeignOrigin('http://site.example', 'site.example:80')).toBe(false)
+		expect(isForeignOrigin('https://site.example:8443', 'localhost:4321', 'site.example')).toBe(true)
 	})
 
 	test('a request with no Origin does not come from a page', () => {
@@ -83,6 +154,14 @@ describe('dev server requests (Node)', () => {
 		// No dependencies: a route reached here would throw.
 		await handleCmsApiRoute({ req, res, route: 'update' } as unknown as RouteContext)
 		expect(sent.status).toBe(403)
+	})
+
+	test('on HTTP/2 (an HTTPS dev server) the own host is :authority, as Host is not filled in', () => {
+		const own = nodeRequest('POST', '/_nua/cms/update', { ':authority': 'localhost:4321', origin: 'https://localhost:4321' })
+		expect(isForeignNodeRequest(own)).toBe(false)
+		expect(nodeRequestHost(own)).toBe('localhost:4321')
+		const foreign = nodeRequest('POST', '/_nua/cms/update', { ':authority': 'localhost:4321', origin: 'https://elsewhere.example' })
+		expect(isForeignNodeRequest(foreign)).toBe(true)
 	})
 
 	test('parseJsonBody refuses a body not sent as JSON, and invalid JSON', async () => {

@@ -157,23 +157,41 @@ export function isJsonContentType(contentType: string | null | undefined): boole
  * the one the request was addressed to (`host`) and the one a proxy in front of the dev server
  * forwarded (`X-Forwarded-Host`). A request without `Origin` does not come from a page, since a
  * browser sends it with every write; `Origin: null` (a sandboxed frame, a local file) is foreign.
+ * The default ports (`:80`, `:443`) count as no port; any other port must match.
+ *
+ * `X-Forwarded-Host` can be trusted only because a page cannot send it without a preflight, and
+ * {@link handleCors} refuses a preflight from another site. That holds while the CMS and notes
+ * middlewares are registered before Vite's own CORS middleware (they are, from
+ * `astro:server:setup`), which would let a preflight from any `localhost` port through.
  */
 export function isForeignOrigin(origin: string | null | undefined, host: string | null | undefined, forwardedHost?: string | null): boolean {
 	if (origin === undefined || origin === null) return false
 	let originHost: string
 	try {
-		originHost = new URL(origin).host.toLowerCase()
+		originHost = withoutDefaultPort(new URL(origin).host)
 	} catch {
 		return true
 	}
 	if (!originHost) return true
-	const own = [host, forwardedHost?.split(',')[0]].map(value => value?.trim().toLowerCase()).filter(Boolean)
+	const own = [host, forwardedHost?.split(',')[0]].filter((value): value is string => !!value?.trim()).map(withoutDefaultPort)
 	return !own.includes(originHost)
 }
 
+function withoutDefaultPort(host: string): string {
+	return host.trim().toLowerCase().replace(/:(80|443)$/, '')
+}
+
+/**
+ * The host a Node request was addressed to: `Host`, or on HTTP/2 (an HTTPS dev server) the
+ * `:authority` pseudo-header, since Node's compatibility request does not fill in `Host`.
+ */
+export function nodeRequestHost(req: IncomingMessage): string | undefined {
+	return req.headers.host ?? firstHeader(req.headers[':authority'])
+}
+
 /** {@link isForeignOrigin} for a Node request. */
-function isForeignNodeRequest(req: IncomingMessage): boolean {
-	return isForeignOrigin(req.headers.origin, req.headers.host, firstHeader(req.headers['x-forwarded-host']))
+export function isForeignNodeRequest(req: IncomingMessage): boolean {
+	return isForeignOrigin(req.headers.origin, nodeRequestHost(req), firstHeader(req.headers['x-forwarded-host']))
 }
 
 /** {@link isForeignOrigin} for a Fetch request: its own host is the one in its URL. */

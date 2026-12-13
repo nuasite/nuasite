@@ -102,6 +102,9 @@ describe('handleNotesApiRoute', () => {
 			expect((await create({}))._status).toBe(201)
 			expect((await create({ origin: 'https://preview.example', 'x-forwarded-host': 'preview.example' }))._status).toBe(201)
 			expect((await create({ origin: undefined }))._status).toBe(201)
+			// HTTP/2 (an HTTPS dev server): no Host, the host is :authority; a default port is no port.
+			expect((await create({ host: undefined, ':authority': 'localhost:4321', origin: 'http://localhost:4321' }))._status).toBe(201)
+			expect((await create({ origin: 'https://preview.example', 'x-forwarded-host': 'preview.example:443' }))._status).toBe(201)
 		})
 
 		test('a JSON route refuses a body that is not sent as JSON', async () => {

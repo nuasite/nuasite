@@ -36,7 +36,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import { applyCollectionOverrides, type CollectionOverrides } from './collection-overrides.ts'
 import { getProjectRoot } from './config.ts'
-import { readBody } from './handlers/request-utils.ts'
+import { handleCors, isForeignNodeRequest, isWriteMethod, nodeRequestHost, readBody } from './handlers/request-utils.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
 
 /** Minimal Vite dev-server surface this module needs (kept loose to dodge Vite version skew). */
@@ -207,11 +207,12 @@ function makeLazySidecar(options: LocalAdminOptions, peerLoader: AdminPeerLoader
 
 /** Build a Web `Request` from a Node `IncomingMessage` (+ already-buffered body). */
 function toWebRequest(req: IncomingMessage, path: string, body: Buffer | undefined): Request {
-	const host = req.headers.host ?? 'localhost'
+	const host = nodeRequestHost(req) ?? 'localhost'
 	const url = `http://${host}${path}`
 	const headers = new Headers()
 	for (const [key, value] of Object.entries(req.headers)) {
-		if (value === undefined) continue
+		// HTTP/2 pseudo-headers (`:authority`, `:path`, ...) are not header names `Headers` accepts.
+		if (value === undefined || key.startsWith(':')) continue
 		if (Array.isArray(value)) {
 			for (const v of value) headers.append(key, v)
 		} else {
@@ -260,6 +261,17 @@ export function createLocalAdminMiddleware(server: AdminViteServerLike, options:
 			return
 		}
 		const forwardedPath = rawUrl.slice(ADMIN_API_PREFIX.length) || '/'
+
+		// Only the dev server's own pages write, as on `/_nua/cms/*`; the sidecar itself refuses a
+		// JSON body not sent as JSON. A refused preflight keeps a page of another site from sending
+		// anything else.
+		if (handleCors(req, res)) return
+		if (isWriteMethod(req.method) && isForeignNodeRequest(req)) {
+			res.statusCode = 403
+			res.setHeader('content-type', 'application/json; charset=utf-8')
+			res.end(JSON.stringify({ error: 'Cross-origin writes are refused', code: 'unauthorized' }))
+			return
+		}
 
 		readBody(req, options.maxUploadSize)
 			.then(async (body) => {

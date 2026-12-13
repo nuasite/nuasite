@@ -53,21 +53,32 @@ export function isJsonContentType(contentType: string | null | undefined): boole
  * the one the request was addressed to (`Host`) and the one a proxy in front of the dev server
  * forwarded (`X-Forwarded-Host`). A request without `Origin` does not come from a page, since a
  * browser sends it with every write; `Origin: null` (a sandboxed frame, a local file) is foreign.
+ * The default ports (`:80`, `:443`) count as no port; any other port must match. On HTTP/2 (an
+ * HTTPS dev server) the host is the `:authority` pseudo-header, since Node does not fill in `Host`.
+ *
+ * `X-Forwarded-Host` can be trusted only because a page cannot send it without a preflight, and
+ * {@link handleCors} refuses a preflight from another site. That holds while this middleware is
+ * registered before Vite's own CORS middleware (it is, from `astro:server:setup`).
  */
 export function isForeignRequest(req: IncomingMessage): boolean {
 	const origin = headerValue(req.headers.origin)
 	if (origin === undefined) return false
 	let originHost: string
 	try {
-		originHost = new URL(origin).host.toLowerCase()
+		originHost = withoutDefaultPort(new URL(origin).host)
 	} catch {
 		return true
 	}
 	if (!originHost) return true
-	const own = [req.headers.host, headerValue(req.headers['x-forwarded-host'])?.split(',')[0]]
-		.map(value => value?.trim().toLowerCase())
-		.filter(Boolean)
+	const host = req.headers.host ?? headerValue(req.headers[':authority'])
+	const own = [host, headerValue(req.headers['x-forwarded-host'])?.split(',')[0]]
+		.filter((value): value is string => !!value?.trim())
+		.map(withoutDefaultPort)
 	return !own.includes(originHost)
+}
+
+function withoutDefaultPort(host: string): string {
+	return host.trim().toLowerCase().replace(/:(80|443)$/, '')
 }
 
 /** Whether `method` may change something. */

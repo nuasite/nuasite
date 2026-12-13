@@ -79,7 +79,7 @@ When no `proxy` is configured, the integration spins up a local API at `/_nua/cm
 | GET     | `/_nua/cms/deployment/status` | Returns `{ currentDeployment: null, pendingCount: 0 }` |
 | OPTIONS | `/_nua/cms/*`                 | CORS preflight                                         |
 
-Only the dev server's own pages may write. The API (on the dev server and on `@nuasite/cms/editor-host`) refuses with `403` a non-GET request whose `Origin` names a host other than the one it was sent to or the one a proxy forwarded in `X-Forwarded-Host`, `Origin: null` included, and refuses a preflight from such an origin. A request without `Origin` (curl, a script) is let through. The JSON routes answer `415` to a body not sent as `application/json`. `@nuasite/notes` does the same on `/_nua/notes/*`.
+Only the dev server's own pages may write. The API (on the dev server and on `@nuasite/cms/editor-host`) refuses with `403` a non-GET request whose `Origin` names a host other than the one it was sent to (`Host`, or `:authority` on HTTP/2) or the one a proxy forwarded in `X-Forwarded-Host`, `Origin: null` included, and refuses a preflight from such an origin. The default ports `:80` and `:443` count as no port; any other port must match the browser's origin. A request without `Origin` (curl, a script) is let through. The JSON routes answer `415` to a body not sent as `application/json`. The local admin API (`/_nua/cms-admin-api/*`) applies the same origin check, and the sidecar refuses a JSON body not sent as JSON. `@nuasite/notes` does the same on `/_nua/notes/*`.
 
 ### Read-only requests
 
