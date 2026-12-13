@@ -52,6 +52,16 @@
 			"import": "./src/reservation/status/index.astro",
 			"default": "./src/reservation/status/index.astro"
 		},
+		"./List.astro": {
+			"types": "./src/list/index.astro",
+			"import": "./src/list/index.astro",
+			"default": "./src/list/index.astro"
+		},
+		"./Text.astro": {
+			"types": "./src/text/index.astro",
+			"import": "./src/text/index.astro",
+			"default": "./src/text/index.astro"
+		},
 		"./Search.astro": {
 			"types": "./src/search/index.astro",
 			"import": "./src/search/index.astro",
@@ -62,6 +72,9 @@
 			"import": "./src/video/index.astro",
 			"default": "./src/video/index.astro"
 		}
+	},
+	"dependencies": {
+		"@nuasite/cms-types": "workspace:*"
 	},
 	"peerDependencies": {
 		"typescript": "catalog:build"

@@ -6,6 +6,7 @@ Reusable [Astro](https://astro.build/) components optimized for sites connected 
 - `Form`: Progressive enhancement for Nua Site form submissions with friendly UI states.
 - `Image`: Ergonomic Cloudflare Image Transform helper that builds `/cdn-cgi/image/<options>/<src>` URLs and responsive `srcset`.
 - `Video`: `<video>` with the defaults a site video needs, for `n.video()` field values.
+- `Text`, `List`: render a collection field and mark it for the Nua CMS editor (see [Editable fields](#editable-fields)).
 
 ## Install
 
@@ -77,6 +78,30 @@ import { Video } from '@nuasite/components'
 An `autoplay` video is always `muted` and `playsinline`, because browsers block autoplay with sound
 and iOS plays inline only when asked. `preload` defaults to `auto` for autoplay and `metadata`
 otherwise. Every other `<video>` attribute (`controls`, `loop`, `poster`, `width`, …) passes through.
+
+### Editable fields
+
+`Text`, `List` and the `field` prop of `Image` take field references from `fieldsOf(entry)` (`@nuasite/cms/fields`) and mark the element with the field's address, so the Nua CMS editor knows exactly which file and field it shows:
+
+```astro
+---
+import { getEntry } from 'astro:content'
+import { fieldsOf } from '@nuasite/cms/fields'
+import { Image, List, Text } from '@nuasite/components'
+
+const f = fieldsOf(await getEntry('home', 'home'))
+---
+
+<Text field={f.title} as="h1" class="text-4xl" />
+<Image field={f.hero} alt="" />
+<List field={f.features} as="ul">
+  {(item) => <Text field={item.label} as="strong" />}
+</List>
+```
+
+- `Text` renders the value in `as` (default `span`) with `data-nua-field="<collection>/<id>#<path>"`, and `data-nua-fallback="<locale>"` when the value is the fallback locale's. An absent value renders an empty element that still carries its address.
+- `List` renders `as` (default `div`) with `data-nua-list`, and calls its child once per item with the item's field tree and its index. Each item is wrapped in `itemAs` (`li` inside `ul`/`ol`, `div` otherwise) carrying `data-nua-item="<list address>.<index>"`; `itemAs={false}` leaves the items unwrapped.
+- `Image` with `field` takes `src` from the field when `src` is not given (a path, or the `src` of an `image()` field) and adds `data-nua-field`.
 
 ## Types
 

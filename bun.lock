@@ -279,6 +279,9 @@
     "packages/components": {
       "name": "@nuasite/components",
       "version": "0.72.5",
+      "dependencies": {
+        "@nuasite/cms-types": "workspace:*",
+      },
       "devDependencies": {
         "@astrojs/compiler-rs": "catalog:astro",
         "astro": "catalog:astro",

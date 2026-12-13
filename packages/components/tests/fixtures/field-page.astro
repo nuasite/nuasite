@@ -1,0 +1,27 @@
+---
+import { fieldsOf } from '@nuasite/cms-types'
+import Image from '../../src/image/index.astro'
+import List from '../../src/list/index.astro'
+import Text from '../../src/text/index.astro'
+
+const data = {
+  name: 'Example <Site>',
+  logo: { src: '/logo.png', width: 10, height: 10, format: 'png' },
+  links: [{ label: 'Home', href: '/' }, { label: 'Contact', href: '/contact' }],
+  translations: { cs: { motto: 'Rychle' }, en: {} as { motto?: string } },
+}
+const f = fieldsOf({ collection: 'site', id: 'site', data }, { locale: 'en', fallbackLocale: 'cs' })
+---
+
+<main>
+  <Text field={f.name} as="h1" class="title" />
+  <Text field={f.motto} as="p" />
+  <Text field={f.tagline} />
+  <Image field={f.logo} alt="Logo" />
+  <List field={f.links} as="ul" class="nav">
+    {(item: typeof f.links.items[number]) => <a href={item.href.value}><Text field={item.label} /></a>}
+  </List>
+  <List field={f.links} as="nav" itemAs={false}>
+    {(item: typeof f.links.items[number], index: number) => <a data-index={index}>{item.label.value}</a>}
+  </List>
+</main>

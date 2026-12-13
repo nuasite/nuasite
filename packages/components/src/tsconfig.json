@@ -4,4 +4,7 @@
 		"lib": ["DOM", "ESNext"],
 		"outDir": "../dist/types"
 	},
+	"references": [
+		{ "path": "../../cms-types/src" }
+	]
 }

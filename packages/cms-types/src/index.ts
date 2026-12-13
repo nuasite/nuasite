@@ -990,3 +990,21 @@ export { nextFreeSlug, slugify } from './slug.ts'
 // ============================================================================
 
 export { filterMediaItems, matchesMediaType } from './media-type-filter.ts'
+
+// ============================================================================
+// Field references: see `field-refs.ts` for the address format the editor writes back through
+// ============================================================================
+
+export {
+	editable,
+	type FieldEntry,
+	type FieldRef,
+	fieldsOf,
+	type FieldsOfOptions,
+	type FieldTree,
+	isListRef,
+	itemAddress,
+	type ListRef,
+	type LocalizedData,
+	parseFieldAddress,
+} from './field-refs.ts'

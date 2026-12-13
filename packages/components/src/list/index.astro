@@ -1,0 +1,23 @@
+---
+import { itemAddress } from '@nuasite/cms-types'
+import { defaultItemTag, type ListProps } from './types'
+
+export type Props = ListProps
+
+const { field, as: Tag = 'div', itemAs, ...rest } = Astro.props as ListProps
+const ItemTag = itemAs ?? defaultItemTag(Tag)
+
+// The default slot is a function of one item's field tree and its index, called once per item.
+const items = Astro.slots.has('default')
+  ? await Promise.all(field.items.map((item, index) => Astro.slots.render('default', [item, index])))
+  : []
+const fallback = field.fallbackFrom === undefined ? {} : { 'data-nua-fallback': field.fallbackFrom }
+---
+
+<Tag {...rest} data-nua-list={field.address} {...fallback}>
+  {
+    items.map((html, index) =>
+      ItemTag === false ? <Fragment set:html={html} /> : <ItemTag data-nua-item={itemAddress(field, index)}><Fragment set:html={html} /></ItemTag>
+    )
+  }
+</Tag>

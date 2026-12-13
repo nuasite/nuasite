@@ -436,6 +436,43 @@ The entry's id is the file name without its extension, so a page reads it with `
 
 `defineCmsCollection({ cms: { singleton: true } })` declares the same thing. Only the literal `true` counts. A singleton whose loader matches more than one file still builds; the content check reports it as `config/singleton-entries`.
 
+### Field References
+
+`fieldsOf(entry)` from `@nuasite/cms/fields` turns an entry into a typed tree of field references that mirrors its `data`. A template renders `ref.value` and marks the element with `editable(ref)`, so the editor knows which file and which field the element shows:
+
+```astro
+---
+import { getEntry } from 'astro:content'
+import { editable, fieldsOf } from '@nuasite/cms/fields'
+
+const f = fieldsOf(await getEntry('team', 'jana'), { locale: 'en', fallbackLocale: 'cs' })
+---
+
+<h2 {...editable(f.title)}>{f.title.value}</h2>
+<ul {...editable(f.skills)}>
+	{f.skills.items.map(skill => <li {...editable(skill)}>{skill.value}</li>)}
+</ul>
+```
+
+The `Text`, `List` and `Image` components of [`@nuasite/components`](../components) do the same with less markup.
+
+- **A ref** is `{ value, address, collection, id, path, fallbackFrom? }`. The address is `<collection>/<id>#<path>`: a dot path into the entry's data, array items numbered from 0 (`site/site#links.0.label`). The collection name holds no `/`, so an id may (`pages/en/about#title`). `parseFieldAddress` splits one.
+- **Leaves** are scalars, dates, `image()` values and `reference()` values. **Arrays** become a list ref with `items` (one tree per item); an item's own address is `itemAddress(list, index)`. **Objects** become an object of trees.
+- **Every key the type promises can be read**, also one the entry leaves out: it gives a ref with `value: undefined` and the address the value would be written to, also under an absent object (`f.seo.title`). Under an absent object, a field named like a ref key (`value`, `address`, `collection`, `id`, `path`, `fallbackFrom`, `items`) reads that key instead.
+- **`editable(ref)`** returns `{ 'data-nua-field': address }`, `{ 'data-nua-list': address }` for a list, plus `'data-nua-fallback': locale` when the value is the fallback locale's.
+- **The tree is typed from the entry's data**, so a path the schema does not have is a type error in the template.
+
+Per-locale values live under `translations.<locale>`, with shared values stored once:
+
+```yaml
+photo: /team/jana.jpg
+translations:
+  cs: { title: Ředitelka, bio: Vede tým. }
+  en: { title: Director }
+```
+
+With `{ locale }`, the fields of `translations[locale]` are lifted next to the shared ones: `f.title` reads `translations.en.title` and its path says so, so a template never spells `translations`. A key both shared and translated reads the translation. With `fallbackLocale`, a value the locale lacks is shown from the fallback, while the ref keeps the requested locale's address (an edit writes the translation, never over the fallback) and carries `fallbackFrom`. A key no locale holds is taken as translated when another locale declares it, and as shared otherwise. Without `locale`, or on an entry with no `translations`, the tree mirrors `data`.
+
 ## Component Operations
 
 Components in `componentDirs` (default: `src/components/`) are scanned for props and registered as insertable/removable elements. The editor can:
