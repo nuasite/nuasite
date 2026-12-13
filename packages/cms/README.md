@@ -449,14 +449,12 @@ const f = fieldsOf(await getEntry('team', 'jana'), { locale: 'en', fallbackLocal
 ---
 
 <h2 {...editable(f.title)}>{f.title.value}</h2>
-<ul {...editable(f.skills)}>
-	{f.skills.items.map(skill => <li {...editable(skill)}>{skill.value}</li>)}
-</ul>
+<img src={f.photo.value} {...editable(f.photo)} />
 ```
 
-The `Text`, `List` and `Image` components of [`@nuasite/components`](../components) do the same with less markup.
+The `Text`, `List` and `Image` components of [`@nuasite/components`](../components) do the same with less markup. Render a list with `List`: it marks the container with `data-nua-list` even when the entry has no items yet, while `editable` cannot tell an absent list from an absent value and marks it as a field.
 
-- **A ref** is `{ value, address, collection, id, path, fallbackFrom? }`. The address is `<collection>/<id>#<path>`: a dot path into the entry's data, array items numbered from 0 (`site/site#links.0.label`). The collection name holds no `/`, so an id may (`pages/en/about#title`). `parseFieldAddress` splits one.
+- **A ref** is `{ value, address, collection, id, path, fallbackFrom? }`. The address is `<collection>/<id>#<path>`: a dot path into the entry's data, array items numbered from 0 (`site/site#links.0.label`). The collection name holds no `/`, so an id may (`pages/en/about#title`). `parseFieldAddress` splits one. Addresses are not escaped: an id with `#` or a data key with `.` (a `z.record()` key, say) gives an address that splits in the wrong place.
 - **Leaves** are scalars, dates, `image()` values and `reference()` values. **Arrays** become a list ref with `items` (one tree per item); an item's own address is `itemAddress(list, index)`. **Objects** become an object of trees.
 - **Every key the type promises can be read**, also one the entry leaves out: it gives a ref with `value: undefined` and the address the value would be written to, also under an absent object (`f.seo.title`). Under an absent object, a field named like a ref key (`value`, `address`, `collection`, `id`, `path`, `fallbackFrom`, `items`) reads that key instead.
 - **`editable(ref)`** returns `{ 'data-nua-field': address }`, `{ 'data-nua-list': address }` for a list, plus `'data-nua-fallback': locale` when the value is the fallback locale's.
@@ -471,7 +469,7 @@ translations:
   en: { title: Director }
 ```
 
-With `{ locale }`, the fields of `translations[locale]` are lifted next to the shared ones: `f.title` reads `translations.en.title` and its path says so, so a template never spells `translations`. A key both shared and translated reads the translation. With `fallbackLocale`, a value the locale lacks is shown from the fallback, while the ref keeps the requested locale's address (an edit writes the translation, never over the fallback) and carries `fallbackFrom`. A key no locale holds is taken as translated when another locale declares it, and as shared otherwise. Without `locale`, or on an entry with no `translations`, the tree mirrors `data`.
+With `{ locale }`, the fields of `translations[locale]` are lifted next to the shared ones: `f.title` reads `translations.en.title` and its path says so, so a template never spells `translations`. A key both shared and translated reads the translation. With `fallbackLocale`, a value the locale lacks is shown from the fallback, also below an object the locale holds (`seo.description` when the locale has only `seo.title`), while the ref keeps the requested locale's address (an edit writes the translation, never over the fallback) and carries `fallbackFrom`. A list is one value, taken whole from the locale that holds it, because its items need not line up across locales; the items of a list shown from the fallback carry addresses in a list the locale does not have yet, so a write to one of them first copies the whole list into the locale. On an entry that has `translations`, a key it holds nowhere is taken as translated: the shared fields are the ones held once and filled when the entry was created. Without `locale`, or on an entry with no `translations`, the tree mirrors `data`.
 
 ## Component Operations
 

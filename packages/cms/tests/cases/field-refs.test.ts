@@ -124,10 +124,33 @@ describe('fieldsOf — locales under `translations`', () => {
 		expect(f.title.fallbackFrom).toBe('cs')
 	})
 
-	test('a key no locale holds is translated when another locale declares it, shared otherwise', () => {
-		const f = fieldsOf({ ...entry, data: { photo: '/x.jpg', translations: { cs: { title: 'X' }, en: {} } } as Member }, { locale: 'en' })
+	test('on an entry with translations, a key it holds nowhere is taken as translated', () => {
+		const f = fieldsOf({ ...entry, data: { photo: '/x.jpg', translations: { cs: {}, en: {} } } as unknown as Member }, { locale: 'en' })
 		expect(f.title.address).toBe('team/jana#translations.en.title')
-		expect(f.phone.address).toBe('team/jana#phone')
+		expect(f.photo.address).toBe('team/jana#photo')
+	})
+
+	test('the fallback fills in below an object the locale holds, at the path of the requested locale', () => {
+		interface Translation {
+			seo: { title: string; description?: string }
+			skills: string[]
+		}
+		const data: { photo: string; translations: Record<'cs' | 'en', Translation> } = {
+			photo: '',
+			translations: {
+				cs: { seo: { title: 'Titulek', description: 'Popis' }, skills: ['a', 'b'] },
+				en: { seo: { title: 'Title' }, skills: ['x'] },
+			},
+		}
+		const f = fieldsOf({ collection: 'team', id: 'jana', data }, { locale: 'en', fallbackLocale: 'cs' })
+		expect(f.seo.title.value).toBe('Title')
+		expect(f.seo.title.fallbackFrom).toBeUndefined()
+		expect(f.seo.description.value).toBe('Popis')
+		expect(f.seo.description.address).toBe('team/jana#translations.en.seo.description')
+		expect(f.seo.description.fallbackFrom).toBe('cs')
+		// A list is one value: the locale's own, whole, not padded with the fallback's items.
+		expect(f.skills.items.map(skill => skill.value)).toEqual(['x'])
+		expect(f.skills.fallbackFrom).toBeUndefined()
 	})
 
 	test('without a locale, or on an entry with no translations, the tree mirrors the data', () => {

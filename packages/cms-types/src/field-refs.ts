@@ -70,11 +70,14 @@ export interface FieldsOfOptions {
 	/**
 	 * Lift `data.translations[locale]` to the top of the tree. Shared fields stay where they
 	 * are, and a translated field is read as `f.title` while its path is
-	 * `translations.<locale>.title`. A key both shared and translated reads the translation.
+	 * `translations.<locale>.title`. A key both shared and translated reads the translation, and
+	 * a key the entry holds nowhere is taken as translated. An entry without `translations` is
+	 * read as it is.
 	 */
 	locale?: string
 	/**
-	 * Locale whose value is shown when `locale` has none. The ref keeps the requested locale's
+	 * Locale whose value is shown when `locale` has none, also below an object the locale holds
+	 * (a list is taken whole from the locale that holds it). The ref keeps the requested locale's
 	 * address and says where the value came from in `fallbackFrom`.
 	 */
 	fallbackLocale?: string
@@ -132,13 +135,32 @@ export function fieldsOf(entry: FieldEntry<object>, options: FieldsOfOptions = {
 		if (key !== TRANSLATIONS) children[key] = node(base, value, key, undefined)
 	}
 	for (const key of new Set([...Object.keys(fallback), ...Object.keys(own)])) {
-		children[key] = own[key] !== undefined
-			? node(base, own[key], translatedPath(key), undefined)
-			: node(base, fallback[key], translatedPath(key), fallbackLocale)
+		children[key] = translatedNode(base, own[key], fallback[key], translatedPath(key), fallbackLocale)
 	}
-	// A key no locale holds yet is a translated field when another locale has it, otherwise a shared one.
-	const translatedSomewhere = (key: string) => Object.values(translations).some(t => isRecord(t) && t[key] !== undefined)
-	return objectNode(children, key => absent(base, translatedSomewhere(key) ? translatedPath(key) : key))
+	// A key the entry holds nowhere is taken as translated: on an entry that has translations, the
+	// shared fields are the ones held once and filled when it was created, while translated ones
+	// appear over time. A wrong guess names a path the schema does not declare, which a write refuses.
+	return objectNode(children, key => absent(base, translatedPath(key)))
+}
+
+/**
+ * A translated value, with the fallback locale's filling in below it: an object the locale holds
+ * reads a key it lacks from the fallback, at the requested locale's path. A list is one value,
+ * taken whole from the locale that holds it, because its items need not line up across locales.
+ */
+function translatedNode(base: Base, own: unknown, fallback: unknown, path: string, fallbackLocale: string | undefined): unknown {
+	if (own === undefined) return fallback === undefined ? absent(base, path) : node(base, fallback, path, fallbackLocale)
+	if (!isGroup(own) || !isGroup(fallback)) return node(base, own, path, undefined)
+	const children: Record<string, unknown> = {}
+	for (const key of new Set([...Object.keys(fallback), ...Object.keys(own)])) {
+		children[key] = translatedNode(base, own[key], fallback[key], join(path, key), fallbackLocale)
+	}
+	return objectNode(children, key => absent(base, join(path, key)))
+}
+
+/** An object whose keys are fields of their own, not one value like an image or a reference. */
+function isGroup(value: unknown): value is Record<string, unknown> {
+	return isRecord(value) && !isAtomic(value)
 }
 
 /**

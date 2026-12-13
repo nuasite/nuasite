@@ -42,7 +42,8 @@ describe('Text', () => {
 	})
 
 	test('an absent value renders an empty, still addressed element', async () => {
-		const tagline = (await renderPage()).querySelector('[data-nua-field="site/site#tagline"]')
+		// The entry has translations, so a key it holds nowhere is addressed as translated.
+		const tagline = (await renderPage()).querySelector('[data-nua-field="site/site#translations.en.tagline"]')
 		expect(tagline?.tagName).toBe('SPAN')
 		expect(tagline?.textContent).toBe('')
 	})
