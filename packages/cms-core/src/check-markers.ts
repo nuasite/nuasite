@@ -13,17 +13,20 @@
  *   value of an entry (`{post.data.title}`, `{f.title.value}`) with no marker on it or around it. The
  *   editor then finds its source by matching the text, which is the guess the markers exist to replace.
  *
- * Only what the source states is judged. A tree or an entry this cannot trace to a `getEntry`,
- * `getCollection` or `fieldsOf` call in the same file (a prop, a helper's return value) is left alone, and
- * a field is called undeclared only when the collection's field list is known to be complete.
+ * Only what the source states is judged. A tree or an entry this cannot trace to a `getEntry` or
+ * `getCollection` imported from `astro:content`, or a `fieldsOf` imported from nuasite, in the same file (a
+ * prop, a helper's return value) is left alone. A collection is called undeclared only when the config's
+ * `collections` export was read whole, an entry missing only for a `glob()` collection whose files could be
+ * listed, and a field undeclared only when the collection's field list is known to be complete.
  */
 
 import { parse as parseBabel, parseExpression } from '@babel/parser'
 import type * as t from '@babel/types'
 import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
-import { loadCollections } from './check-entries.ts'
+import { normalizeBase } from './check-entries.ts'
 import type { CheckFinding } from './check.ts'
-import { findLoadedContentConfig, type ParsedConfig, readContentConfig } from './content-config-ast.ts'
+import { type DeclaredCollection, findLoadedContentConfig, type ParsedConfig, readContentConfig } from './content-config-ast.ts'
+import { UnreadableDirectoryError } from './fs/glob.ts'
 import type { CmsFileSystem } from './fs/types.ts'
 import { contentSrcDir, parseProjectCmsConfig } from './project-config-ast.ts'
 
@@ -96,8 +99,14 @@ const NOT_INLINE_TEXT = new Set(['title', 'script', 'style'])
 
 /** `xs.map(x =>`, `xs.map((x) =>` and `xs.map(function (x)`: the item name a list's callback gives its items. */
 const MAP_CALLBACK = /\b([A-Za-z_$][\w$]*)\s*\.\s*map\s*\(\s*(?:async\s+)?(?:function\s*[\w$]*\s*)?\(?\s*([A-Za-z_$][\w$]*)/g
-/** `const f = fieldsOf(x` inside a template expression, e.g. in a list's callback body. */
-const INLINE_FIELDS_OF = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*fieldsOf\s*\(\s*([A-Za-z_$][\w$]*)\s*(,)?/g
+/** `const f = fieldsOf(x` inside a template expression, e.g. in a list's callback body; the callee is checked against the imports. */
+const INLINE_CALL = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*\(\s*([A-Za-z_$][\w$]*)\s*(,)?/g
+/** The parameters of an arrow function: `x =>`, `(x, i) =>`, `({ data }) =>`. */
+const ARROW_PARAMETERS = /(\([^()]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]*)?=>/g
+/** The parameters of a `function` expression. */
+const FUNCTION_PARAMETERS = /\bfunction\b[^(]*\(([^)]*)\)/g
+/** The names a declaration inside the expression binds: `const f =`, `let { a, b } =`. */
+const LOCAL_DECLARATION = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*|\{[^}]*\}|\[[^\]]*\])/g
 
 /**
  * The field markers of the given `.astro` files, checked against the project's content config. Files that
@@ -114,7 +123,8 @@ export async function checkFieldMarkers(fs: CmsFileSystem, sources: MarkerCheckS
 			continue
 		}
 		const frontmatter = root.children?.find(node => node.type === 'frontmatter')?.value ?? ''
-		walk(root, { file, scope: frontmatterBindings(frontmatter), marked: false, inlineText: true, uses, unmarked })
+		const { scope, names } = frontmatterBindings(frontmatter)
+		walk(root, { file, scope, names, marked: false, inlineText: true, uses, unmarked })
 	}
 	if (uses.length === 0 && unmarked.length === 0) return []
 
@@ -126,12 +136,18 @@ export async function checkFieldMarkers(fs: CmsFileSystem, sources: MarkerCheckS
 	const loaded = await findLoadedContentConfig(fs, srcDir)
 	// A config the reader cannot read is reported by the content check; judging addresses by nothing would call every one of them wrong.
 	if (loaded !== null && !loaded.read) return findings
-	const { parsed: config } = await readContentConfig(fs, new Map(), srcDir)
-	if (config.size === 0) return findings
+	const { parsed, declared, partial } = await readContentConfig(fs, new Map(), srcDir)
+	if (declared.length === 0) return findings
 
-	const entryIds = uses.some(use => use.id !== null && config.has(use.collection)) ? await loadEntryIds(fs, config, `${srcDir}/content`) : new Map()
+	const wanted = new Set(uses.filter(use => use.id !== null).map(use => use.collection))
+	const project: ProjectCollections = {
+		parsed,
+		declared: new Set(declared.map(collection => collection.name)),
+		partial,
+		entryIds: await listEntryIds(fs, declared.filter(collection => wanted.has(collection.name))),
+	}
 	for (const use of uses) {
-		const finding = badFieldFinding(use, config, entryIds)
+		const finding = badFieldFinding(use, project)
 		if (finding) findings.push(finding)
 	}
 	return findings
@@ -141,15 +157,46 @@ async function editingMode(fs: CmsFileSystem): Promise<EditingMode> {
 	return (await parseProjectCmsConfig(fs)).editing ?? 'auto'
 }
 
+/** What the content config says about the collections a marker can name. */
+interface ProjectCollections {
+	/** The collections whose schema the reader could unwrap. */
+	parsed: ParsedConfig
+	/** Every collection name the config declares, also one whose schema could not be read. */
+	declared: ReadonlySet<string>
+	/** The `collections` export was not read whole, so a name missing from `declared` may still be declared. */
+	partial: boolean
+	entryIds: ReadonlyMap<string, ReadonlySet<string>>
+}
+
 /**
- * The entry ids of each collection that could be listed in full. A collection that is missing, unreadable or
- * empty is left out: its ids are unknown here (and the content check reports why), so no id is judged by it.
+ * The entry ids of each collection loaded by a `glob()` over a literal base and pattern, as the dev API knows
+ * them: the file's path below the base without its extension (`2024/hello`). Astro's own id is the same path
+ * slugified, which is taken too. Only the files are listed, nothing is parsed. A collection with another loader,
+ * or one whose files cannot all be listed or that lists none, is left out: its ids are unknown here, so none is judged.
  */
-async function loadEntryIds(fs: CmsFileSystem, config: ParsedConfig, contentDir: string): Promise<Map<string, Set<string>>> {
+async function listEntryIds(fs: CmsFileSystem, collections: DeclaredCollection[]): Promise<Map<string, Set<string>>> {
 	const ids = new Map<string, Set<string>>()
-	for (const [name, collection] of await loadCollections(fs, config, contentDir)) {
-		if (!collection.exists || collection.unreadable !== undefined || collection.entries.length === 0) continue
-		ids.set(name, new Set(collection.entries.map(entry => entry.stem)))
+	for (const collection of collections) {
+		if (collection.loaderBase === undefined) continue
+		const patterns = collection.loaderPatterns ?? (collection.loaderPattern === undefined ? [] : [collection.loaderPattern])
+		if (patterns.length === 0) continue
+		const base = normalizeBase(collection.loaderBase)
+		const found = new Set<string>()
+		try {
+			for (const pattern of patterns) {
+				// A negated pattern narrows the others; leaving it out only lists more files, which judges fewer ids.
+				if (pattern.startsWith('!')) continue
+				for (const file of await fs.glob(base === '.' || base === '' ? pattern : `${base}/${pattern}`)) {
+					const id = (base === '.' || base === '' ? file : file.slice(base.length + 1)).replace(/\.[^./]+$/, '')
+					found.add(id)
+					found.add(id.split('/').map(segment => segment.toLowerCase().replace(/\s+/g, '-')).join('/'))
+				}
+			}
+		} catch (error) {
+			if (error instanceof UnreadableDirectoryError) continue
+			throw error
+		}
+		if (found.size > 0) ids.set(collection.name, found)
 	}
 	return ids
 }
@@ -158,21 +205,23 @@ function at(position: Position): Position {
 	return { ...(position.line === undefined ? {} : { line: position.line }), ...(position.column === undefined ? {} : { column: position.column }) }
 }
 
-function badFieldFinding(use: MarkerUse, config: ParsedConfig, entryIds: Map<string, Set<string>>): CheckFinding | null {
+function badFieldFinding(use: MarkerUse, project: ProjectCollections): CheckFinding | null {
 	const base = { severity: 'error' as const, code: 'markers/bad-field', file: use.file, ...at(use) }
-	const collection = config.get(use.collection)
-	if (!collection) {
+	if (!project.declared.has(use.collection)) {
+		if (project.partial) return null
 		return {
 			...base,
 			message: `${use.written} names collection "${use.collection}", which the content config does not declare, so saving it fails.`,
 		}
 	}
-	const ids = entryIds.get(use.collection)
+	const ids = project.entryIds.get(use.collection)
 	if (use.id !== null && ids !== undefined && !ids.has(use.id)) {
 		return { ...base, message: `${use.written} names entry "${use.id}", which "${use.collection}" does not hold, so saving it fails.` }
 	}
+	// A declared collection whose schema the reader could not unwrap: its fields are unknown, so none is judged.
+	const collection = project.parsed.get(use.collection)
 	const [key] = use.path
-	if (key === undefined || collection.partialFields || collection.fields.length === 0) return null
+	if (!collection || key === undefined || collection.partialFields || collection.fields.length === 0) return null
 	const declared = new Set(collection.fields.map(field => field.name))
 	if (declared.has(key)) return null
 	// A localized tree reads a translated key at `translations.<locale>.<key>`, whose fields this does not follow.
@@ -200,6 +249,8 @@ function unmarkedFinding(text: UnmarkedText): CheckFinding {
 interface WalkContext {
 	file: string
 	scope: Scope
+	/** The local names of the functions these rules know, from the file's imports. */
+	names: Names
 	/** An element at or above this point carries a marker. */
 	marked: boolean
 	/** False inside an element whose text the inline editor does not edit (`<title>`, `<script>`, `<style>`). */
@@ -222,7 +273,7 @@ function walk(node: AstroTemplateNode, context: WalkContext): void {
 
 	if (node.type === 'expression') {
 		const text = (node.children ?? []).filter(child => child.type === 'text').map(child => child.value ?? '').join(' ')
-		scope = withCallbackBindings(text, scope)
+		scope = withCallbackBindings(text, scope, context.names)
 		const onlyText = (node.children ?? []).every(child => child.type === 'text')
 		if (onlyText && !marked && inlineText) {
 			const shown = shownValue(text.trim(), scope)
@@ -251,7 +302,7 @@ function markerAttribute(attribute: AstroTemplateAttribute, tag: AstroTemplateNo
 	if (attribute.kind === 'spread') {
 		const code = (attribute.name || attribute.value).replace(/^\s*\.\.\./, '')
 		const call = expressionOf(code)
-		if (!call || call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'editable') return false
+		if (!call || call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || context.names.get(call.callee.name) !== 'editable') return false
 		const [argument] = call.arguments
 		const ref = argument && argument.type !== 'SpreadElement' && argument.type !== 'ArgumentPlaceholder' ? treePath(argument, context.scope) : null
 		if (ref) record({ ...ref, written: `editable(${code.slice(code.indexOf('(') + 1, code.lastIndexOf(')')).trim()})` })
@@ -361,27 +412,63 @@ function shownValue(code: string, scope: Scope): Omit<UnmarkedText, 'file' | 'li
 	return null
 }
 
-/** The scope inside a template expression: a traced list's callback item, and a tree built from it. */
-function withCallbackBindings(code: string, scope: Scope): Scope {
+/**
+ * The scope inside a template expression. Every name the expression declares itself (a callback's parameters, a
+ * `const` in a callback body) shadows the frontmatter's, so it is dropped first; then a traced list's `.map()` item
+ * and a tree built from it with `fieldsOf` are bound again.
+ */
+function withCallbackBindings(code: string, scope: Scope, names: Names): Scope {
+	const declared = new Set<string>()
+	for (const match of code.matchAll(ARROW_PARAMETERS)) identifiersIn(match[1]!, declared)
+	for (const match of code.matchAll(FUNCTION_PARAMETERS)) identifiersIn(match[1]!, declared)
+	for (const match of code.matchAll(LOCAL_DECLARATION)) identifiersIn(match[1]!, declared)
+	const shadowed = [...declared].filter(name => scope.has(name))
+
 	let next: Map<string, Binding> | null = null
-	const bind = (name: string, binding: Binding) => {
-		next ??= new Map(scope)
-		next.set(name, binding)
-	}
+	const writable = (): Map<string, Binding> => (next ??= new Map(scope))
+	for (const name of shadowed) writable().delete(name)
 	for (const match of code.matchAll(MAP_CALLBACK)) {
 		const list = scope.get(match[1]!)
-		if (list?.kind === 'entries') bind(match[2]!, { kind: 'entry', collection: list.collection, id: null })
+		if (list?.kind === 'entries') writable().set(match[2]!, { kind: 'entry', collection: list.collection, id: null })
 	}
-	for (const match of code.matchAll(INLINE_FIELDS_OF)) {
-		const entry = (next ?? scope).get(match[2]!)
-		if (entry?.kind === 'entry') bind(match[1]!, { kind: 'tree', collection: entry.collection, id: entry.id, localized: match[3] !== undefined })
+	for (const match of code.matchAll(INLINE_CALL)) {
+		if (names.get(match[2]!) !== 'fieldsOf') continue
+		const entry = (next ?? scope).get(match[3]!)
+		if (entry?.kind === 'entry') {
+			writable().set(match[1]!, { kind: 'tree', collection: entry.collection, id: entry.id, localized: match[4] !== undefined })
+		}
 	}
 	return next ?? scope
 }
 
-/** The names the frontmatter binds to an entry (`getEntry`), a list of them (`getCollection`) or a tree (`fieldsOf`). */
-function frontmatterBindings(code: string): Scope {
+/** Every identifier in a parameter list or a declaration pattern; a type or a default value adds a name too, which only drops more. */
+function identifiersIn(code: string, into: Set<string>): void {
+	for (const match of code.matchAll(/[A-Za-z_$][\w$]*/g)) into.add(match[0])
+}
+
+/** The functions these rules read, by the name a file imports them under. */
+type Known = 'getEntry' | 'getCollection' | 'fieldsOf' | 'editable'
+type Names = ReadonlyMap<string, Known>
+
+/** Where each function has to come from to be the one these rules know: a site's own `getEntry` may do anything. */
+const KNOWN_IMPORTS: Record<Known, ReadonlySet<string>> = {
+	getEntry: new Set(['astro:content']),
+	getCollection: new Set(['astro:content']),
+	fieldsOf: new Set(['@nuasite/cms/fields', '@nuasite/cms', '@nuasite/cms-types']),
+	editable: new Set(['@nuasite/cms/fields', '@nuasite/cms', '@nuasite/cms-types']),
+}
+
+function isKnown(name: string): name is Known {
+	return Object.hasOwn(KNOWN_IMPORTS, name)
+}
+
+/**
+ * What the frontmatter imports and binds: the local names of the {@link Known} functions, and the names bound to
+ * an entry (`getEntry`), a list of them (`getCollection`) or a tree (`fieldsOf`).
+ */
+function frontmatterBindings(code: string): { scope: Scope; names: Names } {
 	const scope = new Map<string, Binding>()
+	const names = new Map<string, Known>()
 	let file: t.File
 	try {
 		file = parseBabel(code, {
@@ -392,20 +479,28 @@ function frontmatterBindings(code: string): Scope {
 			allowAwaitOutsideFunction: true,
 		})
 	} catch {
-		return scope
+		return { scope, names }
+	}
+	for (const statement of file.program.body) {
+		if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
+		for (const specifier of statement.specifiers) {
+			if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
+			const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value
+			if (isKnown(imported) && KNOWN_IMPORTS[imported].has(statement.source.value)) names.set(specifier.local.name, imported)
+		}
 	}
 	for (const statement of file.program.body) {
 		if (statement.type !== 'VariableDeclaration') continue
 		for (const declarator of statement.declarations) {
 			if (declarator.id.type !== 'Identifier' || !declarator.init) continue
-			const binding = bindingOf(declarator.init, scope)
+			const binding = bindingOf(declarator.init, scope, names)
 			if (binding) scope.set(declarator.id.name, binding)
 			// A later `let` reassignment is not followed, so a name declared with `let` is left untraced.
 			else scope.delete(declarator.id.name)
 			if (statement.kind === 'let') scope.delete(declarator.id.name)
 		}
 	}
-	return scope
+	return { scope, names }
 }
 
 /** `await x`, `x as T`, `x!` and `(x)` all stand for `x` here. */
@@ -424,11 +519,11 @@ function stringArgument(node: t.Node | undefined): string | null {
 	return node?.type === 'StringLiteral' ? node.value : null
 }
 
-function bindingOf(init: t.Node, scope: Scope): Binding | null {
+function bindingOf(init: t.Node, scope: Scope, names: Names): Binding | null {
 	const node = unwrap(init)
 	if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') return null
 	const [first, second] = node.arguments
-	switch (node.callee.name) {
+	switch (names.get(node.callee.name)) {
 		case 'getEntry': {
 			const collection = stringArgument(first)
 			return collection === null ? null : { kind: 'entry', collection, id: stringArgument(second) }
@@ -440,7 +535,7 @@ function bindingOf(init: t.Node, scope: Scope): Binding | null {
 		case 'fieldsOf': {
 			if (!first) return null
 			const argument = unwrap(first)
-			const entry = argument.type === 'Identifier' ? scope.get(argument.name) : bindingOf(argument, scope)
+			const entry = argument.type === 'Identifier' ? scope.get(argument.name) : bindingOf(argument, scope, names)
 			if (entry?.kind !== 'entry') return null
 			return { kind: 'tree', collection: entry.collection, id: entry.id, localized: second !== undefined }
 		}

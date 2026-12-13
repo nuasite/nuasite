@@ -8,7 +8,7 @@ const astroConfig = (editing: string) =>
 
 const CONTENT_CONFIG = `
 import { defineCollection, z } from 'astro:content'
-import { glob } from 'astro/loaders'
+import { file, glob } from 'astro/loaders'
 
 const shared = { draft: z.boolean() }
 
@@ -19,6 +19,11 @@ export const collections = {
 	}),
 	posts: defineCollection({ schema: z.object({ title: z.string() }) }),
 	notes: defineCollection({ schema: z.object({ ...shared, body: z.string() }) }),
+	blog: defineCollection({
+		loader: glob({ pattern: '**/*.md', base: './src/content/blog' }),
+		schema: z.object({ title: z.string(), features: z.array(z.object({ heading: z.string() })) }),
+	}),
+	authors: defineCollection({ loader: file('src/data/authors.json'), schema: z.object({ name: z.string() }).strict() }),
 }
 `
 
@@ -79,6 +84,8 @@ describe('field markers in nua check', () => {
 			'src/content/site/site.json': JSON.stringify({ name: 'Site', tagline: 'Hi', links: [{ label: 'Home' }] }),
 			'src/content/posts/hello.md': '---\ntitle: Hello\n---\n',
 			'src/content/notes/one.md': '---\ndraft: false\nbody: x\n---\n',
+			'src/content/blog/2024/hello.md': '---\ntitle: Hello\nfeatures:\n  - heading: One\n---\n',
+			'src/data/authors.json': JSON.stringify([{ id: 'jana', name: 'Jana' }]),
 			...pages,
 		})
 		return root
@@ -165,6 +172,66 @@ import { editable, fieldsOf } from '@nuasite/cms/fields'
 let f = fieldsOf((await getEntry('site', 'site'))!)
 ---
 <h1 {...editable(f.subtitle)}>{f.subtitle.value}</h1>
+`,
+		})
+		expect(await markerFindings(root)).toEqual([])
+	})
+
+	test('an entry in a subfolder is named by its path below the base, as the dev API names it', async () => {
+		const root = await site('nested', 'explicit', {
+			'src/pages/post.astro': `---
+import { getEntry } from 'astro:content'
+import { editable, fieldsOf } from '@nuasite/cms/fields'
+const post = await getEntry('blog', '2024/hello')
+const f = fieldsOf(post!)
+const gone = fieldsOf((await getEntry('blog', '2024/gone'))!)
+---
+<h1 {...editable(f.title)}>{f.title.value}</h1>
+<h2 {...editable(gone.title)}>{gone.title.value}</h2>
+`,
+		})
+		expect(await markerFindings(root)).toEqual([
+			{ severity: 'error', code: 'markers/bad-field', file: path.join('src', 'pages', 'post.astro'), line: 9 },
+		])
+	})
+
+	test('a collection the reader cannot unwrap is still declared, and its fields and ids are not judged', async () => {
+		const root = await site('file-loader', 'explicit', {
+			'src/pages/author.astro': `---
+import { getEntry } from 'astro:content'
+import { editable, fieldsOf } from '@nuasite/cms/fields'
+const a = fieldsOf((await getEntry('authors', 'jana'))!)
+---
+<p {...editable(a.name)}>{a.name.value}</p>
+<p data-nua-field="authors/jana#name">Jana</p>
+`,
+		})
+		expect(await markerFindings(root)).toEqual([])
+	})
+
+	test('a callback parameter shadows the frontmatter name it shares', async () => {
+		const root = await site('shadow', 'mixed', {
+			'src/pages/post.astro': `---
+import { getEntry } from 'astro:content'
+import { editable, fieldsOf } from '@nuasite/cms/fields'
+const f = fieldsOf((await getEntry('blog', '2024/hello'))!)
+---
+<ul>{f.features.items.map(f => <li {...editable(f.heading)}>{f.heading.value}</li>)}</ul>
+<ol>{f.features.items.map(({ heading }) => <li>{heading.value}</li>)}</ol>
+`,
+		})
+		expect(await markerFindings(root)).toEqual([])
+	})
+
+	test('a function of the same name that the site defines itself is not taken for Astro or nuasite one', async () => {
+		const root = await site('own-helpers', 'mixed', {
+			'src/pages/index.astro': `---
+import { getEntry } from '../lib/content'
+import { editable, fieldsOf } from '../lib/fields'
+const f = fieldsOf(await getEntry('site', 'site'))
+const site = await getEntry('site', 'site')
+---
+<h1 {...editable(f.subtitle)}>{site.data.name}</h1>
 `,
 		})
 		expect(await markerFindings(root)).toEqual([])

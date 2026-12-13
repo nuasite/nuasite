@@ -190,9 +190,12 @@ and only fails when an editor saves the element:
   the template.
 
 Only what a file states is judged: a tree built by `fieldsOf()` over a
-`getEntry()` or `getCollection()` in the same file. A tree or entry that comes in
-as a prop is left alone, a field is called undeclared only when the collection's
-field list is complete, and only the top-level field of a path is checked.
+`getEntry()` or `getCollection()` in the same file, each imported from
+`astro:content` or nuasite. A tree or entry that comes in as a prop is left
+alone. An entry id is checked only for a `glob()` collection, by its path below
+the loader's base (`2024/hello`), a field is called undeclared only when the
+collection's field list is complete, and only the top-level field of a path is
+checked.
 
 `check` is new in 0.51.0. Most projects do not depend on `@nuasite/cli` directly
 — it arrives through `@nuasite/nua`, which pins it exactly — so a project on an
