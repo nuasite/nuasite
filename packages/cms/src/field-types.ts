@@ -276,8 +276,9 @@ export function defineCmsCollection<T extends Record<string, unknown>>(
 /**
  * Define a collection that is one file with one entry: site settings, a footer, the copy of
  * one page. Same as {@link defineCmsCollection} with `cms: { singleton: true }`, so the
- * scanner reports the collection as a `singleton` and editors open its entry directly
- * instead of listing it.
+ * scanner reports the collection as a `singleton`: the flag an editor goes by to open its
+ * one entry instead of listing the collection (the built-in collection browsers do not use
+ * it yet).
  *
  * Point the loader at the one file. The entry's id is the file name without its extension
  * (`site.json` → `site`), and that is the id to read it by.

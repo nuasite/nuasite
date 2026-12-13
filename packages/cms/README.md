@@ -432,7 +432,7 @@ const site = defineCmsSingleton({
 })
 ```
 
-The entry's id is the file name without its extension, so a page reads it with `getEntry('site', 'site')`. The scan reports the collection with `singleton: true` and its one entry in `entries`, and editors open that entry directly instead of listing the collection. It is read and written through the ordinary entry routes (`GET`/`PATCH /cms/v1/collections/site/entries/site` on the sidecar), arrays included.
+The entry's id is the file name without its extension, so a page reads it with `getEntry('site', 'site')`. The scan reports the collection with `singleton: true` and its one entry in `entries`: the flag lets an editor open that entry instead of listing the collection (the built-in collection browsers don't use it yet). It is read and written through the ordinary entry routes (`GET`/`PATCH /cms/v1/collections/site/entries/site` on the sidecar), arrays included.
 
 `defineCmsCollection({ cms: { singleton: true } })` declares the same thing. Only the literal `true` counts. A singleton whose loader matches more than one file still builds; the content check reports it as `config/singleton-entries`.
 

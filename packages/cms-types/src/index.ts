@@ -253,7 +253,8 @@ export interface CollectionLayout {
 	group?: string
 	/**
 	 * The collection is one file: site settings, a footer, the copy of one page. Its loader
-	 * matches a single entry, which editors open directly instead of listing.
+	 * matches a single entry, so an editor can open it instead of listing the collection
+	 * (the built-in collection browsers do not do that yet).
 	 * `defineCmsSingleton` sets it; only the literal `true` counts.
 	 */
 	singleton?: boolean

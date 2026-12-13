@@ -388,7 +388,7 @@ export async function checkContent(fs: CmsFileSystem, options: CheckContentOptio
 				message: `Collection "${name}" matched no entries under ${loaded.base}/.`,
 			})
 		} else if (loaded.entries.length > 1 && config.get(name)?.singleton) {
-			// It builds, but the editor opens a singleton's one entry directly, so the others go unedited.
+			// It builds, but a singleton is edited as one entry, so an editor that goes by the flag leaves the others unedited.
 			findings.push({
 				severity: 'warning',
 				code: 'config/singleton-entries',
