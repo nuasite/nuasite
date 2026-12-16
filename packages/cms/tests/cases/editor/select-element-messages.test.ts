@@ -3,7 +3,15 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 // Importing the editor starts it, as on a page: the widget renders into the document.
 import '../../../src/editor/index'
-import { closeRedirectsManager, isRedirectsManagerOpen, isSelectMode, selectModeElement, setFeatures, setManifest } from '../../../src/editor/signals'
+import {
+	closeRedirectsManager,
+	isBgImageOverlayOpen,
+	isRedirectsManagerOpen,
+	isSelectMode,
+	selectModeElement,
+	setFeatures,
+	setManifest,
+} from '../../../src/editor/signals'
 import type { CmsManifest, CmsPostMessage } from '../../../src/types'
 
 // What the host reads as the user's selection: `cms-element-selected` for the element picked with
@@ -160,7 +168,7 @@ test('a View Transitions navigation lets the picked element go', async () => {
 })
 
 // A host that offers redirects in its own navigation opens the redirects manager with `cms-open-redirects`.
-// Here, as only this file starts the widget, which listens for the host's messages.
+// These tests live here because only this file starts the widget, which listens for host messages.
 
 /** Open the manager from the host, answering the rules request it makes. Returns the requested URLs. */
 const openRedirectsFromHost = async (): Promise<string[]> => {
@@ -175,8 +183,10 @@ const openRedirectsFromHost = async (): Promise<string[]> => {
 		{ preconnect: () => {} },
 	)
 	try {
-		await act(() => {
+		await act(async () => {
 			window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-open-redirects' } }))
+			// Let the rules request answer before `fetch` is restored.
+			await Bun.sleep(0)
 		})
 	} finally {
 		globalThis.fetch = originalFetch
@@ -198,5 +208,19 @@ test('a host that switched editing off cannot open redirects', async () => {
 		expect(isRedirectsManagerOpen.value).toBe(false)
 	} finally {
 		await act(() => setFeatures({ inlineEditing: true }))
+	}
+})
+
+test('the host cannot open redirects over an open editor panel', async () => {
+	await act(() => {
+		isBgImageOverlayOpen.value = true
+	})
+	try {
+		await openRedirectsFromHost()
+		expect(isRedirectsManagerOpen.value).toBe(false)
+	} finally {
+		await act(() => {
+			isBgImageOverlayOpen.value = false
+		})
 	}
 })
