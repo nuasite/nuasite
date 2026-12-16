@@ -549,7 +549,7 @@ Deselects the currently selected component and closes the block editor. No addit
 
 #### `cms-open-redirects`
 
-Opens the redirects manager, the same one the toolbar opens from Settings → Redirects, so a host can offer redirects in its own navigation. No additional data required. Ignored while `inlineEditing` is `false`.
+Opens the redirects manager, the same one the toolbar opens from Settings → Redirects, so a host can offer redirects in its own navigation. No additional data required. Ignored while `inlineEditing` is `false` or while the markdown editor or a side panel (color, attribute, background image) is open.
 
 ```typescript
 iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, '*')
