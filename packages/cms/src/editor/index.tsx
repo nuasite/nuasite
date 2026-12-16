@@ -271,6 +271,12 @@ const CmsUI = () => {
 				signals.setSelectModeElement(null)
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
+			} else if (msg.type === 'cms-open-redirects') {
+				// As from the toolbar: not without editing, and not over an open editor, whose unsaved
+				// work the modal would cover (the markdown editor renders above it).
+				const busy = signals.isMarkdownEditorOpen.value || signals.isMarkdownPreview.value || signals.isColorEditorOpen.value
+					|| signals.isAttributeEditorOpen.value || signals.isBgImageOverlayOpen.value
+				if (signals.isInlineEditingEnabled.value && !busy) signals.openRedirectsManager()
 			}
 		}
 
