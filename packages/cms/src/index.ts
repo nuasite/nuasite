@@ -582,6 +582,7 @@ export type {
 	CmsManifest,
 	CmsMarkerOptions,
 	CmsOpenEntryMessage,
+	CmsOpenRedirectsMessage,
 	CmsPageNavigatedMessage,
 	CmsPostMessage,
 	CmsReadyData,

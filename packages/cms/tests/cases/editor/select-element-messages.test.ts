@@ -3,7 +3,7 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 // Importing the editor starts it, as on a page: the widget renders into the document.
 import '../../../src/editor/index'
-import { isSelectMode, selectModeElement, setManifest } from '../../../src/editor/signals'
+import { closeRedirectsManager, isRedirectsManagerOpen, isSelectMode, selectModeElement, setFeatures, setManifest } from '../../../src/editor/signals'
 import type { CmsManifest, CmsPostMessage } from '../../../src/types'
 
 // What the host reads as the user's selection: `cms-element-selected` for the element picked with
@@ -157,4 +157,46 @@ test('a View Transitions navigation lets the picked element go', async () => {
 	})
 	expect(selectModeElement.value).toBeNull()
 	expect(posted).toEqual(['cms-element-selected', 'cms-element-deselected'])
+})
+
+// A host that offers redirects in its own navigation opens the redirects manager with `cms-open-redirects`.
+// Here, as only this file starts the widget, which listens for the host's messages.
+
+/** Open the manager from the host, answering the rules request it makes. Returns the requested URLs. */
+const openRedirectsFromHost = async (): Promise<string[]> => {
+	const requested: string[] = []
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = Object.assign(
+		async (input: RequestInfo | URL) => {
+			requested.push(String(input))
+			return Response.json({ rules: [] })
+		},
+		// Another file may leave `fetch` unset, so the stub does not borrow from it.
+		{ preconnect: () => {} },
+	)
+	try {
+		await act(() => {
+			window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-open-redirects' } }))
+		})
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+	return requested
+}
+
+test('the host opens the redirects manager, which loads the rules', async () => {
+	const requested = await openRedirectsFromHost()
+	expect(isRedirectsManagerOpen.value).toBe(true)
+	expect(requested.some(url => url.endsWith('/redirects'))).toBe(true)
+	await act(() => closeRedirectsManager())
+})
+
+test('a host that switched editing off cannot open redirects', async () => {
+	await act(() => setFeatures({ inlineEditing: false }))
+	try {
+		await openRedirectsFromHost()
+		expect(isRedirectsManagerOpen.value).toBe(false)
+	} finally {
+		await act(() => setFeatures({ inlineEditing: true }))
+	}
 })

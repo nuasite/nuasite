@@ -418,8 +418,13 @@ export interface CmsSetFeaturesMessage {
 	features: CmsFeatures
 }
 
+/** Message sent from parent to open the redirects manager, e.g. from the host's own navigation */
+export interface CmsOpenRedirectsMessage {
+	type: 'cms-open-redirects'
+}
+
 /** All possible CMS postMessage types sent from the parent to the editor iframe */
-export type CmsInboundMessage = CmsDeselectElementMessage | CmsSetFeaturesMessage
+export type CmsInboundMessage = CmsDeselectElementMessage | CmsSetFeaturesMessage | CmsOpenRedirectsMessage
 
 // Page & Redirect operation request/response types now live in @nuasite/cms-types
 // and are re-exported at the top of this file.
