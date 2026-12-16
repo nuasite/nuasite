@@ -271,6 +271,9 @@ const CmsUI = () => {
 				signals.setSelectModeElement(null)
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
+			} else if (msg.type === 'cms-open-redirects') {
+				// Redirects edit the site, so a host that switched editing off cannot open them either.
+				if (signals.isInlineEditingEnabled.value) signals.openRedirectsManager()
 			}
 		}
 
