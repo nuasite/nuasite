@@ -620,6 +620,7 @@ All inbound message types are exported as TypeScript interfaces:
 import type {
 	CmsDeselectElementMessage,
 	CmsInboundMessage,
+	CmsOpenRedirectsMessage,
 	CmsSetFeaturesMessage,
 } from '@nuasite/cms'
 ```
@@ -627,6 +628,14 @@ import type {
 #### `cms-deselect-element`
 
 Deselects the currently selected component and closes the block editor. No additional data required.
+
+#### `cms-open-redirects`
+
+Opens the redirects manager, the same one the toolbar opens from Settings → Redirects, so a host can offer redirects in its own navigation. No additional data required. Ignored while `inlineEditing` is `false` or while the markdown editor or a side panel (color, attribute, background image) is open.
+
+```typescript
+iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, '*')
+```
 
 #### `cms-set-features`
 
