@@ -170,24 +170,71 @@ function importSpecifier(fromFile: string, target: string): string {
 
 /** `from '…'`, `import '…'` and `import('…')` with a specifier starting `./` or `../`. */
 const RELATIVE_IMPORT = /(\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.\.?\/[^'"\n]+)\2/g
+/** `import.meta.glob(` and its first argument: one pattern string or an array of them. */
+const GLOB_CALL = /(\bimport\.meta\.glob\s*(?:<[^()]*>)?\s*\(\s*)(\[[^\]]*\]|(['"`])[^'"`\n]*\3)/g
+/** A relative pattern in a glob argument, `!` (exclude) kept. */
+const GLOB_PATTERN = /(['"`])(!?)(\.\.?\/[^'"`\n]*)\1/g
+/** `new URL('./x', import.meta.url)`. */
+const URL_CALL = /(\bnew\s+URL\s*\(\s*)(['"`])(\.\.?\/[^'"`\n]+)\2(?=\s*,\s*import\.meta\.url\s*\))/g
+/** `url(…)` and `@import` / `@use` / `@forward` in CSS (and Sass), quoted or not. */
+const CSS_URL = /(\burl\(\s*)(['"]?)(\.\.?\/[^'"()\s]+)\2(?=\s*\))/g
+const CSS_AT_RULE = /(@(?:import|use|forward)\s+)(['"])(\.\.?\/[^'"\n]+)\2/g
+/** Groups: attributes, then for `<script …>…</script>` the open bracket, body and closing tag (none for `<script … />`). */
+const SCRIPT_BLOCK = /<script\b([^>]*?)(?:\/>|(>)([\s\S]*?)(<\/script\s*>))/gi
+const STYLE_BLOCK = /<style\b([^>]*)>([\s\S]*?)(<\/style\s*>)/gi
+const SCRIPT_SRC = /(\bsrc\s*=\s*)(['"])(\.\.?\/[^'"]+)\2/
+const ATTRIBUTE_NAME = /([^\s=/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?/g
+
+type Rebase = (specifier: string) => string
+
+/** A replacer for the `(lead)(quote)(specifier)` patterns above. */
+function rebaseQuoted(rebase: Rebase) {
+	return (_match: string, lead: string, quote: string, specifier: string) => `${lead}${quote}${rebase(specifier)}${quote}`
+}
+
+/** Module code (frontmatter, a bundled `<script>`): static, dynamic and side-effect imports, `import.meta.glob`, `new URL(…, import.meta.url)`. */
+function rebaseModuleCode(code: string, rebase: Rebase): string {
+	const globPattern = (_match: string, quote: string, not: string, glob: string) => `${quote}${not}${rebase(glob)}${quote}`
+	return code
+		.replace(RELATIVE_IMPORT, rebaseQuoted(rebase))
+		.replace(GLOB_CALL, (_match, lead: string, argument: string) => lead + argument.replace(GLOB_PATTERN, globPattern))
+		.replace(URL_CALL, rebaseQuoted(rebase))
+}
+
+function rebaseCss(css: string, rebase: Rebase): string {
+	return css.replace(CSS_URL, rebaseQuoted(rebase)).replace(CSS_AT_RULE, rebaseQuoted(rebase))
+}
+
+/** Astro bundles a `<script>` with no attribute but `src`; any other attribute leaves it inline, for the browser to resolve against the page URL. */
+function isBundledScript(attributes: string): boolean {
+	return [...attributes.matchAll(ATTRIBUTE_NAME)].every(([, name]) => name === 'src')
+}
 
 /**
- * A copied page keeps its relative imports pointing at the same files when it lands in another folder
- * (`about.astro` copied to `blog/about.astro`, or back). Only the frontmatter is rebased: a relative import
- * in a `<script>` block or an MDX body is left as written.
+ * A copied page keeps its relative references pointing at the same files when it lands in another folder
+ * (`about.astro` copied to `blog/about.astro`, or back). Rebased is what Vite resolves against the page file:
+ * the frontmatter, `<script>` blocks Astro bundles (their body and a relative `src`), and `<style>` blocks
+ * except `is:inline`. Left as written: inline scripts and styles and template attributes such as `<img src>`,
+ * which the browser resolves against the page URL, and the body of an MDX page.
  */
 function rebaseRelativeImports(content: string, fromFile: string, toFile: string): string {
 	const fromDir = path.posix.dirname(fromFile)
 	if (fromDir === path.posix.dirname(toFile)) return content
+	const rebase: Rebase = specifier => importSpecifier(toFile, path.posix.join(fromDir, specifier))
 
-	const frontmatter = /^\s*---\r?\n[\s\S]*?\r?\n---/.exec(content)
-	if (!frontmatter) return content
-
-	const rebased = frontmatter[0].replace(RELATIVE_IMPORT, (_match, lead: string, quote: string, specifier: string) => {
-		const target = path.posix.join(fromDir, specifier)
-		return `${lead}${quote}${importSpecifier(toFile, target)}${quote}`
-	})
-	return rebased + content.slice(frontmatter[0].length)
+	const frontmatter = /^\s*---\r?\n[\s\S]*?\r?\n---/.exec(content)?.[0] ?? ''
+	const template = content
+		.slice(frontmatter.length)
+		.replace(SCRIPT_BLOCK, (block, attributes: string, open?: string, body?: string, close?: string) => {
+			if (!isBundledScript(attributes)) return block
+			const head = `<script${attributes.replace(SCRIPT_SRC, rebaseQuoted(rebase))}`
+			return open === undefined ? `${head}/>` : `${head}>${rebaseModuleCode(body ?? '', rebase)}${close}`
+		})
+		.replace(STYLE_BLOCK, (block, attributes: string, css: string, close: string) => {
+			if (/\bis:inline\b/.test(attributes)) return block
+			return `<style${attributes}>${rebaseCss(css, rebase)}${close}`
+		})
+	return rebaseModuleCode(frontmatter, rebase) + template
 }
 
 function pascalCase(name: string): string {

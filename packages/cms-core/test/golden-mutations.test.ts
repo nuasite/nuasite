@@ -293,35 +293,64 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
-	test('duplicatePage out of a nested folder rebases frontmatter imports only', async () => {
+	// Rebased: what Vite resolves against the page file. Unchanged: what the browser resolves against the page URL.
+	test('duplicatePage out of a nested folder rebases what Vite resolves against the page file', async () => {
 		const { core, root } = await freshCore()
 		await fs.mkdir(path.join(root, 'src/pages/blog'), { recursive: true })
-		const frontmatter = [
+		const source = [
 			'---',
 			"import Base from '../../layouts/Base.astro'",
 			'import Card from "../../components/Card.astro"',
 			"import type { Props } from './types.ts'",
 			"import '../../styles/global.css'",
 			"const data = await import('../../data/posts.json')",
+			"const posts = import.meta.glob('../../content/posts/*.md', { eager: true })",
+			"const pages = import.meta.glob(['../*.astro', '!../index.astro'])",
+			"const hero = new URL('./hero.png', import.meta.url)",
 			"const remote = 'https://example.com/x.js'",
 			'---',
+			'<Base title="Post">',
+			'\t<Card />',
+			'\t<img src="../../assets/a.png" />',
+			'</Base>',
+			'<script>',
+			"\timport '../../scripts/menu.ts'",
+			"\tconst notes = import.meta.glob('../../content/notes/*.md')",
+			'</script>',
+			'<script src="../../scripts/analytics.ts"></script>',
+			"<script src='../../scripts/self.ts' />",
+			'<script is:inline>',
+			"\timport '../../scripts/inline.js'",
+			'</script>',
+			'<script type="module" src="../../scripts/module.js"></script>',
+			'<style>',
+			"\t@import '../../styles/base.css';",
+			'\t.hero { background: url(../../assets/hero.png); }',
+			'</style>',
+			'<style is:inline>',
+			"\t.x { background: url('../../assets/inline.png'); }",
+			'</style>',
+			'',
 		]
-		const body = '\n<Base title="Post">\n\t<Card />\n</Base>\n<script>\n\timport \'../../scripts/menu.ts\'\n</script>\n'
-		await fs.writeFile(path.join(root, 'src/pages/blog/post.astro'), frontmatter.join('\n') + '\n' + body)
+		await fs.writeFile(path.join(root, 'src/pages/blog/post.astro'), source.join('\n'))
 
 		await core.duplicatePage({ sourcePagePath: '/blog/post', slug: 'post-copy' })
-		expect(await readFile(root, 'src/pages/post-copy.astro')).toBe(
-			[
-				'---',
-				"import Base from '../layouts/Base.astro'",
-				'import Card from "../components/Card.astro"',
-				"import type { Props } from './blog/types.ts'",
-				"import '../styles/global.css'",
-				"const data = await import('../data/posts.json')",
-				"const remote = 'https://example.com/x.js'",
-				'---',
-			].join('\n') + '\n' + body,
-		)
+		const expected = [...source]
+		expected[1] = "import Base from '../layouts/Base.astro'"
+		expected[2] = 'import Card from "../components/Card.astro"'
+		expected[3] = "import type { Props } from './blog/types.ts'"
+		expected[4] = "import '../styles/global.css'"
+		expected[5] = "const data = await import('../data/posts.json')"
+		expected[6] = "const posts = import.meta.glob('../content/posts/*.md', { eager: true })"
+		expected[7] = "const pages = import.meta.glob(['./*.astro', '!./index.astro'])"
+		expected[8] = "const hero = new URL('./blog/hero.png', import.meta.url)"
+		expected[16] = "\timport '../scripts/menu.ts'"
+		expected[17] = "\tconst notes = import.meta.glob('../content/notes/*.md')"
+		expected[19] = '<script src="../scripts/analytics.ts"></script>'
+		expected[20] = "<script src='../scripts/self.ts' />"
+		expected[26] = "\t@import '../styles/base.css';"
+		expected[27] = '\t.hero { background: url(../assets/hero.png); }'
+		expect(await readFile(root, 'src/pages/post-copy.astro')).toBe(expected.join('\n'))
 
 		// Within one folder the copy is byte-identical.
 		await core.duplicatePage({ sourcePagePath: '/blog/post', slug: 'blog/post-twin' })
