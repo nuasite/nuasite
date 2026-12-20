@@ -269,7 +269,10 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		await fs.writeFile(path.join(root, 'src/pages/news.md'), '# News\n')
 
 		expect(await core.createPage({ title: 'Blog', slug: 'blog' })).toEqual({ success: false, error: 'Page already exists: src/pages/blog/index.astro' })
-		expect(await core.duplicatePage({ sourcePagePath: '/about', slug: 'news' })).toEqual({ success: false, error: 'Page already exists: src/pages/news.md' })
+		expect(await core.duplicatePage({ sourcePagePath: '/about', slug: 'news' })).toEqual({
+			success: false,
+			error: 'Page already exists: src/pages/news.md',
+		})
 		expect(await fileExists(root, 'src/pages/blog.astro')).toBe(false)
 		expect(await fileExists(root, 'src/pages/news.astro')).toBe(false)
 	})
