@@ -358,6 +358,7 @@ export type CmsPostMessage =
 	| CmsStateChangedMessage
 	| CmsPageNavigatedMessage
 	| CmsOpenEntryMessage
+	| CmsSaveResultMessage
 
 // ============================================================================
 // Feature Flags
@@ -365,6 +366,14 @@ export type CmsPostMessage =
 
 export interface CmsFeatures {
 	selectElement?: boolean
+	/**
+	 * The floating toolbar in the page (Edit Page, Save, Discard, the menu). Defaults to shown. When
+	 * `false`, the page shows no CMS controls of its own until edit mode is on, and then only what
+	 * edits in place (outlines, the text toolbar, item controls, editors it opens); the host drives
+	 * the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`, and
+	 * follows `cms-state-changed`.
+	 */
+	toolbar?: boolean
 	/**
 	 * Controls the in-preview collection browser/management UI (browse collections,
 	 * list/open entries). Defaults to enabled. When `false`, the widget hides this
@@ -423,8 +432,64 @@ export interface CmsOpenRedirectsMessage {
 	type: 'cms-open-redirects'
 }
 
+/**
+ * Message sent from parent to start or stop edit mode, as the toolbar's Edit Page and Done do.
+ * Starting does nothing where the page offers no inline editing; stopping keeps unsaved edits
+ * (they are restored when edit mode starts again), as Done does.
+ */
+export interface CmsSetEditingMessage {
+	type: 'cms-set-editing'
+	editing: boolean
+}
+
+/** Message sent from parent to save every pending edit; the editor answers with `cms-save-result`. */
+export interface CmsSaveMessage {
+	type: 'cms-save'
+}
+
+/** Message sent from parent to discard every pending edit, as the toolbar's Discard does. */
+export interface CmsDiscardMessage {
+	type: 'cms-discard'
+}
+
+/** Message sent from parent to undo or redo the last edit, as Cmd+Z and Cmd+Shift+Z do. */
+export interface CmsHistoryMessage {
+	type: 'cms-undo' | 'cms-redo'
+}
+
+/**
+ * Message sent from parent to restyle the editor's own controls, so they match the host. `preset`
+ * names a built-in theme (`soft`, `brutalist`, `minimal`, `neutral`); `theme` overrides its values:
+ * colors as hex (`primary`, `secondary`, `background`, `card`, `text`, `textMuted`, `dark`),
+ * `borderRadius` (`sharp`, `soft`, `rounded`), `shadowStyle` (`none`, `soft`, `brutalist`) and
+ * `fontFamily`. Values of any other form are ignored. The site's own styles are not touched.
+ */
+export interface CmsSetThemeMessage {
+	type: 'cms-set-theme'
+	preset?: string
+	theme?: Record<string, unknown>
+}
+
 /** All possible CMS postMessage types sent from the parent to the editor iframe */
-export type CmsInboundMessage = CmsDeselectElementMessage | CmsSetFeaturesMessage | CmsOpenRedirectsMessage
+export type CmsInboundMessage =
+	| CmsDeselectElementMessage
+	| CmsSetFeaturesMessage
+	| CmsOpenRedirectsMessage
+	| CmsSetEditingMessage
+	| CmsSaveMessage
+	| CmsDiscardMessage
+	| CmsHistoryMessage
+	| CmsSetThemeMessage
+
+/** Message sent to the parent when a save it asked for with `cms-save` ends */
+export interface CmsSaveResultMessage {
+	type: 'cms-save-result'
+	success: boolean
+	/** How many edits were written */
+	updated: number
+	/** The edits the server refused, and why */
+	errors?: string[]
+}
 
 // Page & Redirect operation request/response types now live in @nuasite/cms-types
 // and are re-exported at the top of this file.

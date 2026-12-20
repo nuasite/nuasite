@@ -37,13 +37,20 @@ export interface CmsThemeConfig {
 	secondary?: string
 	background?: string
 	card?: string
+	/** Text on cards and panels */
+	text?: string
+	textMuted?: string
+	/** The dark surface of the floating controls (toolbars, item controls, tooltips) */
+	dark?: string
 
 	// Style presets
 	borderRadius?: 'sharp' | 'soft' | 'rounded'
 	shadowStyle?: 'none' | 'soft' | 'brutalist'
+	/** A CSS font list; a font the site does not load falls back to the next one */
+	fontFamily?: string
 }
 
-export type CmsThemePreset = 'soft' | 'brutalist' | 'minimal'
+export type CmsThemePreset = 'soft' | 'brutalist' | 'minimal' | 'neutral'
 
 export interface CmsConfig {
 	apiBase: string

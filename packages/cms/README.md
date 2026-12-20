@@ -624,7 +624,10 @@ import type {
 	CmsDeselectElementMessage,
 	CmsInboundMessage,
 	CmsOpenRedirectsMessage,
+	CmsSaveResultMessage,
+	CmsSetEditingMessage,
 	CmsSetFeaturesMessage,
+	CmsSetThemeMessage,
 } from '@nuasite/cms'
 ```
 
@@ -639,6 +642,42 @@ Opens the redirects manager, the same one the toolbar opens from Settings → Re
 ```typescript
 iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, '*')
 ```
+
+#### `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo`, `cms-redo`
+
+The toolbar's actions, for a host that shows its own controls and hides the toolbar (`toolbar: false`, below). The editor takes them only from the window that embeds it (`event.source` is its parent).
+
+- `{ type: 'cms-set-editing', editing: true }` starts edit mode as Edit Page does; `editing: false` stops it as Done does, keeping unsaved edits.
+- `{ type: 'cms-save' }` saves every pending edit and answers with `{ type: 'cms-save-result', success, updated, errors? }` (`errors` are the server's reasons, one per refused edit).
+- `{ type: 'cms-discard' }` drops every pending edit.
+- `{ type: 'cms-undo' }` and `{ type: 'cms-redo' }` step through the edit history while edit mode is on.
+
+Follow `cms-state-changed` for what to show: whether edit mode is on, how many edits are pending, whether undo and redo are possible.
+
+#### `cms-set-theme`
+
+Restyles the editor's own controls (toolbars, outlines, panels, dialogs) so they match the host; the site's own styles are not touched. `preset` names a built-in theme (`soft`, the default, `brutalist`, `minimal`, or `neutral`: near-black on white with small radii, meant for an editor shown inside a host's interface), and `theme` overrides its values. Colors are hex; a value of any other form is ignored, so nothing but these values reaches the editor's style sheet. The theme lasts for the page, like the features.
+
+```typescript
+iframe.contentWindow.postMessage({
+	type: 'cms-set-theme',
+	preset: 'neutral',
+	theme: {
+		primary: '#18181B', // buttons, the active state
+		secondary: '#18181B', // links and accents
+		background: '#FFFFFF', // panels
+		card: '#FFFFFF',
+		text: '#09090B',
+		textMuted: '#71717A',
+		dark: '#18181B', // the floating controls over the page
+		borderRadius: 'soft', // 'sharp' | 'soft' | 'rounded'
+		shadowStyle: 'soft', // 'none' | 'soft' | 'brutalist'
+		fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
+	},
+}, '*')
+```
+
+`cmsConfig.themePreset` and `cmsConfig.theme` in the integration options set the same values statically.
 
 #### `cms-set-features`
 
@@ -661,6 +700,8 @@ iframe.contentWindow.postMessage({
 | `collectionManagement` | `true`  | The in-page collection browser. `false` hides it when collections are managed by the parent                                                                                                                                                                                                                          |
 | `openEntriesInParent`  | `false` | Whatever edits an entry of a content collection posts `cms-open-entry` instead: Edit Content, the markdown body and entry fields in edit mode. Edit Page still edits the rest of an entry's page inline. New Page and the collection browser offer no new entry of such a collection, an entry's page no Delete Page |
 | `inlineEditing`        | `true`  | `false` removes everything that edits: Edit Page, the markdown editor, New/Delete Page, SEO, redirects. `cms-ready`, `cms-page-navigated`, `cms-state-changed`, Select Element and (with `openEntriesInParent`) Edit Content keep working                                                                            |
+
+`toolbar` (default `true`): `false` removes the floating toolbar, so the page shows no CMS controls of its own until the host starts edit mode, and then only what edits in place (outlines, the text toolbar, list item controls and the editors they open). The host drives the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`.
 
 ## Exports
 

@@ -1,6 +1,6 @@
 import { render } from 'preact'
 import { useCallback, useEffect, useRef } from 'preact/hooks'
-import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage } from '../types.ts'
+import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage, CmsSaveResultMessage } from '../types.ts'
 import { fetchManifest } from './api.ts'
 import { AttributeEditor } from './components/attribute-editor.tsx'
 import { BgImageOverlay } from './components/bg-image-overlay.tsx'
@@ -61,7 +61,7 @@ import * as signals from './signals.ts'
 import { hasAnyMarkdownDraft, hasPendingEntryNavigation, loadEditingState, loadSettingsFromStorage, saveSettingsToStorage } from './storage.ts'
 import { STRINGS } from './strings.ts'
 import CMS_STYLES from './styles.css?inline'
-import { generateCSSVariables, resolveTheme } from './themes.ts'
+import { applyTheme, generateCSSVariables, isThemePreset, resolveTheme, sanitizeThemeConfig } from './themes.ts'
 
 /** Inline CSS values for Tailwind text style classes (for preview before save) */
 const TEXT_STYLE_INLINE_CSS: Record<string, Record<string, string>> = {
@@ -304,7 +304,7 @@ const CmsUI = () => {
 		toggleShowOriginal(config, updateUI)
 	}, [config, updateUI])
 
-	const handleSave = useCallback(async () => {
+	const handleSave = useCallback(async (): Promise<CmsSaveResultMessage> => {
 		try {
 			const result = await saveAllChanges(config, updateUI)
 			if (result.success) {
@@ -313,9 +313,12 @@ const CmsUI = () => {
 				const details = result.errors.map(e => e.error).join('; ')
 				signals.showToast(STRINGS.save.failed(details), 'error')
 			}
+			const errors = result.errors?.map(e => e.error)
+			return { type: 'cms-save-result', success: result.success, updated: result.updated, ...(errors?.length ? { errors } : {}) }
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Unknown error'
 			signals.showToast(STRINGS.save.failed(message), 'error')
+			return { type: 'cms-save-result', success: false, updated: 0, errors: [message] }
 		}
 	}, [config, updateUI])
 
@@ -323,6 +326,35 @@ const CmsUI = () => {
 		discardAllChanges(updateUI)
 		signals.showToast(STRINGS.save.discarded, 'info')
 	}, [updateUI])
+
+	// The toolbar's actions, for a host that shows its own controls (`features.toolbar: false`).
+	// Only the embedding page may drive them: these write and discard edits.
+	useEffect(() => {
+		const handleHostControl = async (ev: MessageEvent) => {
+			if (window.parent === window || ev.source !== window.parent) return
+			const msg = ev.data as CmsInboundMessage
+			if (!msg || typeof msg.type !== 'string') return
+			if (msg.type === 'cms-set-editing') {
+				if (msg.editing !== signals.isEditing.value) await handleEditToggle()
+			} else if (msg.type === 'cms-save') {
+				postToParent(await handleSave())
+			} else if (msg.type === 'cms-discard') {
+				handleDiscard()
+			} else if (msg.type === 'cms-undo') {
+				if (signals.isEditing.value) performUndo()
+			} else if (msg.type === 'cms-redo') {
+				if (signals.isEditing.value) performRedo()
+			} else if (msg.type === 'cms-set-theme') {
+				applyTheme(resolveTheme({
+					...config,
+					themePreset: isThemePreset(msg.preset) ? msg.preset : config.themePreset,
+					theme: { ...config.theme, ...sanitizeThemeConfig(msg.theme) },
+				}))
+			}
+		}
+		window.addEventListener('message', handleHostControl)
+		return () => window.removeEventListener('message', handleHostControl)
+	}, [config, handleEditToggle, handleSave, handleDiscard])
 
 	const handleOpenCollection = useCallback((name: string) => {
 		openCollectionsBrowser()
@@ -543,7 +575,8 @@ const CmsUI = () => {
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Toolbar">
-				<Toolbar
+				{/* A host that shows its own controls (`features.toolbar: false`) drives these by postMessage. */}
+				{signals.config.value.features?.toolbar !== false && <Toolbar
 					callbacks={{
 						onEdit: handleEditToggle,
 						onCompare: handleCompare,
@@ -561,7 +594,7 @@ const CmsUI = () => {
 						onOpenCollections: openCollectionsBrowser,
 					}}
 					collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
-				/>
+				/>}
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Text Style Toolbar">
