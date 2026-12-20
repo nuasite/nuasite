@@ -529,7 +529,14 @@ test('in edit mode a link, button or island in a markdown body opens the markdow
 	const requests: string[] = []
 	const manifest: CmsManifest = {
 		entries: {
-			'post-body': { id: 'post-body', tag: 'div', text: '', sourcePath: 'src/content/blog/post.mdx', sourceLine: 1, contentPath: 'src/content/blog/post.mdx' },
+			'post-body': {
+				id: 'post-body',
+				tag: 'div',
+				text: '',
+				sourcePath: 'src/content/blog/post.mdx',
+				sourceLine: 1,
+				contentPath: 'src/content/blog/post.mdx',
+			},
 		},
 		components: {},
 		componentDefinitions: {},
