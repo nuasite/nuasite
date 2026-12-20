@@ -1,0 +1,49 @@
+---
+import { fieldsOf } from '@nuasite/cms/fields'
+import { Image, List, Text } from '@nuasite/components'
+import { getEntry } from 'astro:content'
+import Layout from '../layouts/Layout.astro'
+
+const entry = await getEntry('home', 'home')
+if (!entry) throw new Error('src/content/pages/home.yaml is missing')
+const home = fieldsOf(entry)
+type Service = typeof home.services.items.items[number]
+type Row = typeof home.hours.rows.items[number]
+---
+
+<Layout title={home.hero.title.value} description={home.hero.lead.value}>
+	<section class="hero">
+		<div>
+			<Text field={home.hero.eyebrow} as="p" class="eyebrow" />
+			<Text field={home.hero.title} as="h1" />
+			<Text field={home.hero.lead} as="p" class="lead" />
+			<a class="button" href={home.hero.cta.href.value}><Text field={home.hero.cta.label} /></a>
+		</div>
+		<Image field={home.hero.image} alt="" width={400} height={260} />
+	</section>
+
+	<section>
+		<Text field={home.services.title} as="h2" />
+		<List field={home.services.items} as="ul" class="cards">
+			{(service: Service) => (
+				<div class="card">
+					<Image field={service.icon} alt="" width={56} height={56} />
+					<Text field={service.title} as="h3" />
+					<Text field={service.text} as="p" />
+				</div>
+			)}
+		</List>
+	</section>
+
+	<section>
+		<Text field={home.hours.title} as="h2" />
+		<List field={home.hours.rows} class="hours">
+			{(row: Row) => (
+				<>
+					<Text field={row.days} />
+					<Text field={row.time} />
+				</>
+			)}
+		</List>
+	</section>
+</Layout>

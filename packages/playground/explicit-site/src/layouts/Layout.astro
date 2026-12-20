@@ -1,0 +1,68 @@
+---
+import { fieldsOf } from '@nuasite/cms/fields'
+import { List, Text } from '@nuasite/components'
+import { getEntry } from 'astro:content'
+
+interface Props {
+	title: string
+	description?: string
+}
+
+const { title, description } = Astro.props
+const siteEntry = await getEntry('site', 'site')
+if (!siteEntry) throw new Error('src/content/site/site.json is missing')
+const site = fieldsOf(siteEntry)
+---
+
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title} | {site.name.value}</title>
+		{description && <meta name="description" content={description} />}
+	</head>
+	<body>
+		<header class="bar">
+			<a class="brand" href="/"><Text field={site.name} /></a>
+			<nav>
+				<List field={site.nav} as="ul" class="nav">
+					{(item: typeof site.nav.items[number]) => <a href={item.href.value}><Text field={item.label} /></a>}
+				</List>
+			</nav>
+		</header>
+		<main>
+			<slot />
+		</main>
+		<footer class="bar footer">
+			<Text field={site.footer.address} as="address" />
+			<Text field={site.footer.phone} as="p" />
+			<Text field={site.footer.note} as="p" class="note" />
+		</footer>
+		<style is:global>
+			* { box-sizing: border-box; }
+			body { margin: 0; font-family: Georgia, serif; color: #3b2a1a; background: #fbf6ee; }
+			main { max-width: 64rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+			a { color: inherit; }
+			.bar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; background: #3b2a1a; color: #fbf6ee; }
+			.brand { font-size: 1.25rem; font-weight: bold; text-decoration: none; }
+			.nav { display: flex; gap: 1.25rem; list-style: none; margin: 0; padding: 0; }
+			.footer { align-items: flex-start; font-size: .9rem; }
+			.footer address { white-space: pre-line; font-style: normal; }
+			.note { opacity: .8; }
+			.hero { display: grid; gap: 2rem; align-items: center; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+			.hero img { width: 100%; height: auto; border-radius: 1rem; }
+			.eyebrow { text-transform: uppercase; letter-spacing: .1em; font-size: .8rem; color: #8a5528; }
+			h1 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; margin: .5rem 0 1rem; }
+			.lead { font-size: 1.15rem; line-height: 1.6; }
+			.button { display: inline-block; margin-top: 1rem; padding: .75rem 1.25rem; border-radius: 999px; background: #8a5528; color: #fff; text-decoration: none; }
+			.cards { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); list-style: none; padding: 0; }
+			.card { background: #fff; border-radius: 1rem; padding: 1.25rem; box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
+			.card img { width: 3.5rem; height: 3.5rem; }
+			.card h3 { margin: .75rem 0 .25rem; }
+			.hours { border-collapse: collapse; }
+			.hours > div { display: flex; justify-content: space-between; gap: 2rem; padding: .5rem 0; border-bottom: 1px solid #e8d9c4; max-width: 28rem; }
+			.post-cover { width: 100%; max-height: 18rem; object-fit: cover; border-radius: 1rem; }
+			.meta { color: #8a5528; font-size: .9rem; }
+		</style>
+	</body>
+</html>
