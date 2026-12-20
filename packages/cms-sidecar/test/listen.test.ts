@@ -21,6 +21,12 @@ describe('readHost', () => {
 		expect(readHost(['--host=::'])).toBe('::')
 	})
 
+	test('drops URL brackets around an IPv6 address, so the printed URL is not double-bracketed', () => {
+		expect(readHost(['--host', '[::1]'])).toBe('::1')
+		expect(formatHostPort(readHost(['--host=[::1]']), 4400)).toBe('[::1]:4400')
+		expect(() => readHost(['--host', '[]'])).toThrow('--host requires an address')
+	})
+
 	test('refuses a --host with no address instead of falling back', () => {
 		expect(() => readHost(['--host'])).toThrow('--host requires an address')
 		expect(() => readHost(['--host', '--port', '4321'])).toThrow('--host requires an address')

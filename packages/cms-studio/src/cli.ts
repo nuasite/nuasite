@@ -12,7 +12,7 @@
  * `CMS_MEDIA_ADAPTER` (and friends) still override it for `s3` / `contember`.
  */
 import { createCmsCore, createNodeFs } from '@nuasite/cms-core'
-import { createServer, formatHostPort, mediaFromEnv, readHost } from '@nuasite/cms-sidecar'
+import { createServer, formatHostPort, mediaFromEnv, readFlag, readHost } from '@nuasite/cms-sidecar'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -26,17 +26,6 @@ interface StudioArgs {
 	root: string
 	contentDir?: string
 	componentDirs?: string[]
-}
-
-/** Read `--<name> <value>` (or `--<name>=<value>`) from argv. */
-function readFlag(args: string[], name: string): string | undefined {
-	const eq = `--${name}=`
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i]!
-		if (arg === `--${name}`) return args[i + 1]
-		if (arg.startsWith(eq)) return arg.slice(eq.length)
-	}
-	return undefined
 }
 
 function parseArgs(args: string[]): StudioArgs {
