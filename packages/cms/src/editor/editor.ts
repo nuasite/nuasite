@@ -16,6 +16,7 @@ import {
 	logDebug,
 	makeElementEditable,
 	makeElementNonEditable,
+	stopEditorClick,
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
@@ -141,10 +142,8 @@ function handleLockedClick(event: Event, session: EditSession): void {
 	const target = event.currentTarget
 	// Its listener outlives a rewire, which removes the lock.
 	if (target instanceof HTMLElement && !target.hasAttribute(CSS.LOCKED_ATTRIBUTE)) return
-	// A locked text in a link gets this click past the link's guard (see disableAllInteractiveElements),
-	// so it keeps the link from navigating and the page's handlers from running.
-	event.preventDefault()
-	event.stopPropagation()
+	if (target instanceof HTMLElement && !isEditorClickFor(target, event)) return
+	stopEditorClick(event)
 	const id = target instanceof HTMLElement ? target.getAttribute(CSS.ID_ATTRIBUTE) : null
 	const locating = locatingEntries.get(session.signal) ?? new Set<string>()
 	locatingEntries.set(session.signal, locating)
@@ -539,7 +538,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Skipping element without source path:', cmsId)
 		makeElementNonEditable(el)
 		el.setAttribute(CSS.LOCKED_ATTRIBUTE, 'true')
-		el.addEventListener('click', event => handleLockedClick(event, session), { signal: editModeSignal })
+		el.addEventListener('click', event => handleLockedClick(event, session), { signal: editModeSignal, capture: true })
 		return
 	}
 
@@ -745,8 +744,7 @@ function setupEntryHandoverClickHandler(el: HTMLElement, message: CmsOpenEntryMe
 	// Capturing: a link or button in the field takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
 		if (!isEditorClickFor(el, e)) return
-		e.preventDefault()
-		e.stopPropagation()
+		stopEditorClick(e)
 		postToParent(message)
 	}, { signal, capture: true })
 }
@@ -1415,8 +1413,7 @@ function setupReferenceClickHandler(
 	// Capturing: a link in the reference (an author's page) takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
 		if (!isEditorClickFor(el, e)) return
-		e.preventDefault()
-		e.stopPropagation()
+		stopEditorClick(e)
 
 		logDebug(config.debug, 'Reference element clicked:', cmsId, entry.referenceCollection)
 
@@ -1473,8 +1470,7 @@ function setupMarkdownClickHandler(
 	// handlers there do not run (see disableAllInteractiveElements).
 	el.addEventListener('click', async (e) => {
 		if (!isEditorClickFor(el, e)) return
-		e.preventDefault()
-		e.stopPropagation()
+		stopEditorClick(e)
 
 		logDebug(config.debug, 'Markdown element clicked:', cmsId)
 

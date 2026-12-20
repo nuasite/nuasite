@@ -573,6 +573,25 @@ test('in edit mode a link, button or island in a markdown body opens the markdow
 	}
 })
 
+test('in edit mode a locked link says why it cannot be edited, and its own page handlers do not run', async () => {
+	// A nav item from data the source finder could not place; an island hydrated a handler on it earlier.
+	document.body.innerHTML = `<nav><a href="/team" data-cms-id="no-source-id">Text with no source path</a></nav>`
+	const link = document.querySelector('a')!
+	const pageHandlers: string[] = []
+	link.addEventListener('click', () => pageHandlers.push('link'))
+	document.querySelector('nav')!.addEventListener('click', () => pageHandlers.push('nav'))
+	await startEditMode(mockConfig, () => {})
+	try {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		link.dispatchEvent(event)
+		expect(event.defaultPrevented).toBe(true)
+		expect(pageHandlers).toEqual([])
+		expect(signals.toasts.value).toHaveLength(1)
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
 test('in edit mode a locked text in a link says why it cannot be edited, and the link does not navigate', async () => {
 	document.body.innerHTML = `<a href="/team"><span data-cms-id="no-source-id">Text with no source path</span></a>`
 	let siteHandlerRan = false

@@ -449,6 +449,18 @@ export function isEditorClickFor(el: Element, event: Event): boolean {
 	return event.target instanceof Element && event.target.closest(EDITOR_CLICK_SELECTOR) === el
 }
 
+/**
+ * End a click the editor took: nothing is followed, and no page handler runs, those on the same element
+ * included. A handler calling this listens in the capture phase, so on a link that is itself the editor
+ * element (a nav item whose text has no source) it runs before the page's handlers on that link: at the
+ * target, capturing listeners come first.
+ */
+export function stopEditorClick(event: Event): void {
+	event.preventDefault()
+	event.stopPropagation()
+	event.stopImmediatePropagation()
+}
+
 function disableElement(el: Element, type: 'click' | 'submit'): void {
 	el.setAttribute(DISABLED_ATTRIBUTE, 'true')
 	if (disabledElements.has(el)) return
