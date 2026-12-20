@@ -22,8 +22,9 @@ export async function createPage(deps: PageOpsDeps, request: CreatePageRequest):
 
 	const filePath = `src/pages/${normalizedSlug}.astro`
 
-	if (await deps.fs.exists(filePath)) {
-		return { success: false, error: `Page already exists: ${filePath}` }
+	const existing = await findPageFile(deps, `/${normalizedSlug}`)
+	if (existing) {
+		return { success: false, error: `Page already exists: ${existing}` }
 	}
 
 	const layoutImport = await resolveLayoutImport(deps, request.layoutPath)
@@ -64,8 +65,9 @@ export async function duplicatePage(deps: PageOpsDeps, request: DuplicatePageReq
 
 	const newFilePath = `src/pages/${normalizedSlug}.astro`
 
-	if (await deps.fs.exists(newFilePath)) {
-		return { success: false, error: `Page already exists: ${newFilePath}` }
+	const existing = await findPageFile(deps, `/${normalizedSlug}`)
+	if (existing) {
+		return { success: false, error: `Page already exists: ${existing}` }
 	}
 
 	try {
@@ -119,6 +121,7 @@ export async function checkSlugExists(deps: PageOpsDeps, slug: string): Promise<
 
 // --- Internal helpers ---
 
+/** The file serving a page's address: `<path>.astro|.md|.mdx`, or `<path>/index.*`. A new page must not take an address one of them serves. */
 async function findPageFile(deps: PageOpsDeps, pagePath: string): Promise<string | null> {
 	const normalized = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index'
 
