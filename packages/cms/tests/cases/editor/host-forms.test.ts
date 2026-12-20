@@ -32,8 +32,11 @@ let answers: Record<string, { status?: number; body: unknown }> = {}
 const originalFetch = globalThis.fetch
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
 
+/** Point the editor at another page, as a navigation does. */
+const setPageUrl = (url: string) => Object.defineProperty(window, 'location', { value: new URL(url), configurable: true, writable: true })
+
 beforeAll(() => {
-	Object.defineProperty(window, 'location', { value: new URL('http://localhost/'), configurable: true, writable: true })
+	setPageUrl('http://localhost/')
 })
 
 afterAll(() => {
@@ -175,12 +178,12 @@ test('a delete or SEO change meant for another page than the one in the frame is
 	expect(await send({ type: 'cms-set-seo', changes: [{ id: 'seo-title', value: 'X' }] })).toMatchObject({ success: false, code: 'invalid' })
 	expect(posts()).toEqual([])
 	// A trailing slash is the same page.
-	window.location = new URL('http://localhost/news/') as unknown as Location
+	setPageUrl('http://localhost/news/')
 	try {
 		expect(await send({ type: 'cms-delete-page', pathname: '/news' })).toMatchObject({ success: true })
 		expect(posts()[0]?.body).toMatchObject({ pagePath: '/news/' })
 	} finally {
-		window.location = new URL('http://localhost/') as unknown as Location
+		setPageUrl('http://localhost/')
 	}
 })
 
