@@ -154,7 +154,7 @@ async function runPageOperation(msg: CmsInboundMessage, action: PageAction, requ
 		if (msg.title !== undefined && !isText(msg.title, 300)) return pageFailure(action, requestId, 'invalid', 'title must be a string')
 		const source = msg.source ?? window.location.pathname
 		const known = source === window.location.pathname || (signals.manifest.value.pages ?? []).some(page => page.pathname === source)
-		if (!isSitePath(source) || !known) return pageFailure(action, requestId, 'not-found', 'source is not one of the site\'s pages')
+		if (!isSitePath(source) || !known) return pageFailure(action, requestId, 'not-found', "source is not one of the site's pages")
 		const result = await duplicatePage(config, {
 			sourcePagePath: source,
 			slug: msg.slug.trim(),

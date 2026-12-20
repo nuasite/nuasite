@@ -107,7 +107,7 @@ test('a taken address comes back as exists, a malformed request as invalid, with
 	expect(calls).toEqual([])
 })
 
-test('a copy is made only of one of the site\'s pages, the one in the frame by default', async () => {
+test("a copy is made only of one of the site's pages, the one in the frame by default", async () => {
 	answers['/page/duplicate'] = { body: { success: true, url: '/home-copy' } }
 	expect(await send({ type: 'cms-duplicate-page', slug: 'home-copy', createRedirect: true })).toMatchObject({ success: true, url: '/home-copy' })
 	expect(posts()[0]?.body).toEqual({ sourcePagePath: '/', slug: 'home-copy', createRedirect: true })
