@@ -404,12 +404,15 @@ export type CmsPostMessage =
 // ============================================================================
 
 /**
- * Why a host's page or SEO request did not go through. `busy`: a save or another request runs.
- * `unavailable`: the page does not offer it (see `cms-state-changed`). `invalid`: a field is
- * missing or malformed. `exists`: a page already has that address. `not-found`: the source page
- * or an SEO field is not there. `failed`: the server refused it (`error` says why, in English).
+ * Why a host's page or SEO request did not go through. `busy`: a save or another request runs, a
+ * dialog or panel of the editor is open (`isDialogOpen`), or, for `cms-set-seo`, the page has
+ * unsaved SEO changes from the editor. `unavailable`: the page does not offer it (see
+ * `cms-state-changed`). `invalid`: a field is missing or malformed. `exists`: a page already has
+ * that address. `not-found`: the source page or an SEO field is not there. `page-changed`: the
+ * frame is on another page than the `pathname` the request was meant for. `failed`: the server
+ * refused it or could not be reached (`error` says why, in English).
  */
-export type CmsHostFormErrorCode = 'busy' | 'unavailable' | 'invalid' | 'exists' | 'not-found' | 'failed'
+export type CmsHostFormErrorCode = 'busy' | 'unavailable' | 'invalid' | 'exists' | 'not-found' | 'page-changed' | 'failed'
 
 /** Message sent from parent for the site's layouts, which a new page can use. Answered by `cms-layouts`. */
 export interface CmsGetLayoutsMessage {
@@ -417,11 +420,13 @@ export interface CmsGetLayoutsMessage {
 	requestId?: string
 }
 
-/** The answer to `cms-get-layouts`. */
+/** The answer to `cms-get-layouts`. With `code: 'failed'` the server could not list them and `layouts` is empty. */
 export interface CmsLayoutsMessage {
 	type: 'cms-layouts'
 	requestId?: string
 	layouts: LayoutInfo[]
+	code?: 'failed'
+	error?: string
 }
 
 /** Message sent from parent to check whether a page address is taken. Answered by `cms-slug-checked`. */
@@ -431,20 +436,26 @@ export interface CmsCheckSlugMessage {
 	requestId?: string
 }
 
-/** The answer to `cms-check-slug`: the address the page would get (`slug` as the server normalizes it) and whether it is taken. */
+/**
+ * The answer to `cms-check-slug`: the address the page would get (`slug` as the server normalizes it)
+ * and whether it is taken. With `code: 'failed'` the server could not say: the address is unknown,
+ * not free, whatever `exists` holds.
+ */
 export interface CmsSlugCheckedMessage {
 	type: 'cms-slug-checked'
 	requestId?: string
 	slug: string
 	normalized: string
 	exists: boolean
+	code?: 'failed'
+	error?: string
 }
 
 /**
  * Message sent from parent to create a page under `src/pages`. `slug` may be nested (`blog/news`);
  * the server normalizes it (lower case, no diacritics, no leading slash) and derives it from `title`
- * when left out. `layoutPath` is one of `cms-layouts`; without it the page has no layout.
- * Answered by `cms-page-result` once the new page responds.
+ * when left out. `layoutPath` is one of `cms-layouts`; without it the page gets the first layout,
+ * or none when the site has none. Answered by `cms-page-result` once the new page responds.
  */
 export interface CmsCreatePageMessage {
 	type: 'cms-create-page'
@@ -456,7 +467,8 @@ export interface CmsCreatePageMessage {
 
 /**
  * Message sent from parent to copy a page to a new address. `source` is the pathname of one of the
- * site's pages (`cms-ready`'s `pages`), the page in the frame when left out. `createRedirect` adds a
+ * site's pages (`cms-ready`'s `pages`), the page in the frame when left out. Send it: without it the
+ * copy is of whatever page the frame shows when the message arrives. `createRedirect` adds a
  * redirect from the source to the copy. Answered by `cms-page-result`.
  */
 export interface CmsDuplicatePageMessage {
@@ -469,11 +481,14 @@ export interface CmsDuplicatePageMessage {
 }
 
 /**
- * Message sent from parent to delete the page in the frame (never another one). With `redirectTo`, a
- * path on the site, a redirect from the deleted page to it is added. Answered by `cms-page-result`.
+ * Message sent from parent to delete the page in the frame (never another one). `pathname` is the
+ * page the user confirmed, as `cms-ready` or `cms-page-navigated` reported it: when the frame has
+ * moved on since, the answer is `page-changed` and nothing is deleted. With `redirectTo`, a path on
+ * the site, a redirect from the deleted page to it is added. Answered by `cms-page-result`.
  */
 export interface CmsDeletePageMessage {
 	type: 'cms-delete-page'
+	pathname: string
 	redirectTo?: string
 	requestId?: string
 }
@@ -497,10 +512,14 @@ export interface CmsPageResultMessage {
  * Message sent from parent to change the page's SEO tags. Each change names a field by the `id` it
  * has in `cms-ready`'s `seo` (`seo.title.id`, `seo.openGraph.image.id`, …); only tags the page
  * already has can change, none is added, and only those written out in a source file (with a
- * `sourcePath`), not computed ones such as `<title>{title}</title>`. Answered by `cms-seo-result`.
+ * `sourcePath`), not computed ones such as `<title>{title}</title>`. `pathname` is the page the form
+ * was opened for, as for `cms-delete-page`: ids repeat from page to page, so a request for another
+ * page answers `page-changed`. The change is written at once: it is no pending edit, so `cms-save`,
+ * `cms-undo` and `cms-discard` do not touch it. Answered by `cms-seo-result`.
  */
 export interface CmsSetSeoMessage {
 	type: 'cms-set-seo'
+	pathname: string
 	changes: Array<{ id: string; value: string }>
 	requestId?: string
 }

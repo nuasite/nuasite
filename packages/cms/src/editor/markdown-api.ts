@@ -1,6 +1,6 @@
 import type { MediaUploadContext } from '../types.ts'
 import { API } from './constants.ts'
-import { fetchWithTimeout, getJson, postJson } from './fetch.ts'
+import { fetchWithTimeout, getJson, getJsonOrThrow, postJson } from './fetch.ts'
 import type {
 	AddRedirectRequest,
 	CmsConfig,
@@ -171,12 +171,25 @@ export function deletePage(config: CmsConfig, request: DeletePageRequest): Promi
 	return postJson(`${config.apiBase}/page/delete`, request)
 }
 
+const slugCheckUrl = (config: CmsConfig, slug: string) => `${config.apiBase}/page/check-slug?slug=${encodeURIComponent(slug)}`
+const layoutsUrl = (config: CmsConfig) => `${config.apiBase}/page/layouts`
+
 export function checkSlugExists(config: CmsConfig, slug: string, signal?: AbortSignal): Promise<{ exists: boolean; filePath?: string }> {
-	return getJson(`${config.apiBase}/page/check-slug?slug=${encodeURIComponent(slug)}`, { exists: false }, signal)
+	return getJson(slugCheckUrl(config, slug), { exists: false }, signal)
 }
 
 export function getLayouts(config: CmsConfig): Promise<{ layouts: LayoutInfo[] }> {
-	return getJson(`${config.apiBase}/page/layouts`, { layouts: [] })
+	return getJson(layoutsUrl(config), { layouts: [] })
+}
+
+/** As `checkSlugExists`, but throws when the server could not say, instead of answering "free". */
+export function checkSlugExistsOrThrow(config: CmsConfig, slug: string): Promise<{ exists: boolean; filePath?: string }> {
+	return getJsonOrThrow(slugCheckUrl(config, slug))
+}
+
+/** As `getLayouts`, but throws when the server could not list them, instead of answering "none". */
+export function getLayoutsOrThrow(config: CmsConfig): Promise<{ layouts: LayoutInfo[] }> {
+	return getJsonOrThrow(layoutsUrl(config))
 }
 
 // Redirect operations

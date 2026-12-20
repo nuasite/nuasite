@@ -40,7 +40,7 @@ import {
 	useTextSelection,
 	useTooltipState,
 } from './hooks/index.ts'
-import { handleHostFormMessage, isHostFormMessage } from './host-forms.ts'
+import { handleHostFormMessage, isHostFormMessage, isHostFormRunning } from './host-forms.ts'
 import {
 	buildEditorState,
 	buildPageNavigatedMessage,
@@ -391,7 +391,9 @@ const CmsUI = () => {
 			if (!msg || typeof msg.type !== 'string') return
 			// The toolbar hides Save and Discard while a save runs; a host's buttons may not, so a second
 			// save would send the same edits again, and a discard would restore the page under the save.
-			if (signals.isSaving.value && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
+			// A page operation or SEO save from the host's forms writes files too, so it counts as a save.
+			const busy = signals.isSaving.value || isHostFormRunning()
+			if (busy && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
 				if (msg.type === 'cms-save') postToParent({ type: 'cms-save-result', success: false, updated: 0, errors: ['busy'] })
 				return
 			}

@@ -45,6 +45,8 @@ let lastState: CmsEditorState | null = null
 let layoutReplies: string[] = []
 /** `success` of each `cms-save-result`. */
 let saveReplies: boolean[] = []
+/** `success` or `code` of each `cms-page-result`. */
+let pageReplies: Array<true | string> = []
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
 
 /** Point the widget at another page, as a navigation does. */
@@ -69,6 +71,7 @@ beforeAll(() => {
 				if (message.type === 'cms-state-changed') lastState = message.state
 				if (message.type === 'cms-layouts') layoutReplies.push(message.requestId ?? '')
 				if (message.type === 'cms-save-result') saveReplies.push(message.success)
+				if (message.type === 'cms-page-result') pageReplies.push(message.success || (message.code ?? 'failed'))
 			},
 		},
 		configurable: true,
@@ -454,6 +457,34 @@ test('a save or discard the host asked for shows no toast: the host shows its ow
 	await sendFromHost({ type: 'cms-discard' })
 	expect(saveReplies).toEqual([true])
 	expect(toasts.value).toEqual([])
+})
+
+test("a host's save waits while a page operation from its forms writes files", async () => {
+	const originalFetch = globalThis.fetch
+	let release = () => {}
+	const held = new Promise<void>(resolve => {
+		release = resolve
+	})
+	globalThis.fetch = Object.assign(async () => {
+		await held
+		return Response.json({ success: true })
+	}, { preconnect: () => {} })
+	saveReplies = []
+	pageReplies = []
+	try {
+		await sendFromHost({ type: 'cms-delete-page', pathname: window.location.pathname })
+		await sendFromHost({ type: 'cms-save' })
+		expect(pageReplies).toEqual([])
+		expect(saveReplies).toEqual([false])
+		release()
+		await act(async () => {
+			await Bun.sleep(0)
+		})
+		expect(pageReplies).toEqual([true])
+	} finally {
+		release()
+		globalThis.fetch = originalFetch
+	}
 })
 
 test('the host shows and hides the outlines, and the state reports the setting', async () => {
