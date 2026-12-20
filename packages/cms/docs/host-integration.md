@@ -33,7 +33,7 @@ from its frame (`event.source === frame.contentWindow`).
 
 From the editor to the host:
 
-- `cms-ready` (on every full page load): page path and title, the site's pages, collections, SEO.
+- `cms-ready` (on every full page load): page path and title, the site's pages, collections, SEO, and `capabilities`: what this editor takes from a host (`host-controls`, `theme`). A site pins its own `@nuasite/cms`, so a host checks the list before it hides the toolbar or draws its own controls; an older editor sends no list.
   The host sends its features and theme in reply, every time.
 - `cms-state-changed`: edit mode on or off, pending edits by kind and in total, undo and redo
   availability.

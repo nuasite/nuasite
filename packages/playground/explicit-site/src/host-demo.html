@@ -193,9 +193,15 @@
 				if (event.source !== frame.contentWindow) return
 				const message = event.data
 				if (message?.type === 'cms-ready') {
-					// Features and theme last for the page: send them on every cms-ready.
-					send({ type: 'cms-set-features', features: { toolbar: false, collectionManagement: false } })
-					send({ type: 'cms-set-theme', preset: 'neutral' })
+					// Features and theme last for the page: send them on every cms-ready. An older editor
+					// lists no capabilities and ignores the controls: leave its own toolbar to it.
+					const capabilities = message.data.capabilities ?? []
+					const hostControls = capabilities.includes('host-controls')
+					for (const control of document.querySelectorAll('.switch, #state, #discard, #save')) {
+						control.style.display = hostControls ? '' : 'none'
+					}
+					send({ type: 'cms-set-features', features: { toolbar: !hostControls, collectionManagement: false } })
+					if (capabilities.includes('theme')) send({ type: 'cms-set-theme', preset: 'neutral' })
 					pages = message.data.pages ?? pages
 					renderPages(pages, message.data.pathname)
 				} else if (message?.type === 'cms-page-navigated') {
