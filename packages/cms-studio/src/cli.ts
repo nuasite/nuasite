@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * `bunx @nuasite/cms-studio --root <project> [--port <n>] [--content-dir <dir>]`
+ * `bunx @nuasite/cms-studio --root <project> [--port <n>] [--host <address>] [--content-dir <dir>]`
  *
  * Boots the standalone Nua CMS over a project directory: an in-process
  * cms-sidecar (the `/cms/v1` brain over `createCmsCore(createNodeFs(root))`) plus
@@ -12,7 +12,7 @@
  * `CMS_MEDIA_ADAPTER` (and friends) still override it for `s3` / `contember`.
  */
 import { createCmsCore, createNodeFs } from '@nuasite/cms-core'
-import { createServer, mediaFromEnv } from '@nuasite/cms-sidecar'
+import { createServer, formatHostPort, mediaFromEnv, readHost } from '@nuasite/cms-sidecar'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -22,6 +22,7 @@ const DEFAULT_PORT = 4400
 
 interface StudioArgs {
 	port: number
+	host: string
 	root: string
 	contentDir?: string
 	componentDirs?: string[]
@@ -50,7 +51,7 @@ function parseArgs(args: string[]): StudioArgs {
 	const componentDirs = rawComponents
 		? rawComponents.split(',').map(s => s.trim()).filter(Boolean)
 		: undefined
-	return { port, root, contentDir, componentDirs }
+	return { port, host: readHost(args), root, contentDir, componentDirs }
 }
 
 /**
@@ -97,15 +98,16 @@ function studioMediaEnv(root: string): NodeJS.ProcessEnv {
 }
 
 function printUsage(): void {
-	console.log('Usage: cms-studio [--root <dir>] [--port <port>] [--content-dir <dir>] [--components-dir <a,b>]')
+	console.log('Usage: cms-studio [--root <dir>] [--port <port>] [--host <address>] [--content-dir <dir>] [--components-dir <a,b>]')
 	console.log('')
 	console.log('Serves the Nua CMS collections admin UI and the /cms/v1 API for a project,')
-	console.log('on a single origin. Media defaults to the local adapter (public/uploads);')
+	console.log('on a single origin. Listens on 127.0.0.1 unless --host says otherwise: the API')
+	console.log('has no authentication. Media defaults to the local adapter (public/uploads);')
 	console.log('set CMS_MEDIA_ADAPTER=s3|contember (+ its env) to use a hosted backend.')
 }
 
 function serve(args: string[]): void {
-	const { port, root, contentDir, componentDirs } = parseArgs(args)
+	const { port, host, root, contentDir, componentDirs } = parseArgs(args)
 
 	const nodeFs = createNodeFs(root)
 	const media = mediaFromEnv(studioMediaEnv(root))
@@ -120,9 +122,9 @@ function serve(args: string[]): void {
 		publicDir: fs.existsSync(publicDir) ? publicDir : undefined,
 	})
 
-	const server = Bun.serve({ port, fetch: studio.fetch })
+	const server = Bun.serve({ port, hostname: host, fetch: studio.fetch })
 	console.log(`cms-studio: serving ${root}`)
-	console.log(`cms-studio: admin + API on http://localhost:${server.port} (media: ${media.kind})`)
+	console.log(`cms-studio: admin + API on http://${formatHostPort(host, Number(server.port))} (media: ${media.kind})`)
 }
 
 const [, , command, ...args] = process.argv

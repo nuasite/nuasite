@@ -3,11 +3,13 @@ import { createCmsCore, createNodeFs } from '@nuasite/cms-core'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { formatHostPort, readFlag, readHost } from './listen.ts'
 import { mediaFromEnv } from './media-from-env.ts'
 import { createServer } from './server.ts'
 
 interface ServeArgs {
 	port: number
+	host: string
 	root: string
 	contentDir?: string
 }
@@ -42,17 +44,7 @@ function resolveCoreVersion(): string {
 	return '0.0.0'
 }
 
-/** Read `--<name> <value>` (or `--<name>=<value>`) from argv. */
-function readFlag(args: string[], name: string): string | undefined {
-	const eq = `--${name}=`
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i]!
-		if (arg === `--${name}`) return args[i + 1]
-		if (arg.startsWith(eq)) return arg.slice(eq.length)
-	}
-	return undefined
-}
-
+/** Flags it does not know are ignored, so a runtime can pass a newer flag (`--host`) to an older release. */
 function parseServeArgs(args: string[]): ServeArgs {
 	const rawPort = readFlag(args, 'port')
 	const port = rawPort !== undefined ? Number.parseInt(rawPort, 10) : Number.NaN
@@ -62,28 +54,29 @@ function parseServeArgs(args: string[]): ServeArgs {
 	const rawRoot = readFlag(args, 'root')
 	const root = path.resolve(rawRoot ?? process.cwd())
 	const contentDir = readFlag(args, 'content-dir')
-	return { port, root, contentDir }
+	return { port, host: readHost(args), root, contentDir }
 }
 
 function printUsage(): void {
-	console.log('Usage: cms-sidecar serve --port <port> [--root <dir>] [--content-dir <dir>]')
+	console.log('Usage: cms-sidecar serve --port <port> [--host <address>] [--root <dir>] [--content-dir <dir>]')
 	console.log('')
 	console.log('Runs a thin HTTP server exposing @nuasite/cms-core over /cms/v1.')
+	console.log('Listens on 127.0.0.1 unless --host says otherwise: the API has no authentication.')
 	console.log('Media adapter is selected by CMS_MEDIA_ADAPTER (contember|s3|local|none).')
 }
 
 function serve(args: string[]): void {
-	const { port, root, contentDir } = parseServeArgs(args)
+	const { port, host, root, contentDir } = parseServeArgs(args)
 	const fs = createNodeFs(root)
 	const media = mediaFromEnv()
 	const core = createCmsCore(fs, { contentDir, media: media.adapter })
 	const coreVersion = resolveCoreVersion()
 	const server = createServer({ core, fs, root, coreVersion, contentDir })
 
-	const bunServer = Bun.serve({ port, fetch: server.fetch })
+	const bunServer = Bun.serve({ port, hostname: host, fetch: server.fetch })
 	// Ready line — the contract with the F2 service runtime (`readyPattern`).
 	// Must match /cms-sidecar listening on .*:\d+/.
-	console.log(`cms-sidecar listening on :${bunServer.port}`)
+	console.log(`cms-sidecar listening on ${formatHostPort(host, Number(bunServer.port))}`)
 }
 
 const [, , command, ...args] = process.argv

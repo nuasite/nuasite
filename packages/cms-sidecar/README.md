@@ -5,11 +5,17 @@ Thin standalone Bun HTTP server exposing [`@nuasite/cms-core`](../cms-core) over
 version is decoupled from the site's Astro version.
 
 ```bash
-bunx @nuasite/cms-sidecar serve --port 4321 --root /path/to/site [--content-dir src/content]
+bunx @nuasite/cms-sidecar serve --port 4321 --root /path/to/site [--host <address>] [--content-dir src/content]
 ```
 
-It prints `cms-sidecar listening on :<port>` once ready, and answers a `GET /health`
+It prints `cms-sidecar listening on <host>:<port>` once ready, and answers a `GET /health`
 liveness probe with `{ ok, coreVersion, root }`.
+
+The API has no authentication and writes the project's files, so it listens on
+`127.0.0.1` unless `--host` says otherwise. A runtime that reaches it from another
+machine or container passes `--host 0.0.0.0` and keeps it behind its own access
+control. Releases before `--host` existed listen on all interfaces and ignore the flag,
+so passing it is safe on any version.
 
 The typed client for this contract is [`@nuasite/cms-client`](../cms-client);
 the wire shapes come from [`@nuasite/cms-types`](../cms-types).

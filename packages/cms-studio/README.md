@@ -6,7 +6,7 @@ origin — no build step, no host framework, no CORS.
 
 ```bash
 bunx @nuasite/cms-studio --root . --content-dir src/content
-# → http://localhost:4400
+# → http://127.0.0.1:4400
 ```
 
 It is the standalone composition of the headless pieces:
@@ -22,15 +22,20 @@ Because the UI, the API and the project's `public/` assets share one origin,
 ## Usage
 
 ```
-cms-studio [--root <dir>] [--port <port>] [--content-dir <dir>] [--components-dir <a,b>]
+cms-studio [--root <dir>] [--port <port>] [--host <address>] [--content-dir <dir>] [--components-dir <a,b>]
 ```
 
-| Flag               | Default          | Meaning                                          |
-| ------------------ | ---------------- | ------------------------------------------------ |
-| `--root`           | `cwd`            | Project root (the site being edited).            |
-| `--port`           | `4400`           | Listen port (`PORT` env also honoured).          |
-| `--content-dir`    | `src/content`    | Content collections directory, relative to root. |
-| `--components-dir` | `src/components` | Comma-separated component dirs (MDX resolution). |
+| Flag               | Default          | Meaning                                                        |
+| ------------------ | ---------------- | -------------------------------------------------------------- |
+| `--root`           | `cwd`            | Project root (the site being edited).                          |
+| `--port`           | `4400`           | Listen port (`PORT` env also honoured).                        |
+| `--host`           | `127.0.0.1`      | Listen address. `0.0.0.0` opens it to the network (see below). |
+| `--content-dir`    | `src/content`    | Content collections directory, relative to root.               |
+| `--components-dir` | `src/components` | Comma-separated component dirs (MDX resolution).               |
+
+The API has no authentication and writes the project's files, so studio answers
+this machine only by default. Open it to the network (`--host 0.0.0.0`) only behind
+access control of your own.
 
 ## Media
 
@@ -51,5 +56,5 @@ import { createServer } from '@nuasite/cms-sidecar'
 import { createStudioServer } from '@nuasite/cms-studio'
 
 const studio = createStudioServer({ sidecar, spaDir, publicDir })
-Bun.serve({ port: 4400, fetch: studio.fetch })
+Bun.serve({ port: 4400, hostname: '127.0.0.1', fetch: studio.fetch })
 ```
