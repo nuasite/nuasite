@@ -114,4 +114,52 @@ Winter brings slower doughs.
 
 		expect(await read('src/content/news/winter-menu.md')).toBe(post.replace('title: The winter menu is here', 'title: Winter menu'))
 	})
+
+	test.each([
+		['four spaces', 'hero:\n    title: Bread worth getting up for\nhours:\n    - days: Sunday\n      time: Closed\n'],
+		['a list flush with its key', 'hero:\n  title: Bread worth getting up for\nhours:\n- days: Sunday\n  time: Closed\n'],
+	])('YAML: indentation of %s stays as written', async (_name, source) => {
+		await write('src/content/pages/home.yaml', source)
+		const core = createCmsCore(createNodeFs(root))
+
+		await core.updateEntry({ collection: 'pages', slug: 'home', frontmatter: { hero: { title: 'Bread worth waking up for' } } })
+
+		expect(await read('src/content/pages/home.yaml')).toBe(source.replace('getting up', 'waking up'))
+	})
+
+	test('Markdown: a body-only save keeps an empty frontmatter block empty', async () => {
+		await write('src/content/news/note.md', '---\n---\nOld body\n')
+		const core = createCmsCore(createNodeFs(root))
+
+		const result = await core.updateEntry({ collection: 'news', slug: 'note', body: 'New body\n' })
+
+		expect(result.success).toBe(true)
+		expect(await read('src/content/news/note.md')).toBe('---\n---\nNew body\n')
+	})
+})
+
+describe('updateEntry writes the record it was handed, even where editing in place could not', () => {
+	test('YAML: an edit of an anchored value leaves its aliases as they were', async () => {
+		await write('src/content/pages/home.yaml', 'cta: &cta Order now\nfooter:\n  cta: *cta\n')
+		const core = createCmsCore(createNodeFs(root))
+
+		await core.updateEntry({ collection: 'pages', slug: 'home', frontmatter: { cta: 'Call us' } })
+
+		const reread = await core.getEntry('pages', 'home')
+		expect(reread?.frontmatter.cta).toBe('Call us')
+		expect(reread?.frontmatter.footer).toEqual({ cta: 'Order now' })
+	})
+
+	test('YAML: a change under a key YAML reads as a number edits that key, without a second pair', async () => {
+		await write('src/content/pages/history.yaml', 'byYear:\n  2024: Opened\n  2025: Grew\n')
+		const core = createCmsCore(createNodeFs(root))
+		const byYear = { '2024': 'Opened on Harbor Street', '2025': 'Grew' }
+
+		await core.updateEntry({ collection: 'pages', slug: 'history', frontmatter: { byYear } })
+
+		const written = await read('src/content/pages/history.yaml')
+		expect(written.match(/2024/g)).toHaveLength(1)
+		const reread = await core.getEntry('pages', 'history')
+		expect(reread?.frontmatter.byYear).toEqual(byYear)
+	})
 })

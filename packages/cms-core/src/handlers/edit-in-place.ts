@@ -5,7 +5,14 @@
  * comments go, long lines are folded at 80 columns, JSON is re-indented. In a file an author or
  * the site's generator keeps by hand, every save then shows up as a diff of lines nobody edited.
  * Here the YAML document is parsed and only the values that differ are set, so the rest keeps its
- * comments, quoting and line layout; JSON keeps the file's indentation.
+ * comments, quoting and blank lines. The document is written out again from its nodes, so its
+ * indentation is the one detected from the file (its indent width, and whether a list sits under
+ * its key or is indented below it), not every byte of the original. JSON keeps the file's
+ * indentation.
+ *
+ * A document this cannot edit faithfully (anchors and aliases, map keys that are not strings) and
+ * any result that does not read back as the record handed over are left to the caller, which then
+ * serializes the record afresh as before.
  */
 
 import yaml from 'yaml'
@@ -20,6 +27,7 @@ const isContainer = (value: unknown): boolean => typeof value === 'object' && va
 
 function sameValue(a: unknown, b: unknown): boolean {
 	if (a === b) return true
+	if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime()
 	if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameValue(item, b[i]))
 	if (isPlainRecord(a) && isPlainRecord(b)) {
 		const keys = Object.keys(a).filter(key => a[key] !== undefined)
@@ -54,6 +62,7 @@ function applyChange(doc: yaml.Document, path: Segment[], before: unknown, after
 		return
 	}
 	// A list of the same length is edited item by item; one that grew or shrank is written anew.
+	// So after a reorder the values are right, but a comment stays with its position, not its item.
 	if (Array.isArray(before) && Array.isArray(after) && before.length === after.length && yaml.isSeq(current)) {
 		after.forEach((item, index) => applyChange(doc, [...path, index], before[index], item))
 		return
@@ -69,17 +78,64 @@ function applyChange(doc: yaml.Document, path: Segment[], before: unknown, after
 }
 
 /**
+ * Whether editing nodes in place could write something other than the record handed over:
+ * an anchored node changes every alias of it too (`toJS` resolved the aliases into copies), and
+ * a key YAML reads as a number or a boolean (`2024:`) is not found by its string from the record,
+ * so a change under it would add a second pair instead of editing the first.
+ */
+function hasUnsafeNodes(doc: yaml.Document): boolean {
+	let unsafe = false
+	yaml.visit(doc, {
+		Alias() {
+			unsafe = true
+			return yaml.visit.BREAK
+		},
+		Pair(_key, pair) {
+			if (!yaml.isScalar(pair.key) || typeof pair.key.value !== 'string') {
+				unsafe = true
+				return yaml.visit.BREAK
+			}
+		},
+		Node(_key, node) {
+			if (node.anchor) {
+				unsafe = true
+				return yaml.visit.BREAK
+			}
+		},
+	})
+	return unsafe
+}
+
+/**
+ * The indentation the file uses: its indent width, and whether a list is indented under its key.
+ * (`yaml` writes a list flush with its key only at an indent of two; at four it indents it by two.)
+ */
+function yamlLayout(source: string): { indent: number; indentSeq: boolean } {
+	// A key that opens a nested map, and the first key inside it.
+	const nested = /^( *)[^\s#-][^\n]*:[ \t]*\n\1( +)[^\s#-]/m.exec(source)
+	const width = nested?.[2]?.length ?? 2
+	// A key whose list starts at the key's own column (`hours:\n- days: …`).
+	const flushSeq = /^( *)[^\s#-][^\n]*:[ \t]*\n\1- /m.test(source)
+	return { indent: width >= 1 && width <= 8 ? width : 2, indentSeq: !flushSeq }
+}
+
+/**
  * The YAML source with `next` written into it, keeping everything `next` leaves as it was.
- * `null` when the source does not parse to a map: the caller then serializes afresh.
+ * `null` when the source does not parse to a map, holds nodes this cannot edit safely, or the
+ * result would not read back as `next`: the caller then serializes afresh.
  */
 export function editYamlSource(source: string, next: Record<string, unknown>): string | null {
 	const doc = yaml.parseDocument(source)
 	if (doc.errors.length > 0) return null
+	// An empty block (or one holding only a comment) with nothing to write stays as it is.
+	if (doc.contents === null) return sameValue({}, next) ? source : null
+	if (hasUnsafeNodes(doc)) return null
 	const before: unknown = doc.toJS()
-	if (before !== null && before !== undefined && !isPlainRecord(before)) return null
-	applyChange(doc, [], before ?? {}, next)
+	if (!isPlainRecord(before)) return null
+	applyChange(doc, [], before, next)
 	// No folding: a long value stays on one line, as an author or a generator writes it.
-	return doc.toString({ lineWidth: 0 })
+	const edited = doc.toString({ ...yamlLayout(source), lineWidth: 0 })
+	return sameValue(yaml.parse(edited) ?? {}, next) ? edited : null
 }
 
 /** `value` as JSON indented the way `raw` is (tabs or its number of spaces), with its final newline. */

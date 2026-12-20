@@ -218,7 +218,8 @@ function withFrontmatterEdited(raw: string, frontmatter: Record<string, unknown>
 	// A body the save did not change is kept byte for byte, with the blank line `parseFrontmatter`
 	// takes off it; a new body goes right after the block, as `serializeFrontmatter` writes it.
 	const body = bodyChanged ? content : lines.slice(end + 1).join('\n')
-	return `---\n${edited.trim()}\n---\n${body}`
+	const block = edited.trim()
+	return block === '' ? `---\n---\n${body}` : `---\n${block}\n---\n${body}`
 }
 
 /**
