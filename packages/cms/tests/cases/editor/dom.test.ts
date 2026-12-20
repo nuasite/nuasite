@@ -443,6 +443,153 @@ test('disableAllInteractiveElements and enableAllInteractiveElements can be call
 	expect(link.hasAttribute('data-cms-disabled')).toBe(false)
 })
 
+/** Click `el` the way a user does and say whether the page would have followed it. */
+function click(el: Element): { prevented: boolean } {
+	const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
+	el.dispatchEvent(event)
+	return { prevented: event.defaultPrevented }
+}
+
+test('a link added after edit mode started does not navigate', () => {
+	document.body.innerHTML = `<nav></nav>`
+	disableAllInteractiveElements()
+	try {
+		// A menu an island or a script renders once the page is up.
+		const nav = document.querySelector('nav')!
+		nav.innerHTML = `<a href="/about"><span>About</span></a>`
+		let siteHandlerRan = false
+		nav.querySelector('a')!.addEventListener('click', () => {
+			siteHandlerRan = true
+		})
+
+		expect(click(nav.querySelector('span')!).prevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('a button added after edit mode started does nothing', () => {
+	document.body.innerHTML = ''
+	disableAllInteractiveElements()
+	try {
+		document.body.innerHTML = `<button type="button" class="link-style">More</button>`
+		let siteHandlerRan = false
+		document.querySelector('button')!.addEventListener('click', () => {
+			siteHandlerRan = true
+		})
+
+		click(document.querySelector('button')!)
+		expect(siteHandlerRan).toBe(false)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('a form added after edit mode started is not submitted', () => {
+	document.body.innerHTML = ''
+	disableAllInteractiveElements()
+	try {
+		document.body.innerHTML = `<form action="/subscribe"><input name="email"></form>`
+		const form = document.querySelector('form')!
+		const submit = new Event('submit', { bubbles: true, cancelable: true })
+		form.dispatchEvent(submit)
+		expect(submit.defaultPrevented).toBe(true)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('an element the editor handles inside a link still gets the click, and the link does not navigate', () => {
+	document.body.innerHTML = `
+    <a href="/blog/post" class="card">
+      <img src="/cover.jpg" alt="Cover">
+      <h3>Post title</h3>
+    </a>
+  `
+	const img = document.querySelector('img')!
+	// The way the editor wires an image: it opens the media library and stops the click there.
+	img.setAttribute('data-cms-click', 'true')
+	let editorHandlerRan = false
+	img.addEventListener('click', e => {
+		e.preventDefault()
+		e.stopPropagation()
+		editorHandlerRan = true
+	})
+	let siteHandlerRan = false
+	document.querySelector('a')!.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+
+	disableAllInteractiveElements()
+	try {
+		expect(click(img).prevented).toBe(true)
+		expect(editorHandlerRan).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+
+		// Text in the same card: no navigation, and the site's handler stays out.
+		expect(click(document.querySelector('h3')!).prevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('a link the editor handles itself gets its click and does not navigate', () => {
+	document.body.innerHTML = `<p>By <a href="/authors/jane" data-cms-click="true">Jane</a></p>`
+	const link = document.querySelector('a')!
+	let editorHandlerRan = false
+	link.addEventListener('click', e => {
+		e.preventDefault()
+		e.stopPropagation()
+		editorHandlerRan = true
+	})
+
+	disableAllInteractiveElements()
+	try {
+		expect(click(link).prevented).toBe(true)
+		expect(editorHandlerRan).toBe(true)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('links work again once edit mode ends, also those added during it', () => {
+	document.body.innerHTML = `<a href="/one">One</a>`
+	disableAllInteractiveElements()
+	const late = document.createElement('a')
+	late.href = '/two'
+	late.textContent = 'Two'
+	document.body.appendChild(late)
+	click(late)
+	enableAllInteractiveElements()
+
+	let siteHandlerRan = false
+	late.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+	expect(click(document.querySelector('a[href="/one"]')!).prevented).toBe(false)
+	expect(click(late).prevented).toBe(false)
+	expect(siteHandlerRan).toBe(true)
+	expect(late.hasAttribute('data-cms-disabled')).toBe(false)
+})
+
+test('the editor UI keeps its own buttons', () => {
+	document.body.innerHTML = ''
+	disableAllInteractiveElements()
+	try {
+		document.body.innerHTML = `<div data-cms-ui><button type="button">Save</button></div>`
+		let ran = false
+		document.querySelector('button')!.addEventListener('click', () => {
+			ran = true
+		})
+		click(document.querySelector('button')!)
+		expect(ran).toBe(true)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
 test('disableAllInteractiveElements handles links without href', () => {
 	document.body.innerHTML = `
     <a href="/page1">Link with href</a>

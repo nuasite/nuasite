@@ -477,3 +477,50 @@ test('a click after edit mode restarted searches again, though the previous sess
 	expect(locked.hasAttribute('data-cms-locked')).toBe(false)
 	expect(locked.contentEditable).toBe('true')
 })
+
+test('in edit mode a card link opens the media library for its image and edits its title, and navigates again after', async () => {
+	const manifest: CmsManifest = {
+		entries: {
+			'card-img': { id: 'card-img', tag: 'img', text: '', sourcePath: 'src/components/Card.astro', sourceLine: 3 },
+			'card-title': { id: 'card-title', tag: 'h3', text: 'Post title', sourcePath: 'src/components/Card.astro', sourceLine: 4 },
+		},
+		components: {},
+		componentDefinitions: {},
+	}
+	spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async () => Response.json(manifest), { preconnect: fetch.preconnect }))
+	document.body.innerHTML = `
+    <a href="/blog/post" class="card">
+      <img data-cms-id="card-img" data-cms-img src="/cover.jpg" alt="Cover">
+      <h3 data-cms-id="card-title">Post title</h3>
+    </a>
+  `
+	const link = document.querySelector('a')!
+	const img = document.querySelector('img')!
+	const title = document.querySelector('h3')!
+	let siteHandlerRan = 0
+	link.addEventListener('click', () => siteHandlerRan++)
+	const click = (el: Element) => {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		el.dispatchEvent(event)
+		return event.defaultPrevented
+	}
+
+	await startEditMode(mockConfig, () => {})
+	try {
+		expect(click(img)).toBe(true)
+		expect(signals.isMediaLibraryOpen.value).toBe(true)
+		signals.resetMediaLibraryState()
+
+		expect(click(title)).toBe(true)
+		expect(title.contentEditable).toBe('true')
+		expect(signals.isMediaLibraryOpen.value).toBe(false)
+		expect(siteHandlerRan).toBe(0)
+	} finally {
+		stopEditMode(() => {})
+	}
+
+	expect(click(title)).toBe(false)
+	expect(click(img)).toBe(false)
+	expect(siteHandlerRan).toBe(2)
+	expect(img.hasAttribute('data-cms-click')).toBe(false)
+})

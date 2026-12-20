@@ -413,57 +413,74 @@ export function logDebug(debug: boolean, ...args: any[]): void {
 	console.debug('[CMS]', ...args)
 }
 
+const DISABLED_ATTRIBUTE = 'data-cms-disabled'
+
 /**
- * Disable all interactive elements (links, buttons, forms) to prevent
- * accidental navigation or form submission while in edit mode.
+ * What edit mode keeps from acting: following a link, pressing a button. A `role="link"` element is a
+ * link a script follows. Forms are kept from submitting separately.
+ */
+const LINK_OR_BUTTON = 'a, [role="link"], button, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"]'
+
+/** Elements disabled with a listener of their own, and the event it listens to, so re-enabling takes each one off. */
+const disabledElements = new Map<Element, 'click' | 'submit'>()
+
+function isEditorUi(el: Element): boolean {
+	return el.closest(`[${CSS.UI_ATTRIBUTE}]`) !== null
+}
+
+function disableElement(el: Element, type: 'click' | 'submit'): void {
+	el.setAttribute(DISABLED_ATTRIBUTE, 'true')
+	if (disabledElements.has(el)) return
+	disabledElements.set(el, type)
+	el.addEventListener(type, preventInteraction, true)
+}
+
+/**
+ * A link, button or form the page rendered after edit mode started (an island's menu, a nav a script
+ * builds, a page the client router swapped in) is disabled on its first click or submit. The window sees
+ * the event before the element does, and a listener added on the way is still called for this event.
+ */
+function disableLateElement(event: Event): void {
+	const target = event.target
+	if (!(target instanceof Element) || isEditorUi(target)) return
+	if (event.type === 'submit') {
+		if (target instanceof HTMLFormElement && !disabledElements.has(target)) disableElement(target, 'submit')
+		return
+	}
+	const el = target.closest(LINK_OR_BUTTON)
+	if (el && !disabledElements.has(el)) disableElement(el, 'click')
+}
+
+/**
+ * Disable all interactive elements (links, buttons, forms) to prevent accidental navigation or form
+ * submission while in edit mode, those the page adds later included. A click on a link selects or edits
+ * what was clicked instead: its text, or the element inside it the editor handles (see `preventInteraction`).
  */
 export function disableAllInteractiveElements(): void {
-	// Disable links
-	const links = document.querySelectorAll('a')
-	links.forEach(link => {
-		link.setAttribute('data-cms-disabled', 'true')
-		link.addEventListener('click', preventInteraction, true)
-	})
-
-	// Disable buttons (submit, button, reset)
-	const buttons = document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="reset"]')
-	buttons.forEach(button => {
-		button.setAttribute('data-cms-disabled', 'true')
-		button.addEventListener('click', preventInteraction, true)
-	})
-
-	// Disable form submissions
-	const forms = document.querySelectorAll('form')
-	forms.forEach(form => {
-		form.setAttribute('data-cms-disabled', 'true')
-		form.addEventListener('submit', preventInteraction, true)
-	})
+	for (const el of document.querySelectorAll(LINK_OR_BUTTON)) {
+		if (!isEditorUi(el)) disableElement(el, 'click')
+	}
+	for (const form of document.querySelectorAll('form')) {
+		if (!isEditorUi(form)) disableElement(form, 'submit')
+	}
+	window.addEventListener('click', disableLateElement, true)
+	window.addEventListener('submit', disableLateElement, true)
 }
 
 /**
  * Re-enable all interactive elements that were disabled.
  */
 export function enableAllInteractiveElements(): void {
-	// Re-enable links
-	const links = document.querySelectorAll('a[data-cms-disabled]')
-	links.forEach(link => {
-		link.removeAttribute('data-cms-disabled')
-		link.removeEventListener('click', preventInteraction, true)
-	})
-
-	// Re-enable buttons
-	const buttons = document.querySelectorAll('button[data-cms-disabled], input[data-cms-disabled]')
-	buttons.forEach(button => {
-		button.removeAttribute('data-cms-disabled')
-		button.removeEventListener('click', preventInteraction, true)
-	})
-
-	// Re-enable forms
-	const forms = document.querySelectorAll('form[data-cms-disabled]')
-	forms.forEach(form => {
-		form.removeAttribute('data-cms-disabled')
-		form.removeEventListener('submit', preventInteraction, true)
-	})
+	window.removeEventListener('click', disableLateElement, true)
+	window.removeEventListener('submit', disableLateElement, true)
+	for (const [el, type] of disabledElements) {
+		el.removeAttribute(DISABLED_ATTRIBUTE)
+		el.removeEventListener(type, preventInteraction, true)
+	}
+	disabledElements.clear()
+	for (const el of document.querySelectorAll(`[${DISABLED_ATTRIBUTE}]`)) {
+		el.removeAttribute(DISABLED_ATTRIBUTE)
+	}
 }
 
 /**
@@ -480,15 +497,21 @@ export function enableAllLinks(): void {
 	enableAllInteractiveElements()
 }
 
+/**
+ * Keeps a disabled element from acting: the browser does not follow or submit it, and the page's own
+ * handlers on it and above it do not run. A text inside a link still takes the caret, since that
+ * happens on mousedown.
+ */
 function preventInteraction(event: Event): void {
-	const target = event.currentTarget as HTMLElement
-	if (target.hasAttribute('data-cms-disabled')) {
-		event.preventDefault()
-		// An entry field inside a link hands its entry to the host on click, so the click must reach it.
-		if (event.target instanceof Element && event.target.closest(`[${CSS.ENTRY_HANDOVER_ATTRIBUTE}]`)) return
-		event.stopPropagation()
-		event.stopImmediatePropagation()
-	}
+	const el = event.currentTarget as Element
+	if (!el.hasAttribute(DISABLED_ATTRIBUTE)) return
+	event.preventDefault()
+	// The editor's own click (an image opening the media library, a reference its picker, an entry field
+	// handing its entry to the host) sits on the clicked element or around it, so the click must reach it.
+	// That handler stops the click itself.
+	if (event.target instanceof Element && event.target.closest(`[${CSS.EDITOR_CLICK_ATTRIBUTE}], [${CSS.ENTRY_HANDOVER_ATTRIBUTE}]`)) return
+	event.stopPropagation()
+	event.stopImmediatePropagation()
 }
 
 // Chromium exposes `caretRangeFromPoint`; Firefox exposes `caretPositionFromPoint`.

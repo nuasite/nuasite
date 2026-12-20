@@ -821,6 +821,7 @@ export function stopEditMode(onStateChange?: () => void): void {
 		makeElementNonEditable(el)
 		el.removeAttribute(CSS.LOCKED_ATTRIBUTE)
 		el.removeAttribute(CSS.ENTRY_HANDOVER_ATTRIBUTE)
+		el.removeAttribute(CSS.EDITOR_CLICK_ATTRIBUTE)
 	})
 }
 
@@ -1401,9 +1402,8 @@ function setupReferenceClickHandler(
 	signal: AbortSignal,
 ): void {
 	el.style.cursor = 'pointer'
-	// Remove the disabled guard so our click handler can fire
-	// (disableAllInteractiveElements adds a capturing handler that blocks clicks on <a> elements)
-	el.removeAttribute('data-cms-disabled')
+	// Lets the click reach this handler when the element is a link or sits in one (see disableAllInteractiveElements)
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
 	el.addEventListener('click', (e) => {
 		e.preventDefault()
@@ -1458,6 +1458,8 @@ function setupMarkdownClickHandler(
 ): void {
 	// Add visual indicator that this is a markdown-editable element
 	el.style.cursor = 'pointer'
+	// A click on a link in the content opens the editor too (see disableAllInteractiveElements)
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
 	el.addEventListener('click', async (e) => {
 		e.preventDefault()
@@ -1574,6 +1576,8 @@ function setupImageClickHandler(
 		}
 	}
 
+	// An image in a link (a card, a logo) still opens the media library (see disableAllInteractiveElements)
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 	el.addEventListener('click', (e) => {
 		e.preventDefault()
 		e.stopPropagation()
