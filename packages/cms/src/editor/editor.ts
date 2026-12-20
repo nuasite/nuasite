@@ -12,6 +12,7 @@ import {
 	getEditableHtmlFromElement,
 	getEditableTextFromElement,
 	initHighlightSystem,
+	isEditorClickFor,
 	logDebug,
 	makeElementEditable,
 	makeElementNonEditable,
@@ -140,6 +141,10 @@ function handleLockedClick(event: Event, session: EditSession): void {
 	const target = event.currentTarget
 	// Its listener outlives a rewire, which removes the lock.
 	if (target instanceof HTMLElement && !target.hasAttribute(CSS.LOCKED_ATTRIBUTE)) return
+	// A locked text in a link gets this click past the link's guard (see disableAllInteractiveElements),
+	// so it keeps the link from navigating and the page's handlers from running.
+	event.preventDefault()
+	event.stopPropagation()
 	const id = target instanceof HTMLElement ? target.getAttribute(CSS.ID_ATTRIBUTE) : null
 	const locating = locatingEntries.get(session.signal) ?? new Set<string>()
 	locatingEntries.set(session.signal, locating)
@@ -737,11 +742,13 @@ function setupEntryHandoverClickHandler(el: HTMLElement, message: CmsOpenEntryMe
 	el.style.cursor = 'pointer'
 	// Lets a click inside a disabled link reach this handler (see disableAllInteractiveElements)
 	el.setAttribute(CSS.ENTRY_HANDOVER_ATTRIBUTE, 'true')
+	// Capturing: a link or button in the field takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
+		if (!isEditorClickFor(el, e)) return
 		e.preventDefault()
 		e.stopPropagation()
 		postToParent(message)
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**
@@ -1405,7 +1412,9 @@ function setupReferenceClickHandler(
 	// Lets the click reach this handler when the element is a link or sits in one (see disableAllInteractiveElements)
 	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
+	// Capturing: a link in the reference (an author's page) takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
+		if (!isEditorClickFor(el, e)) return
 		e.preventDefault()
 		e.stopPropagation()
 
@@ -1443,7 +1452,7 @@ function setupReferenceClickHandler(
 			currentValues: [],
 			cursorPos: { x: rect.left, y: rect.bottom + 4 },
 		})
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**
@@ -1458,10 +1467,12 @@ function setupMarkdownClickHandler(
 ): void {
 	// Add visual indicator that this is a markdown-editable element
 	el.style.cursor = 'pointer'
-	// A click on a link in the content opens the editor too (see disableAllInteractiveElements)
 	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
+	// Capturing: a click on a link, button or island in the content opens the editor, and the page's
+	// handlers there do not run (see disableAllInteractiveElements).
 	el.addEventListener('click', async (e) => {
+		if (!isEditorClickFor(el, e)) return
 		e.preventDefault()
 		e.stopPropagation()
 
@@ -1520,7 +1531,7 @@ function setupMarkdownClickHandler(
 			signals.showToast(STRINGS.editor.markdownLoadFailed(message), 'error')
 			logDebug(config.debug, 'Failed to fetch markdown content:', error)
 		}
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**

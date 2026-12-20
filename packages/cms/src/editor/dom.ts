@@ -428,6 +428,27 @@ function isEditorUi(el: Element): boolean {
 	return el.closest(`[${CSS.UI_ATTRIBUTE}]`) !== null
 }
 
+/** The editor's UI: marked, a `cms-*` element, or the host of the shadow root it renders in. */
+function isEditorUiNode(el: Element): boolean {
+	return el.hasAttribute(CSS.UI_ATTRIBUTE) || el.id === CSS.APP_HOST_ID || el.tagName.startsWith('CMS-')
+}
+
+/**
+ * Elements whose click the editor handles on the element itself and stops there (an image opening the
+ * media library, a locked text saying why it cannot be edited). Inside a disabled link the click still
+ * reaches them. One that wraps a link (a markdown body, a reference, an entry field) listens in the
+ * capture phase instead, so it takes the click before the link and the page's handlers inside it.
+ */
+const EDITOR_CLICK_SELECTOR = `[${CSS.EDITOR_CLICK_ATTRIBUTE}], [${CSS.ENTRY_HANDOVER_ATTRIBUTE}], [${CSS.LOCKED_ATTRIBUTE}]`
+
+/**
+ * Whether a click is for the editor element `el` itself, and not for one inside it that handles its own
+ * (an image in a markdown body). A capturing handler sees both, the inner one's click first.
+ */
+export function isEditorClickFor(el: Element, event: Event): boolean {
+	return event.target instanceof Element && event.target.closest(EDITOR_CLICK_SELECTOR) === el
+}
+
 function disableElement(el: Element, type: 'click' | 'submit'): void {
 	el.setAttribute(DISABLED_ATTRIBUTE, 'true')
 	if (disabledElements.has(el)) return
@@ -437,17 +458,19 @@ function disableElement(el: Element, type: 'click' | 'submit'): void {
 
 /**
  * A link, button or form the page rendered after edit mode started (an island's menu, a nav a script
- * builds, a page the client router swapped in) is disabled on its first click or submit. The window sees
- * the event before the element does, and a listener added on the way is still called for this event.
+ * builds, a page the client router swapped in, a web component's shadow root) is disabled on its first
+ * click or submit. The window sees the event before the element does, and a listener added on the way is
+ * still called for this event. The path is the composed one, so a link in an open shadow root is found too.
  */
 function disableLateElement(event: Event): void {
-	const target = event.target
-	if (!(target instanceof Element) || isEditorUi(target)) return
+	const path = event.composedPath().filter((node): node is Element => node instanceof Element)
+	if (path.length === 0 || path.some(isEditorUiNode)) return
 	if (event.type === 'submit') {
-		if (target instanceof HTMLFormElement && !disabledElements.has(target)) disableElement(target, 'submit')
+		const form = path[0]
+		if (form instanceof HTMLFormElement && !disabledElements.has(form)) disableElement(form, 'submit')
 		return
 	}
-	const el = target.closest(LINK_OR_BUTTON)
+	const el = path.find(node => node.matches(LINK_OR_BUTTON))
 	if (el && !disabledElements.has(el)) disableElement(el, 'click')
 }
 
@@ -506,10 +529,11 @@ function preventInteraction(event: Event): void {
 	const el = event.currentTarget as Element
 	if (!el.hasAttribute(DISABLED_ATTRIBUTE)) return
 	event.preventDefault()
-	// The editor's own click (an image opening the media library, a reference its picker, an entry field
-	// handing its entry to the host) sits on the clicked element or around it, so the click must reach it.
-	// That handler stops the click itself.
-	if (event.target instanceof Element && event.target.closest(`[${CSS.EDITOR_CLICK_ATTRIBUTE}], [${CSS.ENTRY_HANDOVER_ATTRIBUTE}]`)) return
+	// The editor's own click on the disabled element or inside it must reach that element, which stops the
+	// click itself. One around the disabled element does not count: it took the click in the capture phase
+	// already, and letting the click on here would run the page's handlers on the link or button.
+	const handler = event.target instanceof Element ? event.target.closest(EDITOR_CLICK_SELECTOR) : null
+	if (handler && el.contains(handler)) return
 	event.stopPropagation()
 	event.stopImmediatePropagation()
 }

@@ -574,6 +574,58 @@ test('links work again once edit mode ends, also those added during it', () => {
 	expect(late.hasAttribute('data-cms-disabled')).toBe(false)
 })
 
+test('an editor element around a link does not let the click through to the link', () => {
+	// A markdown body or a reference takes its click in the capture phase; the guard does not wait for it.
+	document.body.innerHTML = `<div data-cms-click="true"><a href="/elsewhere">elsewhere</a></div>`
+	const link = document.querySelector('a')!
+	let siteHandlerRan = false
+	link.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+	disableAllInteractiveElements()
+	try {
+		expect(click(link).prevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
+test('a link in an open shadow root does not navigate', () => {
+	document.body.innerHTML = `<site-menu></site-menu>`
+	const root = document.querySelector('site-menu')!.attachShadow({ mode: 'open' })
+	root.innerHTML = `<a href="/pricing"><span>Pricing</span></a>`
+	let siteHandlerRan = false
+	root.querySelector('a')!.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+	disableAllInteractiveElements()
+	try {
+		expect(click(root.querySelector('span')!).prevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+	} finally {
+		enableAllInteractiveElements()
+	}
+	expect(root.querySelector('a')!.hasAttribute('data-cms-disabled')).toBe(false)
+})
+
+test('the editor UI in its shadow root keeps its buttons', () => {
+	document.body.innerHTML = `<div id="cms-app-host"></div>`
+	const root = document.getElementById('cms-app-host')!.attachShadow({ mode: 'open' })
+	root.innerHTML = `<button type="button">Save</button>`
+	let ran = false
+	root.querySelector('button')!.addEventListener('click', () => {
+		ran = true
+	})
+	disableAllInteractiveElements()
+	try {
+		expect(click(root.querySelector('button')!).prevented).toBe(false)
+		expect(ran).toBe(true)
+	} finally {
+		enableAllInteractiveElements()
+	}
+})
+
 test('the editor UI keeps its own buttons', () => {
 	document.body.innerHTML = ''
 	disableAllInteractiveElements()

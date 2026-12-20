@@ -524,3 +524,62 @@ test('in edit mode a card link opens the media library for its image and edits i
 	expect(siteHandlerRan).toBe(2)
 	expect(img.hasAttribute('data-cms-click')).toBe(false)
 })
+
+test('in edit mode a link, button or island in a markdown body opens the markdown editor, and the page handlers there do not run', async () => {
+	const requests: string[] = []
+	const manifest: CmsManifest = {
+		entries: {
+			'post-body': { id: 'post-body', tag: 'div', text: '', sourcePath: 'src/content/blog/post.mdx', sourceLine: 1, contentPath: 'src/content/blog/post.mdx' },
+		},
+		components: {},
+		componentDefinitions: {},
+	}
+	spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+		requests.push(input instanceof Request ? input.url : input.toString())
+		return Response.json(manifest)
+	}, { preconnect: fetch.preconnect }))
+	document.body.innerHTML = `
+    <div data-cms-id="post-body" data-cms-markdown>
+      <p>Read <a href="/elsewhere">elsewhere</a>.</p>
+      <div class="island-root"><button type="button">Go</button><span role="link">Docs</span></div>
+    </div>
+  `
+	const pageHandlers: string[] = []
+	const button = document.querySelector('button')!
+	button.addEventListener('click', () => pageHandlers.push('button'))
+	document.querySelector('.island-root')!.addEventListener('click', () => pageHandlers.push('island root'))
+	document.querySelector('a')!.addEventListener('click', () => pageHandlers.push('link'))
+
+	await startEditMode(mockConfig, () => {})
+	try {
+		for (const target of [button, document.querySelector('[role="link"]')!, document.querySelector('a')!]) {
+			const before = requests.length
+			const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+			target.dispatchEvent(event)
+			expect(event.defaultPrevented).toBe(true)
+			// The markdown handler starts by fetching the manifest again.
+			expect(requests.length).toBeGreaterThan(before)
+		}
+		expect(pageHandlers).toEqual([])
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
+test('in edit mode a locked text in a link says why it cannot be edited, and the link does not navigate', async () => {
+	document.body.innerHTML = `<a href="/team"><span data-cms-id="no-source-id">Text with no source path</span></a>`
+	let siteHandlerRan = false
+	document.querySelector('a')!.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+	await startEditMode(mockConfig, () => {})
+	try {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		document.querySelector('span')!.dispatchEvent(event)
+		expect(event.defaultPrevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+		expect(signals.toasts.value).toHaveLength(1)
+	} finally {
+		stopEditMode(() => {})
+	}
+})

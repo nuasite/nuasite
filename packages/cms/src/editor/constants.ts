@@ -103,6 +103,8 @@ export const STORAGE_KEYS = {
 export const CSS = {
 	/** Data attribute for CMS UI elements (to prevent event propagation) */
 	UI_ATTRIBUTE: 'data-cms-ui',
+	/** ID of the element whose shadow root holds the editor's UI */
+	APP_HOST_ID: 'cms-app-host',
 	/** Data attribute for CMS element IDs */
 	ID_ATTRIBUTE: 'data-cms-id',
 	/** Data attribute for component IDs */
