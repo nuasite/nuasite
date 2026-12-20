@@ -703,7 +703,7 @@ For a host that draws these forms itself instead of opening the editor's dialogs
 
 `code` says why a request failed: `busy` (a save or another of these requests runs), `unavailable` (the page does not offer it: `canCreatePage`, `canDeletePage`, `hasSeo`), `invalid`, `exists` (the address is taken), `not-found` (the source page or the SEO tag), `failed` (`error` has the server's reason).
 
-While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives.
+While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives. A save or discard the host sent shows no toast in the page (the toolbar's own still do): the host shows its own notice from `cms-save-result` and `cms-state-changed`.
 
 Follow `cms-state-changed` for what to show: whether edit mode is on, how many edits are pending, whether undo and redo are possible.
 

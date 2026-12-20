@@ -20,6 +20,7 @@ import {
 	setManifest,
 	setShowEditableHighlights,
 	settings,
+	toasts,
 } from '../../../src/editor/signals'
 import type { CmsEditorState, CmsManifest, CmsPostMessage } from '../../../src/types'
 
@@ -42,6 +43,8 @@ let navigated: string[] = []
 let lastState: CmsEditorState | null = null
 /** Request ids of `cms-layouts` answers. */
 let layoutReplies: string[] = []
+/** `success` of each `cms-save-result`. */
+let saveReplies: boolean[] = []
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
 
 /** Point the widget at another page, as a navigation does. */
@@ -65,6 +68,7 @@ beforeAll(() => {
 				if (message.type === 'cms-page-navigated') navigated.push(message.page.pathname)
 				if (message.type === 'cms-state-changed') lastState = message.state
 				if (message.type === 'cms-layouts') layoutReplies.push(message.requestId ?? '')
+				if (message.type === 'cms-save-result') saveReplies.push(message.success)
 			},
 		},
 		configurable: true,
@@ -441,6 +445,15 @@ test('a host-form request is answered to the listed host only (the requests them
 	} finally {
 		globalThis.fetch = originalFetch
 	}
+})
+
+test('a save or discard the host asked for shows no toast: the host shows its own notice', async () => {
+	toasts.value = []
+	saveReplies = []
+	await sendFromHost({ type: 'cms-save' })
+	await sendFromHost({ type: 'cms-discard' })
+	expect(saveReplies).toEqual([true])
+	expect(toasts.value).toEqual([])
 })
 
 test('the host shows and hides the outlines, and the state reports the setting', async () => {

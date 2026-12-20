@@ -70,7 +70,8 @@ From the host to the editor:
   `cms-set-select-mode { selecting }`: the toolbar's actions. The editor does not ask before a
   discard it is sent, so the host confirms first; and while a save runs the editor ignores another
   save, a discard and a mode change, so the host disables its Save and Discard until
-  `cms-save-result` arrives.
+  `cms-save-result` arrives. A save or discard the host sent shows no toast in the page: the host
+  shows its own notice.
 - `cms-set-theme { preset, theme }`: the look of the editor's controls (below).
 - `cms-open-redirects`, `cms-deselect-element`: as before.
 - `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights { visible }`,

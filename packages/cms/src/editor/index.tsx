@@ -354,12 +354,14 @@ const CmsUI = () => {
 		toggleShowOriginal(config, updateUI)
 	}, [config, updateUI])
 
-	const handleSave = useCallback(async (): Promise<CmsSaveResultMessage> => {
+	// `notify` is off when the host asked: it shows its own notice from `cms-save-result` and
+	// `cms-state-changed`, so the editor's toast would say the same thing twice.
+	const saveChanges = useCallback(async (notify: boolean): Promise<CmsSaveResultMessage> => {
 		try {
 			const result = await saveAllChanges(config, updateUI)
-			if (result.success) {
+			if (notify && result.success) {
 				signals.showToast(STRINGS.save.success(result.updated), 'success')
-			} else if (result.errors) {
+			} else if (notify && result.errors) {
 				const details = result.errors.map(e => e.error).join('; ')
 				signals.showToast(STRINGS.save.failed(details), 'error')
 			}
@@ -367,15 +369,18 @@ const CmsUI = () => {
 			return { type: 'cms-save-result', success: result.success, updated: result.updated, ...(errors?.length ? { errors } : {}) }
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Unknown error'
-			signals.showToast(STRINGS.save.failed(message), 'error')
+			if (notify) signals.showToast(STRINGS.save.failed(message), 'error')
 			return { type: 'cms-save-result', success: false, updated: 0, errors: [message] }
 		}
 	}, [config, updateUI])
 
-	const handleDiscard = useCallback(() => {
+	const discardChanges = useCallback((notify: boolean) => {
 		discardAllChanges(updateUI)
-		signals.showToast(STRINGS.save.discarded, 'info')
+		if (notify) signals.showToast(STRINGS.save.discarded, 'info')
 	}, [updateUI])
+
+	const handleSave = useCallback(() => saveChanges(true), [saveChanges])
+	const handleDiscard = useCallback(() => discardChanges(true), [discardChanges])
 
 	// The toolbar's actions, for a host that shows its own controls (`features.toolbar: false`).
 	// Only the host may drive them (`isFromHost`): these write and discard edits.
@@ -393,9 +398,9 @@ const CmsUI = () => {
 			if (msg.type === 'cms-set-editing') {
 				if (typeof msg.editing === 'boolean' && msg.editing !== signals.isEditing.value) await handleEditToggle()
 			} else if (msg.type === 'cms-save') {
-				postToParent(await handleSave())
+				postToParent(await saveChanges(false))
 			} else if (msg.type === 'cms-discard') {
-				handleDiscard()
+				discardChanges(false)
 			} else if (msg.type === 'cms-undo') {
 				if (signals.isEditing.value) performUndo()
 			} else if (msg.type === 'cms-redo') {
@@ -410,7 +415,7 @@ const CmsUI = () => {
 		}
 		window.addEventListener('message', handleHostControl)
 		return () => window.removeEventListener('message', handleHostControl)
-	}, [config, handleEditToggle, handleSave, handleDiscard])
+	}, [config, handleEditToggle, saveChanges, discardChanges])
 
 	const handleOpenCollection = useCallback((name: string) => {
 		openCollectionsBrowser()
