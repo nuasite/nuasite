@@ -576,25 +576,27 @@ const CmsUI = () => {
 
 			<ErrorBoundary componentName="Toolbar">
 				{/* A host that shows its own controls (`features.toolbar: false`) drives these by postMessage. */}
-				{signals.config.value.features?.toolbar !== false && <Toolbar
-					callbacks={{
-						onEdit: handleEditToggle,
-						onCompare: handleCompare,
-						onSave: handleSave,
-						onDiscard: handleDiscard,
-						onSelectElement: handleSelectElementToggle,
-						onMediaLibrary: handleMediaLibrary,
-						onNavigateChange: () => {
-							signals.navigateToNextChange()
-						},
-						onEditContent: handleEditContent,
-						onToggleHighlights: handleToggleHighlights,
-						onSeoEditor: hasSeoData ? handleSeoEditor : undefined,
-						onOpenCollection: handleOpenCollection,
-						onOpenCollections: openCollectionsBrowser,
-					}}
-					collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
-				/>}
+				{signals.config.value.features?.toolbar !== false && (
+					<Toolbar
+						callbacks={{
+							onEdit: handleEditToggle,
+							onCompare: handleCompare,
+							onSave: handleSave,
+							onDiscard: handleDiscard,
+							onSelectElement: handleSelectElementToggle,
+							onMediaLibrary: handleMediaLibrary,
+							onNavigateChange: () => {
+								signals.navigateToNextChange()
+							},
+							onEditContent: handleEditContent,
+							onToggleHighlights: handleToggleHighlights,
+							onSeoEditor: hasSeoData ? handleSeoEditor : undefined,
+							onOpenCollection: handleOpenCollection,
+							onOpenCollections: openCollectionsBrowser,
+						}}
+						collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
+					/>
+				)}
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Text Style Toolbar">
