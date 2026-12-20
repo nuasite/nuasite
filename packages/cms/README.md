@@ -556,7 +556,7 @@ import type {
 
 ### `cms-hello`
 
-Sent as soon as the editor starts in a document, before the manifest loads, with `capabilities` (as in `cms-ready`). A host resets what it knows of the previous document and sends its features and theme right away. With a host, the toolbar waits for the host's first `cms-set-features` (or, from a host that sends none, for `cms-ready`), so a toolbar the host hides never flashes. A document that sent no `cms-hello` by the frame's `load` event has no editor (or none that lists this host's origin).
+Sent as soon as the editor starts in a document, before the manifest loads, with `capabilities` (as in `cms-ready`). A host resets what it knows of the previous document and sends its features and theme right away. A framed editor with host origins listed shows no toolbar until a message comes from a listed origin, for up to 1.5 seconds, so a toolbar the host hides never flashes; if none comes, the parent is no host and the toolbar shows. A document that sent no `cms-hello` by the frame's `load` event has no editor (or none that lists this host's origin).
 
 ### `cms-ready`
 
@@ -729,7 +729,7 @@ iframe.contentWindow.postMessage({
 | `openEntriesInParent`  | `false` | Whatever edits an entry of a content collection posts `cms-open-entry` instead: Edit Content, the markdown body and entry fields in edit mode. Edit Page still edits the rest of an entry's page inline. New Page and the collection browser offer no new entry of such a collection, an entry's page no Delete Page |
 | `inlineEditing`        | `true`  | `false` removes everything that edits: Edit Page, the markdown editor, New/Delete Page, SEO, redirects. `cms-ready`, `cms-page-navigated`, `cms-state-changed`, Select Element and (with `openEntriesInParent`) Edit Content keep working                                                                            |
 
-`toolbar` (default `true`): `false` removes the floating toolbar, so the page shows no CMS controls of its own until the host starts edit mode, and then only what edits in place (outlines, the text toolbar, list item controls and the editors they open). The host drives the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`, so a host that sends `toolbar: false` always offers its own way into edit mode. It takes effect only while the editor has a host (framed, with a host origin listed); a site opened on its own keeps the toolbar even with `cmsConfig.features.toolbar: false`.
+`toolbar` (default `true`): `false` removes the floating toolbar, so the page shows no CMS controls of its own until the host starts edit mode, and then only what edits in place (outlines, the text toolbar, list item controls and the editors they open). The host drives the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`, so a host that sends `toolbar: false` always offers its own way into edit mode. It takes effect only once a host has spoken: a message from the parent on a listed origin. A site opened on its own, or framed by a page whose origin it does not list, keeps the toolbar, even with `cmsConfig.features.toolbar: false`.
 
 ## Exports
 

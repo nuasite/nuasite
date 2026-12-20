@@ -60,6 +60,8 @@ export function scriptHostOrigins(scriptUrl: string): string[] {
 function hostOrigins(): string[] {
 	if (typeof window === 'undefined' || window.parent === window) return []
 	const configured = window.NuaCmsConfig?.hostOrigins ?? []
+	// The editor is bundled into one file (`codeSplitting: false` in vite.config.editor.ts), so this
+	// module's URL is the script the page loaded, query included.
 	return resolveHostOrigins([...configured, ...scriptHostOrigins(import.meta.url)], window.location.origin)
 }
 
@@ -75,6 +77,27 @@ export function hasHost(): boolean {
 /** Whether a message comes from the embedding window, on one of the configured host origins. */
 export function isFromHost(ev: MessageEvent): boolean {
 	return ev.source === window.parent && hostOrigins().includes(ev.origin)
+}
+
+/**
+ * Whether the editor has a host: `pending` while it is framed with origins listed and no message
+ * from a listed origin has come yet, `confirmed` once one has (it passed `isFromHost`), `none` when
+ * it is not framed, lists no origin, or no host spoke within `HOST_WAIT_MS`.
+ */
+export type HostState = 'pending' | 'confirmed' | 'none'
+
+/** How long a framed editor waits for its host before it shows its own toolbar. */
+export const HOST_WAIT_MS = 1500
+
+/**
+ * The floating toolbar shows unless a confirmed host hid it (`toolbar: false`). While the host is
+ * pending it waits, so a toolbar the host hides does not flash; without a host it always shows,
+ * whatever `features.toolbar` says, so an editor is never left with no way into edit mode.
+ */
+export function showsToolbar(host: HostState, toolbar: boolean | undefined): boolean {
+	if (host === 'pending') return false
+	if (host === 'none') return true
+	return toolbar !== false
 }
 
 /** Send a message to the host. A no-op unless the editor is framed and `hostOrigins` is set. */

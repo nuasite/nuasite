@@ -13,6 +13,8 @@ export default defineConfig({
 		},
 		rolldownOptions: {
 			output: {
+				// One file: the editor reads `?hostOrigins=` from its own URL (`import.meta.url` in
+				// `src/editor/post-message.ts`), which a split-off chunk would not carry.
 				codeSplitting: false,
 			},
 		},

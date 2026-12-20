@@ -48,8 +48,11 @@ import {
 	buildStateChangedMessage,
 	hasHost,
 	HOST_CAPABILITIES,
+	HOST_WAIT_MS,
+	type HostState,
 	isFromHost,
 	postToParent,
+	showsToolbar,
 } from './post-message.ts'
 import {
 	openCollectionsBrowser,
@@ -207,11 +210,14 @@ const CmsUI = () => {
 	})
 
 	// Say hello to the host at once, before the manifest loads, so it can send its features (and
-	// hide the toolbar) before the toolbar would show. With a host, the toolbar waits for the host's
-	// first `cms-set-features`, or for `cms-ready` from a host that sends its features only then.
-	const [hostSettled, setHostSettled] = useState(() => !hasHost())
+	// hide the toolbar) before the toolbar would show. A framed editor with origins listed waits for
+	// a message from one of them (`showsToolbar`); if none comes in time, the parent is not a host.
+	const [hostState, setHostState] = useState<HostState>(() => hasHost() ? 'pending' : 'none')
 	useEffect(() => {
 		postToParent({ type: 'cms-hello', capabilities: [...HOST_CAPABILITIES] })
+		if (!hasHost()) return
+		const timer = setTimeout(() => setHostState(state => state === 'pending' ? 'none' : state), HOST_WAIT_MS)
+		return () => clearTimeout(timer)
 	}, [])
 
 	// Send cms-ready when the manifest first loads, cms-page-navigated when it loads for another page.
@@ -228,7 +234,6 @@ const CmsUI = () => {
 		const isFirst = announcedPathnameRef.current === null
 		announcedPathnameRef.current = pathname
 		postToParent(isFirst ? buildReadyMessage(loadedManifest, pathname) : buildPageNavigatedMessage(loadedManifest, pathname))
-		setHostSettled(true)
 	}, [loadedManifest])
 
 	// Send cms-state-changed when editor state changes. Read in render, so a change re-renders.
@@ -281,13 +286,14 @@ const CmsUI = () => {
 			if (!isFromHost(ev)) return
 			const msg = ev.data as CmsInboundMessage
 			if (!msg || typeof msg.type !== 'string') return
+			// A message from a listed origin: the parent is the host, and may hide the toolbar.
+			setHostState('confirmed')
 
 			if (msg.type === 'cms-deselect-element') {
 				handleBlockEditorClose()
 				signals.setSelectModeElement(null)
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
-				setHostSettled(true)
 			} else if (msg.type === 'cms-open-redirects') {
 				// As from the toolbar: not without editing, and not over an open editor, whose unsaved
 				// work the modal would cover (the markdown editor renders above it).
@@ -612,7 +618,7 @@ const CmsUI = () => {
 			<ErrorBoundary componentName="Toolbar">
 				{/* A host that shows its own controls (`features.toolbar: false`) drives these by postMessage. */}
 				{/* Hidden only with a host that can start edit mode itself; a site on its own always keeps it. */}
-				{(!hasHost() || (hostSettled && signals.config.value.features?.toolbar !== false)) && (
+				{showsToolbar(hostState, signals.config.value.features?.toolbar) && (
 					<Toolbar
 						callbacks={{
 							onEdit: handleEditToggle,

@@ -96,6 +96,33 @@ const hover = async (el: HTMLElement) => {
 	})
 }
 
+// The widget started before this file framed it, so it has no host until one speaks from a listed origin.
+const toolbar = () => document.getElementById('cms-app-host')?.shadowRoot?.querySelector('.fixed.bottom-4')
+
+test('toolbar: false hides the toolbar only once the host has spoken from a listed origin', async () => {
+	await act(() => {
+		isSelectMode.value = false
+	})
+	expect(toolbar()).toBeTruthy()
+
+	// From another window, or from the parent on an origin not listed: ignored, the toolbar stays.
+	await act(async () => {
+		window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-set-features', features: { toolbar: false } }, origin: 'http://localhost', source: window }))
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: false } }, 'https://framer.example'))
+	})
+	expect(toolbar()).toBeTruthy()
+
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: false } }))
+	})
+	expect(toolbar()).toBeFalsy()
+
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: true } }))
+	})
+	expect(toolbar()).toBeTruthy()
+})
+
 test('hovering in select mode reports no selection', async () => {
 	await hover(element('title'))
 	await hover(element('claim'))

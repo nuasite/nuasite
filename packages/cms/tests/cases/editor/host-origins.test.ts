@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveHostOrigins, scriptHostOrigins } from '../../../src/editor/post-message'
+import { resolveHostOrigins, scriptHostOrigins, showsToolbar } from '../../../src/editor/post-message'
 import { parseHostOriginsEnv } from '../../../src/host-origins'
 
 // The editor talks to a host only on the origins the site lists: without the list it takes and
@@ -16,6 +16,20 @@ describe('resolveHostOrigins', () => {
 	test('fails closed: nothing set, a wildcard, a path, another scheme or a non-string give no origin', () => {
 		expect(resolveHostOrigins(undefined, SELF)).toEqual([])
 		expect(resolveHostOrigins(['*', 'https://dashboard.example/app', 'javascript:alert(1)', 'dashboard.example', 42, null], SELF)).toEqual([])
+	})
+})
+
+describe('showsToolbar', () => {
+	test('only a host that spoke from a listed origin can hide the toolbar', () => {
+		// Not framed, no origin listed, or no host spoke in time: the toolbar shows, even with toolbar: false.
+		expect(showsToolbar('none', false)).toBe(true)
+		expect(showsToolbar('none', undefined)).toBe(true)
+		// A confirmed host decides.
+		expect(showsToolbar('confirmed', false)).toBe(false)
+		expect(showsToolbar('confirmed', true)).toBe(true)
+		expect(showsToolbar('confirmed', undefined)).toBe(true)
+		// Waiting for the host: nothing yet, so a toolbar it hides does not flash.
+		expect(showsToolbar('pending', true)).toBe(false)
 	})
 })
 
