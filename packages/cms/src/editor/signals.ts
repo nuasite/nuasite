@@ -606,6 +606,30 @@ export const isInlineEditingEnabled = computed(() => config.value.features?.inli
 /** Whether the host edits collection entries, so opening one hands it over (`features.openEntriesInParent`) */
 export const opensEntriesInParent = computed(() => config.value.features?.openEntriesInParent === true)
 
+// What the toolbar's menu offers, and what a host may open with the `host-actions` messages.
+
+/** New Page: wherever the page offers inline editing. */
+export const canCreatePage = computed(() => isInlineEditingEnabled.value)
+
+/**
+ * Delete Page removes a page file under src/pages. An entry's page has none of its own (it is
+ * rendered by a dynamic route), so there it would only fail, and an entry is deleted where it is
+ * edited: in the host, when the host edits entries.
+ */
+export const canDeletePage = computed(() => isInlineEditingEnabled.value && !(opensEntriesInParent.value && currentPageCollection.value))
+
+/** The SEO editor: with inline editing, on a page whose manifest has SEO data. */
+export const hasSeoEditor = computed(() => isInlineEditingEnabled.value && !!(manifest.value as { seo?: unknown }).seo)
+
+/**
+ * Whether an editor or side panel is open that a dialog opened by the host would cover, with its
+ * unsaved work (the markdown editor renders above the modals).
+ */
+export const isEditorPanelOpen = computed(() =>
+	isMarkdownEditorOpen.value || isMarkdownPreview.value || isColorEditorOpen.value || isAttributeEditorOpen.value
+	|| isBgImageOverlayOpen.value
+)
+
 // ============================================================================
 // Toast State
 // ============================================================================

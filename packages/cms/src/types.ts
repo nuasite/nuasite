@@ -296,14 +296,16 @@ export interface CmsReadyData {
 	 * What this editor takes from a host, so a host can tell it from an older one that ignores the
 	 * messages. `host-controls`: `features.toolbar`, `cms-set-editing`, `cms-save` (answered by
 	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`, `cms-set-select-mode`, and
-	 * `cms-hello` on start. `theme`: `cms-set-theme`. A host shows its own controls only when the
-	 * list has `host-controls`.
+	 * `cms-hello` on start. `theme`: `cms-set-theme`. `host-actions`: `cms-open-create-page`,
+	 * `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights` and `cms-next-change`, with the
+	 * flags they need in `cms-state-changed`. A host shows its own controls only when the list has
+	 * `host-controls`, and each of the actions only when it has `host-actions`.
 	 */
 	capabilities?: CmsCapability[]
 }
 
 /** A part of the host API an editor understands, listed in `CmsReadyData.capabilities`. */
-export type CmsCapability = 'host-controls' | 'theme'
+export type CmsCapability = 'host-controls' | 'theme' | 'host-actions'
 
 /** Message sent when the CMS manifest has loaded and the editor is ready */
 export interface CmsReadyMessage {
@@ -328,6 +330,17 @@ export interface CmsEditorState {
 	canRedo: boolean
 	/** Whether Select Element is on (the toolbar's menu item, or `cms-set-select-mode`) */
 	isSelecting: boolean
+	/** The editable-highlights setting (`cms-set-highlights`). Outlines are drawn only in edit mode. */
+	highlightsVisible: boolean
+	/** Whether `cms-open-create-page` opens New Page: the page offers inline editing. */
+	canCreatePage: boolean
+	/**
+	 * Whether `cms-open-delete-page` opens Delete Page for this page. Not on an entry's page when the
+	 * host edits entries (`openEntriesInParent`): the host deletes entries itself.
+	 */
+	canDeletePage: boolean
+	/** Whether `cms-open-seo` opens the SEO editor: inline editing, and the page has SEO data. */
+	hasSeo: boolean
 }
 
 /** Message sent when editor state changes (dirty counts, deployment, editing mode, undo/redo) */
@@ -493,11 +506,38 @@ export interface CmsSetThemeMessage {
 	theme?: Record<string, unknown>
 }
 
+/**
+ * Message sent from parent to open one of the editor's dialogs, as the toolbar's menu does: New Page,
+ * Delete Page (for the page in the frame) or the SEO editor. Ignored where `cms-state-changed` says
+ * the action is not available (`canCreatePage`, `canDeletePage`, `hasSeo`), while a save runs, and
+ * while another editor or panel is open.
+ */
+export interface CmsOpenDialogMessage {
+	type: 'cms-open-create-page' | 'cms-open-delete-page' | 'cms-open-seo'
+}
+
+/**
+ * Message sent from parent to show or hide the outlines of editable elements, as the toolbar's Show
+ * Outlines does. Kept in the editor's settings; outlines are drawn only in edit mode.
+ */
+export interface CmsSetHighlightsMessage {
+	type: 'cms-set-highlights'
+	visible: boolean
+}
+
+/** Message sent from parent to scroll to the next unsaved change, as the toolbar's arrow does. */
+export interface CmsNextChangeMessage {
+	type: 'cms-next-change'
+}
+
 /** All possible CMS postMessage types sent from the parent to the editor iframe */
 export type CmsInboundMessage =
 	| CmsDeselectElementMessage
 	| CmsSetFeaturesMessage
 	| CmsOpenRedirectsMessage
+	| CmsOpenDialogMessage
+	| CmsSetHighlightsMessage
+	| CmsNextChangeMessage
 	| CmsSetEditingMessage
 	| CmsSaveMessage
 	| CmsDiscardMessage

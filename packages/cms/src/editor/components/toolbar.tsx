@@ -169,10 +169,7 @@ export const Toolbar = ({ callbacks, collectionDefinitions }: ToolbarProps) => {
 		)
 	}
 
-	// Delete Page removes a page file under src/pages. An entry's page has none of its own (it is
-	// rendered by a dynamic route), so there it would only fail — and an entry is deleted where it
-	// is edited: in the host, when the host edits entries.
-	const canDeletePage = inlineEditing && !(entriesInParent && currentPageCollection)
+	const canDeletePage = signals.canDeletePage.value
 	const destructiveItems: MenuItem[] = !canDeletePage ? [] : [
 		{
 			label: 'Delete Page',

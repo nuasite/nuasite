@@ -5,14 +5,23 @@ import { act } from 'preact/test-utils'
 import '../../../src/editor/index'
 import {
 	closeRedirectsManager,
+	closeSeoEditor,
+	createPageState,
+	deletePageState,
 	isBgImageOverlayOpen,
 	isRedirectsManagerOpen,
+	isSaving,
 	isSelectMode,
+	resetCreatePageState,
+	resetDeletePageState,
 	selectModeElement,
+	seoEditorState,
 	setFeatures,
 	setManifest,
+	setShowEditableHighlights,
+	settings,
 } from '../../../src/editor/signals'
-import type { CmsManifest, CmsPostMessage } from '../../../src/types'
+import type { CmsEditorState, CmsManifest, CmsPostMessage } from '../../../src/types'
 
 // What the host reads as the user's selection: `cms-element-selected` for the element picked with
 // Select Element, `cms-element-deselected` once it is let go. Hovering is not a selection.
@@ -29,6 +38,8 @@ const MANIFEST: CmsManifest = {
 let posted: Array<'cms-element-selected' | 'cms-element-deselected'> = []
 /** Pathnames of `cms-page-navigated`: a host drops the selection on each. */
 let navigated: string[] = []
+/** The last `cms-state-changed` state, what a host's bar shows. */
+let lastState: CmsEditorState | null = null
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
 
 /** Point the widget at another page, as a navigation does. */
@@ -50,6 +61,7 @@ beforeAll(() => {
 			postMessage: (message: CmsPostMessage) => {
 				if (message.type === 'cms-element-selected' || message.type === 'cms-element-deselected') posted.push(message.type)
 				if (message.type === 'cms-page-navigated') navigated.push(message.page.pathname)
+				if (message.type === 'cms-state-changed') lastState = message.state
 			},
 		},
 		configurable: true,
@@ -294,5 +306,102 @@ test('the host cannot open redirects over an open editor panel', async () => {
 		await act(() => {
 			isBgImageOverlayOpen.value = false
 		})
+	}
+})
+
+// A host with its own bar opens the toolbar menu's dialogs and sets the outlines (`host-actions`).
+
+const sendFromHost = async (data: unknown, origin?: string) => {
+	await act(() => {
+		window.dispatchEvent(fromHost(data, origin))
+	})
+}
+
+const closeDialogs = async () => {
+	await act(() => {
+		resetCreatePageState()
+		resetDeletePageState()
+		closeSeoEditor()
+	})
+}
+
+test('the host opens New Page, and Delete Page for the page in the frame', async () => {
+	try {
+		await sendFromHost({ type: 'cms-open-create-page' })
+		expect(createPageState.value.isOpen).toBe(true)
+		await closeDialogs()
+		await sendFromHost({ type: 'cms-open-delete-page' })
+		expect(deletePageState.value.isOpen).toBe(true)
+		expect(deletePageState.value.targetPage?.pathname).toBe(window.location.pathname)
+	} finally {
+		await closeDialogs()
+	}
+})
+
+test('the host opens the SEO editor only on a page with SEO data', async () => {
+	try {
+		await sendFromHost({ type: 'cms-open-seo' })
+		expect(seoEditorState.value.isOpen).toBe(false)
+		expect(lastState?.hasSeo).toBe(false)
+		await act(() => setManifest({ ...MANIFEST, seo: {} } as CmsManifest))
+		expect(lastState?.hasSeo).toBe(true)
+		await sendFromHost({ type: 'cms-open-seo' })
+		expect(seoEditorState.value.isOpen).toBe(true)
+	} finally {
+		await closeDialogs()
+		await act(() => setManifest(MANIFEST))
+	}
+})
+
+test('the host cannot open a dialog while saving, over an open panel, from an unlisted origin, or without editing', async () => {
+	const tryAll = async (origin?: string) => {
+		await sendFromHost({ type: 'cms-open-create-page' }, origin)
+		await sendFromHost({ type: 'cms-open-delete-page' }, origin)
+		expect(createPageState.value.isOpen).toBe(false)
+		expect(deletePageState.value.isOpen).toBe(false)
+	}
+	try {
+		await act(() => {
+			isSaving.value = true
+		})
+		await tryAll()
+		await act(() => {
+			isSaving.value = false
+			isBgImageOverlayOpen.value = true
+		})
+		await tryAll()
+		await act(() => {
+			isBgImageOverlayOpen.value = false
+		})
+		await tryAll('https://framer.example')
+		await act(() => setFeatures({ inlineEditing: false }))
+		expect(lastState?.canCreatePage).toBe(false)
+		expect(lastState?.canDeletePage).toBe(false)
+		await tryAll()
+	} finally {
+		await act(() => {
+			isSaving.value = false
+			isBgImageOverlayOpen.value = false
+			setFeatures({ inlineEditing: true })
+		})
+		await closeDialogs()
+	}
+	expect(lastState?.canCreatePage).toBe(true)
+	expect(lastState?.canDeletePage).toBe(true)
+})
+
+test('the host shows and hides the outlines, and the state reports the setting', async () => {
+	try {
+		await act(() => setShowEditableHighlights(false))
+		await sendFromHost({ type: 'cms-set-highlights', visible: true })
+		expect(settings.value.showEditableHighlights).toBe(true)
+		expect(lastState?.highlightsVisible).toBe(true)
+		await sendFromHost({ type: 'cms-set-highlights', visible: 'no' })
+		expect(settings.value.showEditableHighlights).toBe(true)
+		await sendFromHost({ type: 'cms-set-highlights', visible: false })
+		expect(settings.value.showEditableHighlights).toBe(false)
+		expect(lastState?.highlightsVisible).toBe(false)
+	} finally {
+		await act(() => setShowEditableHighlights(false))
 	}
 })

@@ -17,7 +17,7 @@ import type {
 import type { ComponentInstance } from '../types.ts'
 
 /** What this editor takes from a host, sent in `cms-hello` and `cms-ready`. */
-export const HOST_CAPABILITIES: readonly CmsCapability[] = ['host-controls', 'theme']
+export const HOST_CAPABILITIES: readonly CmsCapability[] = ['host-controls', 'theme', 'host-actions']
 
 /**
  * The origins a host may embed the editor from, as exact origins (`https://dashboard.example`).
@@ -202,6 +202,10 @@ export function buildEditorState(opts: {
 	canUndo: boolean
 	canRedo: boolean
 	isSelecting?: boolean
+	highlightsVisible?: boolean
+	canCreatePage?: boolean
+	canDeletePage?: boolean
+	hasSeo?: boolean
 }): CmsEditorState {
 	return {
 		isEditing: opts.isEditing,
@@ -210,6 +214,10 @@ export function buildEditorState(opts: {
 		canUndo: opts.canUndo,
 		canRedo: opts.canRedo,
 		isSelecting: opts.isSelecting ?? false,
+		highlightsVisible: opts.highlightsVisible ?? false,
+		canCreatePage: opts.canCreatePage ?? false,
+		canDeletePage: opts.canDeletePage ?? false,
+		hasSeo: opts.hasSeo ?? false,
 	}
 }
 
