@@ -1,4 +1,5 @@
 import type { CreatePageRequest, DeletePageRequest, DuplicatePageRequest, LayoutInfo, PageOperationResponse } from '@nuasite/cms-types'
+import path from 'node:path'
 import type { CmsFileSystem } from '../fs/types.ts'
 import { escapeHtml, slugify } from '../shared.ts'
 
@@ -27,7 +28,7 @@ export async function createPage(deps: PageOpsDeps, request: CreatePageRequest):
 		return { success: false, error: `Page already exists: ${existing}` }
 	}
 
-	const layoutImport = await resolveLayoutImport(deps, request.layoutPath)
+	const layoutImport = await resolveLayoutImport(deps, filePath, request.layoutPath)
 	const content = generatePageContent(title, layoutImport)
 
 	try {
@@ -69,6 +70,8 @@ export async function duplicatePage(deps: PageOpsDeps, request: DuplicatePageReq
 	if (existing) {
 		return { success: false, error: `Page already exists: ${existing}` }
 	}
+
+	content = rebaseRelativeImports(content, sourceFile, newFilePath)
 
 	try {
 		await deps.fs.writeFile(newFilePath, content)
@@ -138,12 +141,17 @@ async function findPageFile(deps: PageOpsDeps, pagePath: string): Promise<string
 	return null
 }
 
-async function resolveLayoutImport(deps: PageOpsDeps, layoutPath?: string | null): Promise<{ importPath: string; componentName: string } | null> {
+/** The layout import for a new page at `pageFile`, relative to its folder: a page at `src/pages/blog/news.astro` imports `../../layouts/…`. */
+async function resolveLayoutImport(
+	deps: PageOpsDeps,
+	pageFile: string,
+	layoutPath?: string | null,
+): Promise<{ importPath: string; componentName: string } | null> {
 	// `null` asks for no layout; only a left-out layout falls back to the site's first one.
 	if (layoutPath === null) return null
 	if (layoutPath) {
 		const name = layoutPath.replace(/^.*\//, '').replace(/\.astro$/, '')
-		const importPath = `../${layoutPath.replace(/^src\//, '')}`
+		const importPath = importSpecifier(pageFile, `src/${layoutPath.replace(/^src\//, '')}`)
 		return { importPath, componentName: pascalCase(name) }
 	}
 
@@ -151,8 +159,35 @@ async function resolveLayoutImport(deps: PageOpsDeps, layoutPath?: string | null
 	if (layouts.length === 0) return null
 
 	const layout = layouts[0]!
-	const importPath = `../${layout.path.replace(/^src\//, '')}`
-	return { importPath, componentName: pascalCase(layout.name) }
+	return { importPath: importSpecifier(pageFile, layout.path), componentName: pascalCase(layout.name) }
+}
+
+/** A relative import specifier for the project file `target` (`src/layouts/Base.astro`) as written in the file `fromFile`. */
+function importSpecifier(fromFile: string, target: string): string {
+	const relative = path.posix.relative(path.posix.dirname(fromFile), target)
+	return relative.startsWith('../') ? relative : `./${relative}`
+}
+
+/** `from '…'`, `import '…'` and `import('…')` with a specifier starting `./` or `../`. */
+const RELATIVE_IMPORT = /(\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.\.?\/[^'"\n]+)\2/g
+
+/**
+ * A copied page keeps its relative imports pointing at the same files when it lands in another folder
+ * (`about.astro` copied to `blog/about.astro`, or back). Only the frontmatter is rebased: a relative import
+ * in a `<script>` block or an MDX body is left as written.
+ */
+function rebaseRelativeImports(content: string, fromFile: string, toFile: string): string {
+	const fromDir = path.posix.dirname(fromFile)
+	if (fromDir === path.posix.dirname(toFile)) return content
+
+	const frontmatter = /^\s*---\r?\n[\s\S]*?\r?\n---/.exec(content)
+	if (!frontmatter) return content
+
+	const rebased = frontmatter[0].replace(RELATIVE_IMPORT, (_match, lead: string, quote: string, specifier: string) => {
+		const target = path.posix.join(fromDir, specifier)
+		return `${lead}${quote}${importSpecifier(toFile, target)}${quote}`
+	})
+	return rebased + content.slice(frontmatter[0].length)
 }
 
 function pascalCase(name: string): string {
