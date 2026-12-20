@@ -187,7 +187,8 @@ async function runPageOperation(msg: CmsInboundMessage, action: PageAction, requ
 	if (msg.type === 'cms-create-page') {
 		if (!isText(msg.title, 300) || !msg.title.trim()) return pageFailure(action, requestId, 'invalid', 'title is required')
 		if (msg.slug !== undefined && !isText(msg.slug, 300)) return pageFailure(action, requestId, 'invalid', 'slug must be a string')
-		if (msg.layoutPath !== undefined) {
+		// `null` is an explicit "no layout"; a path must be one the site lists.
+		if (msg.layoutPath !== undefined && msg.layoutPath !== null) {
 			if (!isLayoutPath(msg.layoutPath)) return pageFailure(action, requestId, 'invalid', 'unknown layout')
 			// A missing layout would make a page that fails to render, and a 500 counts as ready below.
 			const { layouts } = await getLayoutsOrThrow(config)

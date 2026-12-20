@@ -574,7 +574,8 @@ export const EDITING_MODES: readonly EditingMode[] = ['auto', 'mixed', 'explicit
 export interface CreatePageRequest {
 	title: string
 	slug: string
-	layoutPath?: string
+	/** A layout under `src/layouts`; `null` for a page with no layout; left out, the site's first layout. */
+	layoutPath?: string | null
 }
 
 export interface DuplicatePageRequest {

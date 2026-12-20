@@ -138,7 +138,9 @@ async function findPageFile(deps: PageOpsDeps, pagePath: string): Promise<string
 	return null
 }
 
-async function resolveLayoutImport(deps: PageOpsDeps, layoutPath?: string): Promise<{ importPath: string; componentName: string } | null> {
+async function resolveLayoutImport(deps: PageOpsDeps, layoutPath?: string | null): Promise<{ importPath: string; componentName: string } | null> {
+	// `null` asks for no layout; only a left-out layout falls back to the site's first one.
+	if (layoutPath === null) return null
 	if (layoutPath) {
 		const name = layoutPath.replace(/^.*\//, '').replace(/\.astro$/, '')
 		const importPath = `../${layoutPath.replace(/^src\//, '')}`

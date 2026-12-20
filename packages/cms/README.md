@@ -701,7 +701,7 @@ A delete and an SEO change carry the `pathname` of the page the user saw (`cms-r
 
 - `{ type: 'cms-get-layouts' }` → `{ type: 'cms-layouts', layouts: [{ name, path }] }`.
 - `{ type: 'cms-check-slug', slug }` → `{ type: 'cms-slug-checked', slug, normalized, exists }`: the address the page would get, and whether a page has it.
-- `{ type: 'cms-create-page', title, slug?, layoutPath? }` creates a page under `src/pages`. `slug` may be nested (`blog/news`); the server normalizes it and derives it from `title` when left out. `layoutPath` is one of `cms-layouts`; without it the page gets the site's first layout, or none. The answer comes once the new page responds.
+- `{ type: 'cms-create-page', title, slug?, layoutPath? }` creates a page under `src/pages`. `slug` may be nested (`blog/news`); the server normalizes it and derives it from `title` when left out. `layoutPath` is one of `cms-layouts`, or `null` for a page with no layout; left out, the page gets the site's first layout (none when the site has none). The answer comes once the new page responds.
 - `{ type: 'cms-duplicate-page', slug, title?, source?, createRedirect? }` copies `source`, the pathname of one of the site's pages (`cms-ready`'s `pages`). Send it: without it the copy is of whatever page the frame shows when the request arrives.
 - `{ type: 'cms-delete-page', pathname, redirectTo? }` deletes the page in the frame, never another one. With `redirectTo`, a path on the site, a redirect to it is added.
 - All three answer `{ type: 'cms-page-result', action: 'create' | 'duplicate' | 'delete', success, url?, code?, error? }`. `url` is the new page, or after a delete `redirectTo` or `/`.

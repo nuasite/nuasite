@@ -225,6 +225,16 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
+	// The fixture has a layout, so only an explicit null leaves it out.
+	test('createPage with layoutPath null writes a page with no layout', async () => {
+		const { core, root } = await freshCore()
+		const res = await core.createPage({ title: 'Plain', slug: 'plain', layoutPath: null })
+		expect(res).toEqual({ success: true, filePath: 'src/pages/plain.astro', slug: 'plain', url: '/plain' })
+		const content = await readFile(root, 'src/pages/plain.astro')
+		expect(content).not.toContain('import')
+		expect(content).toContain('<title>Plain</title>')
+	})
+
 	// ---- duplicatePage ----
 	test('duplicatePage copies the source page and rewrites the title (golden output)', async () => {
 		const { core, root } = await freshCore()

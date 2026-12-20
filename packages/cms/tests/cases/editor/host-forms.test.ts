@@ -128,6 +128,13 @@ test('a taken address comes back as exists, a malformed request as invalid, with
 	expect(calls).toEqual([])
 })
 
+test('layoutPath null asks the server for a page with no layout', async () => {
+	answers['/page/create'] = { body: { success: true, url: '/plain', slug: 'plain' } }
+	expect(await send({ type: 'cms-create-page', title: 'Plain', layoutPath: null })).toMatchObject({ success: true, url: '/plain' })
+	expect(posts()[0]?.body).toEqual({ title: 'Plain', slug: '', layoutPath: null })
+	expect(calls.some(call => call.path.endsWith('/page/layouts'))).toBe(false)
+})
+
 test('a layout the site does not list is refused, so no page imports a missing file', async () => {
 	answers['/page/layouts'] = { body: { layouts: [{ name: 'Base', path: 'src/layouts/Base.astro' }] } }
 	expect(await send({ type: 'cms-create-page', title: 'X', layoutPath: 'src/layouts/Missing.astro' })).toMatchObject({

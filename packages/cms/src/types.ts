@@ -454,14 +454,15 @@ export interface CmsSlugCheckedMessage {
 /**
  * Message sent from parent to create a page under `src/pages`. `slug` may be nested (`blog/news`);
  * the server normalizes it (lower case, no diacritics, no leading slash) and derives it from `title`
- * when left out. `layoutPath` is one of `cms-layouts`; without it the page gets the first layout,
- * or none when the site has none. Answered by `cms-page-result` once the new page responds.
+ * when left out. `layoutPath` is one of `cms-layouts`, or `null` for a page with no layout; left
+ * out, the page gets the site's first layout (none when the site has none). Answered by
+ * `cms-page-result` once the new page responds.
  */
 export interface CmsCreatePageMessage {
 	type: 'cms-create-page'
 	title: string
 	slug?: string
-	layoutPath?: string
+	layoutPath?: string | null
 	requestId?: string
 }
 
