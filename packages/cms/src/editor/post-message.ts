@@ -42,9 +42,25 @@ export function resolveHostOrigins(origins: readonly unknown[] | undefined, self
 	return [...resolved]
 }
 
+/**
+ * Host origins named on the editor script's own URL: `cms-editor.js?hostOrigins=https%3A%2F%2Fa.example,self`.
+ * A platform that serves the editor to sites (`NUA_CMS_EDITOR_SRC`) sets them there, so they reach
+ * the editor whatever version of the integration the site runs, which may predate `hostOrigins`.
+ * The URL is in the site's own page, so a page that frames the site cannot change it.
+ */
+export function scriptHostOrigins(scriptUrl: string): string[] {
+	try {
+		const list = new URL(scriptUrl).searchParams.get('hostOrigins')
+		return list?.split(',').map(origin => origin.trim()).filter(origin => origin !== '') ?? []
+	} catch {
+		return []
+	}
+}
+
 function hostOrigins(): string[] {
 	if (typeof window === 'undefined' || window.parent === window) return []
-	return resolveHostOrigins(window.NuaCmsConfig?.hostOrigins, window.location.origin)
+	const configured = window.NuaCmsConfig?.hostOrigins ?? []
+	return resolveHostOrigins([...configured, ...scriptHostOrigins(import.meta.url)], window.location.origin)
 }
 
 /**

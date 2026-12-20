@@ -61,7 +61,8 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 		 * (a hosting dashboard: `['https://dashboard.example']`; `'self'` for the site's own origin).
 		 * Without it the editor takes no message from a parent window and sends none, so the host API
 		 * is off. Defaults to the comma-separated `NUA_CMS_HOST_ORIGINS` environment variable, so a
-		 * platform that runs the site's dev server can set it without touching the site's config.
+		 * platform that runs the site's dev server can set it without touching the site's config. The
+		 * editor also takes the origins listed on its own script URL (`?hostOrigins=`).
 		 */
 		hostOrigins?: string[]
 		listStyles?: Array<{ label: string; class: string }>
