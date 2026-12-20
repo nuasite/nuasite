@@ -341,6 +341,11 @@ export interface CmsEditorState {
 	canDeletePage: boolean
 	/** Whether `cms-open-seo` opens the SEO editor: inline editing, and the page has SEO data. */
 	hasSeo: boolean
+	/**
+	 * Whether a dialog, editor or side panel of the editor is open in the page. The `cms-open-*`
+	 * messages are ignored until it closes, so a host disables its menu meanwhile.
+	 */
+	isDialogOpen: boolean
 }
 
 /** Message sent when editor state changes (dirty counts, deployment, editing mode, undo/redo) */
@@ -510,7 +515,7 @@ export interface CmsSetThemeMessage {
  * Message sent from parent to open one of the editor's dialogs, as the toolbar's menu does: New Page,
  * Delete Page (for the page in the frame) or the SEO editor. Ignored where `cms-state-changed` says
  * the action is not available (`canCreatePage`, `canDeletePage`, `hasSeo`), while a save runs, and
- * while another editor or panel is open.
+ * while a dialog, editor or panel is open (`isDialogOpen`).
  */
 export interface CmsOpenDialogMessage {
 	type: 'cms-open-create-page' | 'cms-open-delete-page' | 'cms-open-seo'

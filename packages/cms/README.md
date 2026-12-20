@@ -599,6 +599,7 @@ Sent whenever editor state changes (editing mode, dirty counts, deployment, undo
 | `state.canCreatePage`             | `boolean`                      | Whether New Page is offered       |
 | `state.canDeletePage`             | `boolean`                      | Whether Delete Page is offered    |
 | `state.hasSeo`                    | `boolean`                      | Whether the SEO editor is offered |
+| `state.isDialogOpen`              | `boolean`                      | Whether a dialog or panel is open |
 
 ### `cms-page-navigated`
 
@@ -684,9 +685,9 @@ An editor that takes them lists `host-controls` in `cms-ready`'s `data.capabilit
 
 The rest of the toolbar, for a host with its own menu. An editor that takes them lists `host-actions` in `data.capabilities`. The editor opens its own dialogs, styled by the host's theme.
 
-- `{ type: 'cms-open-create-page' }` opens New Page, `{ type: 'cms-open-delete-page' }` Delete Page for the page in the frame, `{ type: 'cms-open-seo' }` the SEO editor. Each is ignored where `cms-state-changed` says the page does not offer it (`canCreatePage`, `canDeletePage`, `hasSeo`), while a save runs, and while another editor or panel is open.
+- `{ type: 'cms-open-create-page' }` opens New Page, `{ type: 'cms-open-delete-page' }` Delete Page for the page in the frame, `{ type: 'cms-open-seo' }` the SEO editor. Each is ignored where `cms-state-changed` says the page does not offer it (`canCreatePage`, `canDeletePage`, `hasSeo`), while a save runs, and while one of the editor's dialogs, editors or panels is open (`isDialogOpen`; opening a dialog again would reset its form). `cms-open-redirects` follows the same rule.
 - `{ type: 'cms-set-highlights', visible: true }` shows the outlines of editable elements, `visible: false` hides them; kept in the editor's settings and reported as `highlightsVisible`. Outlines are drawn only in edit mode.
-- `{ type: 'cms-next-change' }` scrolls to the next unsaved change; nothing happens without one.
+- `{ type: 'cms-next-change' }` scrolls to the next unsaved change; nothing happens without one, during a save or while comparing with the original.
 
 While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives.
 

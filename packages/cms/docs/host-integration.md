@@ -54,8 +54,8 @@ From the editor to the host:
 - `cms-ready` (when the manifest loads): page path and title, the site's pages, collections, SEO,
   and the same `capabilities`.
 - `cms-state-changed`: edit mode on or off, pending edits by kind and in total, undo and redo
-  availability, whether Select Element is on, the outlines setting, and which of New Page, Delete
-  Page and SEO this page offers.
+  availability, whether Select Element is on, the outlines setting, which of New Page, Delete
+  Page and SEO this page offers, and whether a dialog or panel of the editor is open.
 - `cms-page-navigated`, `cms-element-selected`, `cms-element-deselected`, `cms-open-entry`.
 - `cms-save-result`, the answer to `cms-save`: success, how many edits were written, the server's
   reasons for each refused edit.
@@ -75,7 +75,8 @@ From the host to the editor:
 - `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights { visible }`,
   `cms-next-change` (`host-actions`): the rest of the toolbar. The editor opens its own dialogs,
   styled by the host's theme, and only where `cms-state-changed` says the page offers them; not
-  while a save runs or over an open editor.
+  while a save runs, and not while one of its dialogs, editors or panels is open (`isDialogOpen`),
+  so the host disables its menu meanwhile.
 
 ## Theming
 

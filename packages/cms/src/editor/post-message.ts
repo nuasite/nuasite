@@ -206,6 +206,7 @@ export function buildEditorState(opts: {
 	canCreatePage?: boolean
 	canDeletePage?: boolean
 	hasSeo?: boolean
+	isDialogOpen?: boolean
 }): CmsEditorState {
 	return {
 		isEditing: opts.isEditing,
@@ -218,6 +219,7 @@ export function buildEditorState(opts: {
 		canCreatePage: opts.canCreatePage ?? false,
 		canDeletePage: opts.canDeletePage ?? false,
 		hasSeo: opts.hasSeo ?? false,
+		isDialogOpen: opts.isDialogOpen ?? false,
 	}
 }
 

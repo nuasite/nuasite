@@ -242,6 +242,7 @@ const CmsUI = () => {
 	const canCreatePage = signals.canCreatePage.value
 	const canDeletePage = signals.canDeletePage.value
 	const hasSeo = signals.hasSeoEditor.value
+	const isDialogOpen = signals.isEditorOverlayOpen.value
 	const prevStateRef = useRef<string>('')
 	useEffect(() => {
 		const state = buildEditorState({
@@ -262,6 +263,7 @@ const CmsUI = () => {
 			canCreatePage,
 			canDeletePage,
 			hasSeo,
+			isDialogOpen,
 		})
 
 		const key = JSON.stringify(state)
@@ -303,13 +305,14 @@ const CmsUI = () => {
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
 			} else if (msg.type === 'cms-open-redirects') {
-				// As from the toolbar: not without editing, and not over an open editor, whose unsaved
-				// work the modal would cover.
-				if (signals.isInlineEditingEnabled.value && !signals.isEditorPanelOpen.value) signals.openRedirectsManager()
+				// As from the toolbar: not without editing, and not over an open editor, panel or dialog,
+				// whose unsaved work the modal would cover or reset.
+				if (signals.isInlineEditingEnabled.value && !signals.isEditorOverlayOpen.value) signals.openRedirectsManager()
 			} else if (msg.type === 'cms-open-create-page' || msg.type === 'cms-open-delete-page' || msg.type === 'cms-open-seo') {
 				// Only what the toolbar's menu would offer here (the flags in `cms-state-changed`), not
-				// over an open editor, and not while a save writes the page a dialog would change.
-				if (signals.isEditorPanelOpen.value || signals.isSaving.value) return
+				// over an open editor, panel or dialog (opening one again would reset its form, or a
+				// running delete), and not while a save writes the page a dialog would change.
+				if (signals.isEditorOverlayOpen.value || signals.isSaving.value) return
 				if (msg.type === 'cms-open-create-page') {
 					if (signals.canCreatePage.value) signals.setCreatePageOpen(true)
 				} else if (msg.type === 'cms-open-delete-page') {
@@ -322,7 +325,8 @@ const CmsUI = () => {
 				signals.setShowEditableHighlights(msg.visible)
 				saveSettingsToStorage(signals.settings.value)
 			} else if (msg.type === 'cms-next-change') {
-				signals.navigateToNextChange()
+				// As the toolbar's arrow, which is not shown during a save or while comparing.
+				if (!signals.isSaving.value && !signals.showingOriginal.value) signals.navigateToNextChange()
 			}
 		}
 

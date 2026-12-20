@@ -390,6 +390,40 @@ test('the host cannot open a dialog while saving, over an open panel, from an un
 	expect(lastState?.canDeletePage).toBe(true)
 })
 
+test('a dialog already open is neither reset nor covered by another one from the host', async () => {
+	// The New Page form loads the site's layouts.
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = Object.assign(async () => Response.json({ layouts: [] }), { preconnect: () => {} })
+	try {
+		// A delete under way, with the redirect the user typed.
+		await act(() => {
+			deletePageState.value = { isOpen: true, isDeleting: true, targetPage: { pathname: '/' }, redirectTo: '/news', createRedirect: true }
+		})
+		expect(lastState?.isDialogOpen).toBe(true)
+		await sendFromHost({ type: 'cms-open-delete-page' })
+		await sendFromHost({ type: 'cms-open-create-page' })
+		await openRedirectsFromHost()
+		expect(deletePageState.value.isDeleting).toBe(true)
+		expect(deletePageState.value.redirectTo).toBe('/news')
+		expect(createPageState.value.isOpen).toBe(false)
+		expect(isRedirectsManagerOpen.value).toBe(false)
+		await closeDialogs()
+
+		// A half-filled New Page form stays as it is.
+		await act(() => {
+			createPageState.value = { isOpen: true, isCreating: false, selectedCollection: null, mode: 'new' }
+		})
+		await sendFromHost({ type: 'cms-open-create-page' })
+		await sendFromHost({ type: 'cms-open-seo' })
+		expect(createPageState.value.mode).toBe('new')
+		expect(seoEditorState.value.isOpen).toBe(false)
+	} finally {
+		await closeDialogs()
+		globalThis.fetch = originalFetch
+	}
+	expect(lastState?.isDialogOpen).toBe(false)
+})
+
 test('the host shows and hides the outlines, and the state reports the setting', async () => {
 	try {
 		await act(() => setShowEditableHighlights(false))

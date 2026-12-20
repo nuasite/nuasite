@@ -235,9 +235,11 @@
 				$('actions').hidden = !hostActions
 				$('next-change').hidden = !hostActions || !hasChanges
 				if (!state) return
-				$('create-page').disabled = !state.canCreatePage || saving
-				$('delete-page').disabled = !state.canDeletePage || saving
-				$('seo').disabled = !state.hasSeo || saving
+				// The editor ignores these while a save runs or one of its dialogs is open.
+				const busy = saving || state.isDialogOpen
+				$('create-page').disabled = !state.canCreatePage || busy
+				$('delete-page').disabled = !state.canDeletePage || busy
+				$('seo').disabled = !state.hasSeo || busy
 				$('highlights').checked = state.highlightsVisible
 			}
 

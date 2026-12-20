@@ -630,6 +630,19 @@ export const isEditorPanelOpen = computed(() =>
 	|| isBgImageOverlayOpen.value
 )
 
+/**
+ * Whether one of the editor's modal dialogs is open. In the page its backdrop keeps the toolbar out
+ * of reach, but a host's menu sits outside the frame: opening a dialog again would reset its form
+ * (and a running delete), and opening another would stack it on top.
+ */
+export const isEditorDialogOpen = computed(() =>
+	isCreatePageOpen.value || isDeletePageOpen.value || isSeoEditorOpen.value || isRedirectsManagerOpen.value
+	|| isCollectionsBrowserOpen.value || isMediaLibraryOpen.value || isConfirmDialogOpen.value
+)
+
+/** Whether the host's actions are refused now: an editor, panel or dialog is open over the page. */
+export const isEditorOverlayOpen = computed(() => isEditorPanelOpen.value || isEditorDialogOpen.value)
+
 // ============================================================================
 // Toast State
 // ============================================================================
