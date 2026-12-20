@@ -17,6 +17,24 @@ machine or container passes `--host 0.0.0.0` and keeps it behind its own access
 control. Releases before `--host` existed listen on all interfaces and ignore the flag,
 so passing it is safe on any version.
 
+Two more rules keep a web page in the user's own browser out:
+
+- While it listens on a loopback address, a request must name a loopback host
+  (`localhost`, `127.0.0.1` or `[::1]`, any port). A page that reaches `127.0.0.1`
+  through DNS rebinding names its own domain and gets `403`. With any other `--host`
+  this check is off: a proxy in front names whatever host it is reached by.
+- A write (any method but `GET`, `HEAD`, `OPTIONS`) that carries an `Origin` header gets
+  `403` unless that origin is the server's own or listed in `--allowed-origins a,b` or
+  `CMS_ALLOWED_ORIGINS=a,b`. That includes the multipart media upload, which a form on
+  any site can post without a CORS preflight. A request without `Origin` (a server-side
+  caller) is not affected.
+
+A proxy that forwards a browser's request headers (and so its `Origin`) must list the
+origin of the app the browser is on, e.g. `--allowed-origins https://app.example.com`.
+
+These rules belong to the CLI. `createServer` is unchanged; a host that embeds it can wrap
+its `fetch` with the exported `guardRequests`.
+
 `127.0.0.1` is IPv4 only. Connect to `127.0.0.1`, not `localhost`: a client that
 resolves `localhost` to `::1` first will not reach it. To listen on IPv6 loopback,
 pass `--host ::1` (or `--host '[::1]'`).

@@ -20,6 +20,7 @@ export type ErrorCode =
 	| 'io_error'
 	| 'unsupported'
 	| 'unauthorized'
+	| 'forbidden'
 
 /** JSON body returned for every non-2xx response that is not a conflict. */
 export interface ApiError {
@@ -37,6 +38,7 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
 	io_error: 500,
 	unsupported: 501,
 	unauthorized: 401,
+	forbidden: 403,
 }
 
 /**

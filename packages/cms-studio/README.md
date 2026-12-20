@@ -22,20 +22,26 @@ Because the UI, the API and the project's `public/` assets share one origin,
 ## Usage
 
 ```
-cms-studio [--root <dir>] [--port <port>] [--host <address>] [--content-dir <dir>] [--components-dir <a,b>]
+cms-studio [--root <dir>] [--port <port>] [--host <address>] [--allowed-origins <a,b>] [--content-dir <dir>] [--components-dir <a,b>]
 ```
 
-| Flag               | Default          | Meaning                                                        |
-| ------------------ | ---------------- | -------------------------------------------------------------- |
-| `--root`           | `cwd`            | Project root (the site being edited).                          |
-| `--port`           | `4400`           | Listen port (`PORT` env also honoured).                        |
-| `--host`           | `127.0.0.1`      | Listen address. `0.0.0.0` opens it to the network (see below). |
-| `--content-dir`    | `src/content`    | Content collections directory, relative to root.               |
-| `--components-dir` | `src/components` | Comma-separated component dirs (MDX resolution).               |
+| Flag                | Default          | Meaning                                                                 |
+| ------------------- | ---------------- | ----------------------------------------------------------------------- |
+| `--root`            | `cwd`            | Project root (the site being edited).                                   |
+| `--port`            | `4400`           | Listen port (`PORT` env also honoured).                                 |
+| `--host`            | `127.0.0.1`      | Listen address. `0.0.0.0` opens it to the network (see below).          |
+| `--allowed-origins` | none             | Other origins that may write (`CMS_ALLOWED_ORIGINS` env also honoured). |
+| `--content-dir`     | `src/content`    | Content collections directory, relative to root.                        |
+| `--components-dir`  | `src/components` | Comma-separated component dirs (MDX resolution).                        |
 
 The API has no authentication and writes the project's files, so studio answers
 this machine only by default. Open it to the network (`--host 0.0.0.0`) only behind
 access control of your own.
+
+A web page in your own browser is kept out too: on a loopback address studio only
+answers a request that names `localhost`, `127.0.0.1` or `[::1]` (no DNS rebinding),
+and refuses a write from a page on another origin unless `--allowed-origins` lists it.
+The admin UI is served from studio's own origin, so it needs nothing.
 
 ## Media
 
