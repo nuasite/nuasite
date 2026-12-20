@@ -228,6 +228,10 @@
 			let saving = false
 			// The rest of the toolbar (`host-actions`), shown only for an editor that takes it.
 			let hostActions = false
+			// The host's own page and SEO forms (`host-pages`, `host-seo`); without them it opens the editor's dialogs.
+			let hostPages = false
+			let hostSeo = false
+			let seo = null
 			let state = null
 			const updateButtons = () => {
 				$('save').disabled = !hasChanges || saving
@@ -255,6 +259,9 @@
 					hasChanges = false
 					saving = false
 					hostActions = capabilities.includes('host-actions')
+					hostPages = capabilities.includes('host-pages')
+					hostSeo = capabilities.includes('host-seo')
+					seo = null
 					state = null
 					updateButtons()
 					$('state').textContent = ''
@@ -263,6 +270,7 @@
 					if (capabilities.includes('theme')) send({ type: 'cms-set-theme', preset: 'neutral' })
 				} else if (message?.type === 'cms-ready') {
 					pages = message.data.pages ?? pages
+					seo = message.data.seo ?? null
 					renderPages(pages, message.data.pathname)
 				} else if (message?.type === 'cms-page-navigated') {
 					renderPages(pages, message.page.pathname)
@@ -278,6 +286,13 @@
 					saving = false
 					updateButtons()
 					$('state').textContent = message.success ? `Saved ${message.updated}` : `Not saved: ${(message.errors ?? []).join('; ')}`
+				} else if (message?.type === 'cms-page-result') {
+					// The editor does not navigate: the host takes the frame to the new page, or away from a deleted one.
+					if (message.success) frame.src = message.url
+					else alert(message.code === 'exists' ? 'A page with that address already exists.' : `Not done: ${message.error ?? message.code}`)
+				} else if (message?.type === 'cms-seo-result') {
+					if (message.success) seo = message.seo ?? seo
+					$('state').textContent = message.success ? 'SEO saved' : `SEO not saved: ${(message.errors ?? [message.code]).join('; ')}`
 				}
 			})
 
@@ -294,10 +309,23 @@
 				// The editor does not ask for a host: discarding cannot be undone, so the host asks.
 				if (confirm('Discard every unsaved change on this page?')) send({ type: 'cms-discard' })
 			})
-			// The editor opens its own dialogs for these, in the host's theme; Delete Page asks first.
-			$('create-page').addEventListener('click', () => send({ type: 'cms-open-create-page' }))
-			$('delete-page').addEventListener('click', () => send({ type: 'cms-open-delete-page' }))
-			$('seo').addEventListener('click', () => send({ type: 'cms-open-seo' }))
+			// With `host-pages` and `host-seo` the host asks for the values itself (a real host draws a form;
+			// this example uses the browser's prompts) and the editor does the work. Without them, the editor
+			// opens its own dialogs, in the host's theme.
+			$('create-page').addEventListener('click', () => {
+				if (!hostPages) return send({ type: 'cms-open-create-page' })
+				const title = prompt('Title of the new page')
+				if (title?.trim()) send({ type: 'cms-create-page', title })
+			})
+			$('delete-page').addEventListener('click', () => {
+				if (!hostPages) return send({ type: 'cms-open-delete-page' })
+				if (confirm('Delete this page? Its file is removed from the site.')) send({ type: 'cms-delete-page' })
+			})
+			$('seo').addEventListener('click', () => {
+				if (!hostSeo || !seo?.title?.id) return send({ type: 'cms-open-seo' })
+				const title = prompt('Page title (the <title> tag)', seo.title.content)
+				if (title !== null && title !== seo.title.content) send({ type: 'cms-set-seo', changes: [{ id: seo.title.id, value: title }] })
+			})
 			$('highlights').addEventListener('change', (event) => send({ type: 'cms-set-highlights', visible: event.target.checked }))
 			$('next-change').addEventListener('click', () => send({ type: 'cms-next-change' }))
 		</script>
