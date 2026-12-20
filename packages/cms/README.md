@@ -523,7 +523,9 @@ The editor posts only to the listed origins and takes a message only when it com
 ```typescript
 const siteOrigin = new URL(iframe.src).origin
 window.addEventListener('message', (event) => {
-	if (event.source !== iframe.contentWindow || event.origin !== siteOrigin) return
+	if (event.source !== iframe.contentWindow || event.origin !== siteOrigin) {
+		return
+	}
 	const msg = event.data // CmsPostMessage
 	switch (msg.type) {
 		case 'cms-ready': /* ... */

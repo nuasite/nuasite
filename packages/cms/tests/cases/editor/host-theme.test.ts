@@ -40,7 +40,9 @@ describe('sanitizeThemeConfig', () => {
 		expect(sanitizeThemeConfig({ fontFamily: 'Inter"' })).toEqual({})
 		expect(sanitizeThemeConfig({ fontFamily: `"Partner Sans', Inter` })).toEqual({})
 		expect(sanitizeThemeConfig({ fontFamily: 'Inter,\nsans-serif' })).toEqual({})
-		expect(sanitizeThemeConfig({ fontFamily: `'Partner Sans', "Other One", system-ui` })).toEqual({ fontFamily: `'Partner Sans', "Other One", system-ui` })
+		expect(sanitizeThemeConfig({ fontFamily: `'Partner Sans', "Other One", system-ui` })).toEqual({
+			fontFamily: `'Partner Sans', "Other One", system-ui`,
+		})
 	})
 })
 
