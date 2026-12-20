@@ -170,8 +170,8 @@ function importSpecifier(fromFile: string, target: string): string {
 
 /** `from '…'`, `import '…'` and `import('…')` with a specifier starting `./` or `../`. */
 const RELATIVE_IMPORT = /(\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.\.?\/[^'"\n]+)\2/g
-/** `import.meta.glob(` and its first argument: one pattern string or an array of them. */
-const GLOB_CALL = /(\bimport\.meta\.glob\s*(?:<[^()]*>)?\s*\(\s*)(\[[^\]]*\]|(['"`])[^'"`\n]*\3)/g
+/** `import.meta.glob(` and its first argument: one pattern string or an array of them (a `]` inside a quoted pattern, `[a-z]`, does not end it). */
+const GLOB_CALL = /(\bimport\.meta\.glob\s*(?:<[^()]*>)?\s*\(\s*)(\[(?:[^\]'"`]|'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)*\]|(['"`])[^'"`\n]*\3)/g
 /** A relative pattern in a glob argument, `!` (exclude) kept. */
 const GLOB_PATTERN = /(['"`])(!?)(\.\.?\/[^'"`\n]*)\1/g
 /** `new URL('./x', import.meta.url)`. */

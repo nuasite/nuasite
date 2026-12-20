@@ -305,7 +305,7 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 			"import '../../styles/global.css'",
 			"const data = await import('../../data/posts.json')",
 			"const posts = import.meta.glob('../../content/posts/*.md', { eager: true })",
-			"const pages = import.meta.glob(['../*.astro', '!../index.astro'])",
+			"const pages = import.meta.glob(['../[a-z]*.astro', '!../index.astro'])",
 			"const hero = new URL('./hero.png', import.meta.url)",
 			"const remote = 'https://example.com/x.js'",
 			'---',
@@ -342,7 +342,7 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		expected[4] = "import '../styles/global.css'"
 		expected[5] = "const data = await import('../data/posts.json')"
 		expected[6] = "const posts = import.meta.glob('../content/posts/*.md', { eager: true })"
-		expected[7] = "const pages = import.meta.glob(['./*.astro', '!./index.astro'])"
+		expected[7] = "const pages = import.meta.glob(['./[a-z]*.astro', '!./index.astro'])"
 		expected[8] = "const hero = new URL('./blog/hero.png', import.meta.url)"
 		expected[16] = "\timport '../scripts/menu.ts'"
 		expected[17] = "\tconst notes = import.meta.glob('../content/notes/*.md')"
