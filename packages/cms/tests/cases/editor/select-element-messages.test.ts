@@ -107,7 +107,9 @@ test('toolbar: false hides the toolbar only once the host has spoken from a list
 
 	// From another window, or from the parent on an origin not listed: ignored, the toolbar stays.
 	await act(async () => {
-		window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-set-features', features: { toolbar: false } }, origin: 'http://localhost', source: window }))
+		window.dispatchEvent(
+			new MessageEvent('message', { data: { type: 'cms-set-features', features: { toolbar: false } }, origin: 'http://localhost', source: window }),
+		)
 		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: false } }, 'https://framer.example'))
 	})
 	expect(toolbar()).toBeTruthy()
