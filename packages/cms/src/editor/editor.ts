@@ -17,8 +17,8 @@ import {
 	makeElementNonEditable,
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
-import { clearHistory, forgetHistory, isApplyingUndoRedo, recordChange, recordTextChange } from './history.ts'
 import { fetchWithTimeout } from './fetch.ts'
+import { clearHistory, forgetHistory, isApplyingUndoRedo, recordChange, recordTextChange } from './history.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import { postToParent } from './post-message.ts'
 import * as signals from './signals.ts'
@@ -345,7 +345,9 @@ async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Prom
 export type ListItemAction = 'up' | 'down' | 'duplicate' | 'remove'
 
 /** Where a `data-nua-item` element sits: its address, its list's address, its index and the list's length. */
-export function listItemPosition(item: HTMLElement): { address: string; list: HTMLElement; listAddress: string; index: number; count: number } | null {
+export function listItemPosition(
+	item: HTMLElement,
+): { address: string; list: HTMLElement; listAddress: string; index: number; count: number } | null {
 	const address = item.getAttribute('data-nua-item')
 	const list = item.parentElement?.closest<HTMLElement>('[data-nua-list]')
 	const listAddress = list?.getAttribute('data-nua-list')

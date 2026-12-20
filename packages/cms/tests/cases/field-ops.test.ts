@@ -154,12 +154,22 @@ describe('field routes', () => {
 		await writeField('add-item', { address: 'site/site#translations.en.links', value: { label: 'Blog' } }, core, definitions)
 		const { body: loaded } = await readField('site/site#translations.en.links', core, definitions)
 
-		const down = await writeField('move-item', { address: 'site/site#translations.en.links.0', index: 2, baseHash: loaded.sourceHash }, core, definitions)
+		const down = await writeField(
+			'move-item',
+			{ address: 'site/site#translations.en.links.0', index: 2, baseHash: loaded.sourceHash },
+			core,
+			definitions,
+		)
 		expect(down.status).toBe(200)
 		expect((await site()).translations.en.links).toEqual([{ label: 'About' }, { label: 'Blog' }, { label: 'Home' }])
 
 		// The index was read against the file before the move: it may now name another item.
-		const stale = await writeField('move-item', { address: 'site/site#translations.en.links.0', index: 1, baseHash: loaded.sourceHash }, core, definitions)
+		const stale = await writeField(
+			'move-item',
+			{ address: 'site/site#translations.en.links.0', index: 1, baseHash: loaded.sourceHash },
+			core,
+			definitions,
+		)
 		expect(stale.status).toBe(409)
 
 		const up = await writeField('move-item', { address: 'site/site#translations.en.links.2', index: 0 }, core, definitions)

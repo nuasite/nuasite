@@ -32,14 +32,15 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 		}
 		const onOver = (event: MouseEvent) => {
 			if (toolbarRef.current && event.composedPath().includes(toolbarRef.current)) return
-			const next = (event.target as Element | null)?.closest?.<HTMLElement>('[data-nua-item]') ?? null
+			const next = (event.target as Element | null)?.closest<HTMLElement>?.('[data-nua-item]') ?? null
 			setItem(next)
 			setRect(next ? next.getBoundingClientRect() : null)
 		}
-		const onMove = () => setItem(current => {
-			setRect(current ? current.getBoundingClientRect() : null)
-			return current
-		})
+		const onMove = () =>
+			setItem(current => {
+				setRect(current ? current.getBoundingClientRect() : null)
+				return current
+			})
 		document.addEventListener('mouseover', onOver)
 		window.addEventListener('scroll', onMove, true)
 		window.addEventListener('resize', onMove)
