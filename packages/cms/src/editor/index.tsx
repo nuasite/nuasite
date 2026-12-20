@@ -13,6 +13,7 @@ import { DeletePageDialog } from './components/delete-page-dialog.tsx'
 import { EditableHighlights } from './components/editable-highlights.tsx'
 import { ErrorBoundary } from './components/error-boundary.tsx'
 import { ImageOverlay } from './components/image-overlay.tsx'
+import { ListItemToolbar } from './components/list-item-toolbar.tsx'
 import { MarkdownEditorOverlay } from './components/markdown-editor-overlay.tsx'
 import { MediaLibrary } from './components/media-library.tsx'
 import { Outline } from './components/outline.tsx'
@@ -517,6 +518,10 @@ const CmsUI = () => {
 
 			<ErrorBoundary componentName="Selection Highlight">
 				<SelectionHighlight />
+			</ErrorBoundary>
+
+			<ErrorBoundary componentName="ListItemToolbar">
+				<ListItemToolbar visible={isEditing && inlineEditingEnabled} apiBase={config.apiBase} />
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="ImageOverlay">

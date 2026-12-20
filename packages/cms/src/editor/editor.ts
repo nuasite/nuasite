@@ -18,6 +18,7 @@ import {
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, recordChange, recordTextChange } from './history.ts'
+import { fetchWithTimeout } from './fetch.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import { postToParent } from './post-message.ts'
 import * as signals from './signals.ts'
@@ -339,6 +340,67 @@ async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Prom
 			if (hash) fieldBaseHashes.set(key, hash)
 		}),
 	)
+}
+
+export type ListItemAction = 'up' | 'down' | 'duplicate' | 'remove'
+
+/** Where a `data-nua-item` element sits: its address, its list's address, its index and the list's length. */
+export function listItemPosition(item: HTMLElement): { address: string; list: HTMLElement; listAddress: string; index: number; count: number } | null {
+	const address = item.getAttribute('data-nua-item')
+	const list = item.parentElement?.closest<HTMLElement>('[data-nua-list]')
+	const listAddress = list?.getAttribute('data-nua-list')
+	if (!address || !list || !listAddress || !address.startsWith(`${listAddress}.`)) return null
+	const index = Number(address.slice(listAddress.length + 1))
+	if (!Number.isInteger(index) || index < 0) return null
+	const own = new RegExp(`^${listAddress.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+$`)
+	const count = [...list.querySelectorAll('[data-nua-item]')].filter(el => own.test(el.getAttribute('data-nua-item') ?? '')).length
+	return { address, list, listAddress, index, count }
+}
+
+/**
+ * Move, duplicate or remove the list item an element marked with `data-nua-item` shows, through
+ * the field routes. The index is the page's, so the write carries the hash the page was loaded
+ * against: a list changed since is a conflict, never a write to the neighbouring item. The page
+ * reloads when the file changes.
+ */
+export async function runListItemAction(apiBase: string, item: HTMLElement, action: ListItemAction): Promise<{ success: boolean; error?: string }> {
+	const position = listItemPosition(item)
+	if (!position) return { success: false, error: 'Not an item of a marked list' }
+	const { address, list, listAddress, index, count } = position
+	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+	await fieldBaseHashesLoading
+	const key = fieldEntryKey(listAddress)
+	const baseHash = fieldBaseHashes.get(key) ?? await readFieldHash(apiBase, listAddress)
+	if (baseHash === undefined) return { success: false, error: `Could not read ${key}; reload and try again` }
+
+	let route: string
+	let body: Record<string, unknown>
+	if (action === 'up' || action === 'down') {
+		const to = action === 'up' ? index - 1 : index + 1
+		if (to < 0 || to >= count) return { success: false, error: 'The item is already at that end of the list' }
+		route = 'move-item'
+		body = { address, index: to }
+	} else if (action === 'remove') {
+		route = 'remove-item'
+		body = { address }
+	} else {
+		const res = await fetchWithTimeout(`${apiBase}/field?address=${encodeURIComponent(address)}`, { credentials: 'include' })
+		const read: { value?: unknown } = res.ok ? await res.json().catch(() => ({})) : {}
+		if (!res.ok || read.value === undefined) return { success: false, error: `Could not read ${address}` }
+		route = 'add-item'
+		body = { address: listAddress, index: index + 1, value: read.value }
+	}
+
+	const res = await fetchWithTimeout(`${apiBase}/field/${route}`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ ...body, baseHash, fallbackFrom }),
+	})
+	const result: { success?: boolean; error?: string; sourceHash?: string } = await res.json().catch(() => ({}))
+	if (!res.ok || !result.success) return { success: false, error: result.error ?? `Failed (${res.status})` }
+	if (result.sourceHash) fieldBaseHashes.set(key, result.sourceHash)
+	return { success: true }
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */

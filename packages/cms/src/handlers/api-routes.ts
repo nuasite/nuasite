@@ -220,6 +220,7 @@ const routeMap = new Map<string, RouteHandler>([
 	fieldWrite('field/update', 'update'),
 	fieldWrite('field/add-item', 'add-item'),
 	fieldWrite('field/remove-item', 'remove-item'),
+	fieldWrite('field/move-item', 'move-item'),
 
 	// Markdown / entry CRUD — structural, delegated to cms-core
 	custom('GET', 'markdown/content', async ({ url, core, contentDir }) => {
