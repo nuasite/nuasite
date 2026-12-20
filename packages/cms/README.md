@@ -475,7 +475,7 @@ With `{ locale }`, the fields of `translations[locale]` are lifted next to the s
 
 ### Editing Mode
 
-`cmsConfig.editing` decides which elements of a page the inline editor offers:
+`cmsConfig.editing` decides which elements of a page the inline editor offers. For a site set up to edit only what its code marks, step by step, see [Marking editable fields](./docs/editable-fields.md).
 
 ```ts
 nua({ cms: { cmsConfig: { editing: 'mixed' } } })
