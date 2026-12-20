@@ -32,7 +32,8 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 		}
 		const onOver = (event: MouseEvent) => {
 			if (toolbarRef.current && event.composedPath().includes(toolbarRef.current)) return
-			const next = (event.target as Element | null)?.closest<HTMLElement>?.('[data-nua-item]') ?? null
+			const target = event.target
+			const next = target instanceof Element ? target.closest<HTMLElement>('[data-nua-item]') : null
 			setItem(next)
 			setRect(next ? next.getBoundingClientRect() : null)
 		}
