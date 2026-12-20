@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { useCallback, useEffect, useRef } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage, CmsSaveResultMessage } from '../types.ts'
 import { fetchManifest } from './api.ts'
 import { AttributeEditor } from './components/attribute-editor.tsx'
@@ -46,6 +46,9 @@ import {
 	buildReadyMessage,
 	buildSelectedElement,
 	buildStateChangedMessage,
+	hasHost,
+	HOST_CAPABILITIES,
+	isFromHost,
 	postToParent,
 } from './post-message.ts'
 import {
@@ -203,6 +206,14 @@ const CmsUI = () => {
 		}
 	})
 
+	// Say hello to the host at once, before the manifest loads, so it can send its features (and
+	// hide the toolbar) before the toolbar would show. With a host, the toolbar waits for the host's
+	// first `cms-set-features`, or for `cms-ready` from a host that sends its features only then.
+	const [hostSettled, setHostSettled] = useState(() => !hasHost())
+	useEffect(() => {
+		postToParent({ type: 'cms-hello', capabilities: [...HOST_CAPABILITIES] })
+	}, [])
+
 	// Send cms-ready when the manifest first loads, cms-page-navigated when it loads for another page.
 	// A reload for the same page (edit mode, the markdown editor) is no navigation: a host clears
 	// the user's selection on it.
@@ -217,9 +228,11 @@ const CmsUI = () => {
 		const isFirst = announcedPathnameRef.current === null
 		announcedPathnameRef.current = pathname
 		postToParent(isFirst ? buildReadyMessage(loadedManifest, pathname) : buildPageNavigatedMessage(loadedManifest, pathname))
+		setHostSettled(true)
 	}, [loadedManifest])
 
-	// Send cms-state-changed when editor state changes
+	// Send cms-state-changed when editor state changes. Read in render, so a change re-renders.
+	const isSelecting = signals.isSelectMode.value
 	const prevStateRef = useRef<string>('')
 	useEffect(() => {
 		const state = buildEditorState({
@@ -235,6 +248,7 @@ const CmsUI = () => {
 			},
 			canUndo: canUndo.value,
 			canRedo: canRedo.value,
+			isSelecting,
 		})
 
 		const key = JSON.stringify(state)
@@ -261,9 +275,10 @@ const CmsUI = () => {
 		onComponentDeselect: handleBlockEditorClose,
 	})
 
-	// Listen for inbound messages from parent window (when inside an iframe)
+	// Listen for inbound messages from the host: the parent window, on a configured host origin.
 	useEffect(() => {
 		const handleMessage = (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
 			const msg = ev.data as CmsInboundMessage
 			if (!msg || typeof msg.type !== 'string') return
 
@@ -272,6 +287,7 @@ const CmsUI = () => {
 				signals.setSelectModeElement(null)
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
+				setHostSettled(true)
 			} else if (msg.type === 'cms-open-redirects') {
 				// As from the toolbar: not without editing, and not over an open editor, whose unsaved
 				// work the modal would cover (the markdown editor renders above it).
@@ -328,14 +344,20 @@ const CmsUI = () => {
 	}, [updateUI])
 
 	// The toolbar's actions, for a host that shows its own controls (`features.toolbar: false`).
-	// Only the embedding page may drive them: these write and discard edits.
+	// Only the host may drive them (`isFromHost`): these write and discard edits.
 	useEffect(() => {
 		const handleHostControl = async (ev: MessageEvent) => {
-			if (window.parent === window || ev.source !== window.parent) return
+			if (!isFromHost(ev)) return
 			const msg = ev.data as CmsInboundMessage
 			if (!msg || typeof msg.type !== 'string') return
+			// The toolbar hides Save and Discard while a save runs; a host's buttons may not, so a second
+			// save would send the same edits again, and a discard would restore the page under the save.
+			if (signals.isSaving.value && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
+				if (msg.type === 'cms-save') postToParent({ type: 'cms-save-result', success: false, updated: 0, errors: ['busy'] })
+				return
+			}
 			if (msg.type === 'cms-set-editing') {
-				if (msg.editing !== signals.isEditing.value) await handleEditToggle()
+				if (typeof msg.editing === 'boolean' && msg.editing !== signals.isEditing.value) await handleEditToggle()
 			} else if (msg.type === 'cms-save') {
 				postToParent(await handleSave())
 			} else if (msg.type === 'cms-discard') {
@@ -399,6 +421,19 @@ const CmsUI = () => {
 			}
 		}
 	}, [])
+
+	// A host that hides the toolbar offers Select Element itself (`cms-set-select-mode`).
+	useEffect(() => {
+		const handleSelectMode = (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
+			const msg = ev.data as CmsInboundMessage
+			if (msg?.type !== 'cms-set-select-mode' || typeof msg.selecting !== 'boolean') return
+			if (!signals.config.value.features?.selectElement || msg.selecting === signals.isSelectMode.value) return
+			handleSelectElementToggle()
+		}
+		window.addEventListener('message', handleSelectMode)
+		return () => window.removeEventListener('message', handleSelectMode)
+	}, [handleSelectElementToggle])
 
 	// Color toolbar handlers
 	const handleColorToolbarChange = useCallback(
@@ -576,7 +611,8 @@ const CmsUI = () => {
 
 			<ErrorBoundary componentName="Toolbar">
 				{/* A host that shows its own controls (`features.toolbar: false`) drives these by postMessage. */}
-				{signals.config.value.features?.toolbar !== false && (
+				{/* Hidden only with a host that can start edit mode itself; a site on its own always keeps it. */}
+				{(!hasHost() || (hostSettled && signals.config.value.features?.toolbar !== false)) && (
 					<Toolbar
 						callbacks={{
 							onEdit: handleEditToggle,

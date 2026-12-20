@@ -59,6 +59,8 @@ export interface CmsConfig {
 	theme?: CmsThemeConfig
 	themePreset?: CmsThemePreset
 	features?: CmsFeatures
+	/** The origins a host may embed the editor from; without it the editor talks to no host (see `hasHost`). */
+	hostOrigins?: string[]
 	listStyles?: Array<{ label: string; class: string }>
 	/** Open the entry editor's metadata (frontmatter) panel by default instead of collapsed. */
 	openMetadataByDefault?: boolean

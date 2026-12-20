@@ -295,8 +295,9 @@ export interface CmsReadyData {
 	/**
 	 * What this editor takes from a host, so a host can tell it from an older one that ignores the
 	 * messages. `host-controls`: `features.toolbar`, `cms-set-editing`, `cms-save` (answered by
-	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`. `theme`: `cms-set-theme`.
-	 * A host shows its own controls only when the list has `host-controls`.
+	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`, `cms-set-select-mode`, and
+	 * `cms-hello` on start. `theme`: `cms-set-theme`. A host shows its own controls only when the
+	 * list has `host-controls`.
 	 */
 	capabilities?: CmsCapability[]
 }
@@ -325,6 +326,8 @@ export interface CmsEditorState {
 	}
 	canUndo: boolean
 	canRedo: boolean
+	/** Whether Select Element is on (the toolbar's menu item, or `cms-set-select-mode`) */
+	isSelecting: boolean
 }
 
 /** Message sent when editor state changes (dirty counts, deployment, editing mode, undo/redo) */
@@ -369,6 +372,7 @@ export type CmsPostMessage =
 	| CmsPageNavigatedMessage
 	| CmsOpenEntryMessage
 	| CmsSaveResultMessage
+	| CmsHelloMessage
 
 // ============================================================================
 // Feature Flags
@@ -468,6 +472,15 @@ export interface CmsHistoryMessage {
 }
 
 /**
+ * Message sent from parent to enter or leave Select Element, as the toolbar menu's item does.
+ * Ignored unless the `selectElement` feature is on. `cms-state-changed` reports it as `isSelecting`.
+ */
+export interface CmsSetSelectModeMessage {
+	type: 'cms-set-select-mode'
+	selecting: boolean
+}
+
+/**
  * Message sent from parent to restyle the editor's own controls, so they match the host. `preset`
  * names a built-in theme (`soft`, `brutalist`, `minimal`, `neutral`); `theme` overrides its values:
  * colors as hex (`primary`, `secondary`, `background`, `card`, `text`, `textMuted`, `dark`),
@@ -489,7 +502,19 @@ export type CmsInboundMessage =
 	| CmsSaveMessage
 	| CmsDiscardMessage
 	| CmsHistoryMessage
+	| CmsSetSelectModeMessage
 	| CmsSetThemeMessage
+
+/**
+ * Sent to the host as soon as the editor starts in a document, before the manifest loads (and on a
+ * page whose manifest has no entries, which sends no `cms-ready`). A host resets what it knows of the
+ * previous document and sends its features and theme right away, so the toolbar it hides never shows.
+ * A document that sent no `cms-hello` by the frame's `load` event has no editor.
+ */
+export interface CmsHelloMessage {
+	type: 'cms-hello'
+	capabilities: CmsCapability[]
+}
 
 /** Message sent to the parent when a save it asked for with `cms-save` ends */
 export interface CmsSaveResultMessage {

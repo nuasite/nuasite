@@ -1,4 +1,5 @@
 import type {
+	CmsCapability,
 	CmsEditorState,
 	CmsManifest,
 	CmsOpenEntryMessage,
@@ -15,11 +16,55 @@ import type {
 } from '../types.ts'
 import type { ComponentInstance } from '../types.ts'
 
-/** Send a postMessage to the parent window (no-op when not in an iframe) */
-export function postToParent(msg: CmsPostMessage): void {
-	if (window.parent !== window) {
-		window.parent.postMessage(msg, '*')
+/** What this editor takes from a host, sent in `cms-hello` and `cms-ready`. */
+export const HOST_CAPABILITIES: readonly CmsCapability[] = ['host-controls', 'theme']
+
+/**
+ * The origins a host may embed the editor from, as exact origins (`https://dashboard.example`).
+ * `'self'` stands for the site's own origin. Anything that is not an http(s) origin, `'*'`
+ * included, is dropped: the list fails closed.
+ */
+export function resolveHostOrigins(origins: readonly unknown[] | undefined, selfOrigin: string): string[] {
+	const resolved = new Set<string>()
+	for (const origin of origins ?? []) {
+		if (origin === 'self') {
+			resolved.add(selfOrigin)
+			continue
+		}
+		if (typeof origin !== 'string') continue
+		try {
+			const url = new URL(origin)
+			if ((url.protocol === 'https:' || url.protocol === 'http:') && url.origin === origin.replace(/\/$/, '')) resolved.add(url.origin)
+		} catch {
+			// Not a URL: not an origin either.
+		}
 	}
+	return [...resolved]
+}
+
+function hostOrigins(): string[] {
+	if (typeof window === 'undefined' || window.parent === window) return []
+	return resolveHostOrigins(window.NuaCmsConfig?.hostOrigins, window.location.origin)
+}
+
+/**
+ * The editor talks to a host only when it is framed and `hostOrigins` names the host's origin.
+ * Without the setting it takes no message and sends none, so a page that frames the site cannot
+ * drive or read the editor.
+ */
+export function hasHost(): boolean {
+	return hostOrigins().length > 0
+}
+
+/** Whether a message comes from the embedding window, on one of the configured host origins. */
+export function isFromHost(ev: MessageEvent): boolean {
+	return ev.source === window.parent && hostOrigins().includes(ev.origin)
+}
+
+/** Send a message to the host. A no-op unless the editor is framed and `hostOrigins` is set. */
+export function postToParent(msg: CmsPostMessage): void {
+	// Posted once per allowed origin: the browser delivers it only if the parent is on that origin.
+	for (const origin of hostOrigins()) window.parent.postMessage(msg, origin)
 }
 
 /** Build a CmsSelectedElement from manifest data and outline state */
@@ -92,7 +137,7 @@ export function buildReadyMessage(manifest: CmsManifest, pathname: string): CmsR
 			availableColors: manifest.availableColors,
 			availableTextStyles: manifest.availableTextStyles,
 			metadata: manifest.metadata,
-			capabilities: ['host-controls', 'theme'],
+			capabilities: [...HOST_CAPABILITIES],
 		},
 	}
 }
@@ -117,6 +162,7 @@ export function buildEditorState(opts: {
 	dirtyCount: CmsEditorState['dirtyCount']
 	canUndo: boolean
 	canRedo: boolean
+	isSelecting?: boolean
 }): CmsEditorState {
 	return {
 		isEditing: opts.isEditing,
@@ -124,6 +170,7 @@ export function buildEditorState(opts: {
 		dirtyCount: opts.dirtyCount,
 		canUndo: opts.canUndo,
 		canRedo: opts.canRedo,
+		isSelecting: opts.isSelecting ?? false,
 	}
 }
 

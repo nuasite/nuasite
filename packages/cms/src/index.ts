@@ -11,6 +11,7 @@ import { ComponentRegistry } from './component-registry.ts'
 import { getProjectRoot, setProjectRoot } from './config.ts'
 import { createDevMiddleware } from './dev-middleware.ts'
 import { getErrorCollector, resetErrorCollector } from './error-collector.ts'
+import { parseHostOriginsEnv } from './host-origins.ts'
 import { ADMIN_ROUTE, createLocalAdminMiddleware } from './local-admin.ts'
 import { ManifestWriter } from './manifest-writer.ts'
 import { addMarkdownPlugins } from './markdown/processor.ts'
@@ -55,6 +56,14 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 		theme?: Record<string, string>
 		themePreset?: string
 		features?: CmsFeatures
+		/**
+		 * The origins of the pages that may embed the editor and drive it by `postMessage`
+		 * (a hosting dashboard: `['https://dashboard.example']`; `'self'` for the site's own origin).
+		 * Without it the editor takes no message from a parent window and sends none, so the host API
+		 * is off. Defaults to the comma-separated `NUA_CMS_HOST_ORIGINS` environment variable, so a
+		 * platform that runs the site's dev server can set it without touching the site's config.
+		 */
+		hostOrigins?: string[]
 		listStyles?: Array<{ label: string; class: string }>
 		/**
 		 * The project's language as a BCP 47 tag (`'cs'`). Collection labels are compared in it, so
@@ -205,6 +214,7 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 		...(cmsConfig ?? {}),
 		...(enableCmsApi && !cmsConfig?.apiBase ? { apiBase: '/_nua/cms' } : {}),
 		maxUploadSize,
+		hostOrigins: cmsConfig?.hostOrigins ?? parseHostOriginsEnv(process.env.NUA_CMS_HOST_ORIGINS),
 	}
 
 	let componentDefinitions: Record<string, ComponentDefinition> = {}
@@ -579,6 +589,7 @@ export type {
 	CmsElementDeselectedMessage,
 	CmsElementSelectedMessage,
 	CmsFeatures,
+	CmsHelloMessage,
 	CmsInboundMessage,
 	CmsManifest,
 	CmsMarkerOptions,
@@ -592,6 +603,7 @@ export type {
 	CmsSelectedElement,
 	CmsSetEditingMessage,
 	CmsSetFeaturesMessage,
+	CmsSetSelectModeMessage,
 	CmsSetThemeMessage,
 	CmsStateChangedMessage,
 	CollectionDefinition,

@@ -48,8 +48,12 @@ const PRESET_NAMES = Object.keys(THEME_PRESETS) as CmsThemePreset[]
 export const isThemePreset = (value: unknown): value is CmsThemePreset => PRESET_NAMES.includes(value as CmsThemePreset)
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
-/** Font names, quotes, commas and spaces: nothing that could end the declaration it goes into. */
-const FONT_LIST = /^[\w\s"',.-]{1,200}$/
+/**
+ * Comma-separated font names, each bare or wholly in matching quotes, with no line breaks:
+ * nothing that could end the declaration it goes into, and no quote left open to break the next one.
+ */
+const FONT_NAME = String.raw` *(?:"[\w .-]+"|'[\w .-]+'|[\w .-]+) *`
+const FONT_LIST = new RegExp(String.raw`^${FONT_NAME}(?:,${FONT_NAME})*$`)
 const COLOR_KEYS = ['primary', 'secondary', 'background', 'card', 'text', 'textMuted', 'dark'] as const
 
 /** `#abc` as `#aabbcc`: the derived colors are computed from six digits. */
@@ -69,7 +73,7 @@ export function sanitizeThemeConfig(input: unknown): CmsThemeConfig {
 	}
 	if (raw.borderRadius === 'sharp' || raw.borderRadius === 'soft' || raw.borderRadius === 'rounded') theme.borderRadius = raw.borderRadius
 	if (raw.shadowStyle === 'none' || raw.shadowStyle === 'soft' || raw.shadowStyle === 'brutalist') theme.shadowStyle = raw.shadowStyle
-	if (typeof raw.fontFamily === 'string' && FONT_LIST.test(raw.fontFamily)) theme.fontFamily = raw.fontFamily
+	if (typeof raw.fontFamily === 'string' && raw.fontFamily.length <= 200 && FONT_LIST.test(raw.fontFamily)) theme.fontFamily = raw.fontFamily
 	return theme
 }
 

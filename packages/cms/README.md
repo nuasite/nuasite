@@ -510,10 +510,20 @@ Both operations find the invocation site (the page file, not the component file 
 
 ## PostMessage API (Iframe Communication)
 
-When the editor runs inside an iframe, it sends `postMessage` events to the parent window. Listen for them with:
+When the editor runs inside an iframe of a page on a listed host origin, it sends `postMessage` events to that page and takes commands from it.
+
+The host origins come from `cmsConfig.hostOrigins` in the integration options, or, when that is not set, from the comma-separated `NUA_CMS_HOST_ORIGINS` environment variable of the process that runs the integration (so a platform that starts the site's dev server can set it without touching the site). Each entry is an exact origin (`https://dashboard.example`, no path); `'self'` stands for the site's own origin; `'*'` and anything else that is not an origin is ignored. **Without a host origin the editor sends no message and takes none**: a page that frames the site cannot read or drive the editor. The hosted editor (`editor-host`) takes the same `cmsConfig.hostOrigins`.
 
 ```typescript
+nuaCms({ cmsConfig: { hostOrigins: ['https://dashboard.example'] } })
+```
+
+The editor posts only to the listed origins and takes a message only when it comes from its parent window on one of them. A host should do the same: check `event.source` and `event.origin`, and post to the frame's origin rather than `'*'`. For an editor that carries a user's session, also limit who may frame it with a `frame-ancestors` Content Security Policy.
+
+```typescript
+const siteOrigin = new URL(iframe.src).origin
 window.addEventListener('message', (event) => {
+	if (event.source !== iframe.contentWindow || event.origin !== siteOrigin) return
 	const msg = event.data // CmsPostMessage
 	switch (msg.type) {
 		case 'cms-ready': /* ... */
@@ -542,6 +552,10 @@ import type {
 } from '@nuasite/cms'
 ```
 
+### `cms-hello`
+
+Sent as soon as the editor starts in a document, before the manifest loads, with `capabilities` (as in `cms-ready`). A host resets what it knows of the previous document and sends its features and theme right away. With a host, the toolbar waits for the host's first `cms-set-features` (or, from a host that sends none, for `cms-ready`), so a toolbar the host hides never flashes. A document that sent no `cms-hello` by the frame's `load` event has no editor (or none that lists this host's origin).
+
 ### `cms-ready`
 
 Sent once when the manifest loads for the first time. Contains the full page context:
@@ -557,6 +571,7 @@ Sent once when the manifest loads for the first time. Contains the full page con
 | `data.availableColors`       | `AvailableColors?`                      | Tailwind color palette                           |
 | `data.availableTextStyles`   | `AvailableTextStyles?`                  | Tailwind text style options                      |
 | `data.metadata`              | `ManifestMetadata?`                     | Manifest version, build ID, content hash         |
+| `data.capabilities`          | `CmsCapability[]?`                      | What the editor takes from a host (see below)    |
 
 ### `cms-state-changed`
 
@@ -577,6 +592,7 @@ Sent whenever editor state changes (editing mode, dirty counts, deployment, undo
 | `state.deployment.lastDeployedAt` | `string \| null`               | ISO timestamp of last deployment  |
 | `state.canUndo`                   | `boolean`                      | Whether undo is available         |
 | `state.canRedo`                   | `boolean`                      | Whether redo is available         |
+| `state.isSelecting`               | `boolean`                      | Whether Select Element is on      |
 
 ### `cms-page-navigated`
 
@@ -614,8 +630,10 @@ The parent window can send commands to the editor iframe using `postMessage`:
 const iframe = document.querySelector('iframe')
 
 // Deselect the currently selected component
-iframe.contentWindow.postMessage({ type: 'cms-deselect-element' }, '*')
+iframe.contentWindow.postMessage({ type: 'cms-deselect-element' }, siteOrigin)
 ```
+
+The editor ignores every inbound message that does not come from its parent window on a listed host origin.
 
 All inbound message types are exported as TypeScript interfaces:
 
@@ -627,6 +645,7 @@ import type {
 	CmsSaveResultMessage,
 	CmsSetEditingMessage,
 	CmsSetFeaturesMessage,
+	CmsSetSelectModeMessage,
 	CmsSetThemeMessage,
 } from '@nuasite/cms'
 ```
@@ -640,25 +659,30 @@ Deselects the currently selected component and closes the block editor. No addit
 Opens the redirects manager, the same one the toolbar opens from Settings → Redirects, so a host can offer redirects in its own navigation. No additional data required. Ignored while `inlineEditing` is `false` or while the markdown editor or a side panel (color, attribute, background image) is open.
 
 ```typescript
-iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, '*')
+iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, siteOrigin)
 ```
 
-#### `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo`, `cms-redo`
+#### `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo`, `cms-redo`, `cms-set-select-mode`
 
-The toolbar's actions, for a host that shows its own controls and hides the toolbar (`toolbar: false`, below). The editor takes them only from the window that embeds it (`event.source` is its parent).
+The toolbar's actions, for a host that shows its own controls and hides the toolbar (`toolbar: false`, below).
 
 An editor that takes them lists `host-controls` in `cms-ready`'s `data.capabilities` (and `theme` for `cms-set-theme`). An older one sends no list and ignores these messages, so a host shows its own controls, and sends `toolbar: false`, only when the list has `host-controls`; otherwise it leaves the editor's toolbar alone.
 
-- `{ type: 'cms-set-editing', editing: true }` starts edit mode as Edit Page does; `editing: false` stops it as Done does, keeping unsaved edits.
+- `{ type: 'cms-set-editing', editing: true }` starts edit mode as Edit Page does; `editing: false` stops it as Done does, keeping unsaved edits. A message without a boolean `editing` is ignored.
 - `{ type: 'cms-save' }` saves every pending edit and answers with `{ type: 'cms-save-result', success, updated, errors? }` (`errors` are the server's reasons, one per refused edit).
-- `{ type: 'cms-discard' }` drops every pending edit.
+- `{ type: 'cms-discard' }` drops every pending edit at once. The toolbar asks first; the editor does not ask for a host, so **the host confirms** before it sends this.
 - `{ type: 'cms-undo' }` and `{ type: 'cms-redo' }` step through the edit history while edit mode is on.
+- `{ type: 'cms-set-select-mode', selecting: true }` enters Select Element as the toolbar menu does, `selecting: false` leaves it; ignored unless the `selectElement` feature is on. `cms-state-changed` reports it as `isSelecting`.
+
+New Page, Delete Page, the SEO editor, the highlights toggle and next change have no host command yet: with `toolbar: false` they are not offered.
+
+While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives.
 
 Follow `cms-state-changed` for what to show: whether edit mode is on, how many edits are pending, whether undo and redo are possible.
 
 #### `cms-set-theme`
 
-Restyles the editor's own controls (toolbars, outlines, panels, dialogs) so they match the host; the site's own styles are not touched. `preset` names a built-in theme (`soft`, the default, `brutalist`, `minimal`, or `neutral`: near-black on white with small radii, meant for an editor shown inside a host's interface), and `theme` overrides its values. Colors are hex; a value of any other form is ignored, so nothing but these values reaches the editor's style sheet. The theme lasts for the page, like the features.
+Restyles the editor's own controls (toolbars, outlines, panels, dialogs) so they match the host; the site's own styles are not touched. `preset` names a built-in theme (`soft`, the default, `brutalist`, `minimal`, or `neutral`: near-black on white with small radii, meant for an editor shown inside a host's interface), and `theme` overrides its values. Colors are hex; a value of any other form is ignored, so nothing but these values reaches the editor's style sheet. `fontFamily` is a list of font names, each bare or wholly in quotes. Each `cms-set-theme` replaces the one before it (it applies over the static `cmsConfig` theme, not over what the host sent earlier), unlike `cms-set-features`, which merges. The theme lasts for the page, like the features.
 
 ```typescript
 iframe.contentWindow.postMessage({
@@ -676,7 +700,7 @@ iframe.contentWindow.postMessage({
 		shadowStyle: 'soft', // 'none' | 'soft' | 'brutalist'
 		fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
 	},
-}, '*')
+}, siteOrigin)
 ```
 
 `cmsConfig.themePreset` and `cmsConfig.theme` in the integration options set the same values statically.
@@ -693,7 +717,7 @@ iframe.contentWindow.postMessage({
 		collectionManagement: false,
 		openEntriesInParent: true,
 	},
-}, '*')
+}, siteOrigin)
 ```
 
 | Feature                | Default | Description                                                                                                                                                                                                                                                                                                          |
@@ -703,7 +727,7 @@ iframe.contentWindow.postMessage({
 | `openEntriesInParent`  | `false` | Whatever edits an entry of a content collection posts `cms-open-entry` instead: Edit Content, the markdown body and entry fields in edit mode. Edit Page still edits the rest of an entry's page inline. New Page and the collection browser offer no new entry of such a collection, an entry's page no Delete Page |
 | `inlineEditing`        | `true`  | `false` removes everything that edits: Edit Page, the markdown editor, New/Delete Page, SEO, redirects. `cms-ready`, `cms-page-navigated`, `cms-state-changed`, Select Element and (with `openEntriesInParent`) Edit Content keep working                                                                            |
 
-`toolbar` (default `true`): `false` removes the floating toolbar, so the page shows no CMS controls of its own until the host starts edit mode, and then only what edits in place (outlines, the text toolbar, list item controls and the editors they open). The host drives the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`.
+`toolbar` (default `true`): `false` removes the floating toolbar, so the page shows no CMS controls of its own until the host starts edit mode, and then only what edits in place (outlines, the text toolbar, list item controls and the editors they open). The host drives the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`, so a host that sends `toolbar: false` always offers its own way into edit mode. It takes effect only while the editor has a host (framed, with a host origin listed); a site opened on its own keeps the toolbar even with `cmsConfig.features.toolbar: false`.
 
 ## Exports
 

@@ -35,6 +35,13 @@ describe('sanitizeThemeConfig', () => {
 		expect(sanitizeThemeConfig('#000000')).toEqual({})
 		expect(sanitizeThemeConfig(null)).toEqual({})
 	})
+
+	test('drops a font list with a quote left open or a line break, which would break the next declaration', () => {
+		expect(sanitizeThemeConfig({ fontFamily: 'Inter"' })).toEqual({})
+		expect(sanitizeThemeConfig({ fontFamily: `"Partner Sans', Inter` })).toEqual({})
+		expect(sanitizeThemeConfig({ fontFamily: 'Inter,\nsans-serif' })).toEqual({})
+		expect(sanitizeThemeConfig({ fontFamily: `'Partner Sans', "Other One", system-ui` })).toEqual({ fontFamily: `'Partner Sans', "Other One", system-ui` })
+	})
 })
 
 describe('resolveTheme', () => {
