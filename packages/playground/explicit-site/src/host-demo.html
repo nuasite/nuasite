@@ -188,40 +188,72 @@
 				}))
 			}
 
+			// The host's own controls show only for an editor that takes them. An older editor sends no
+			// cms-hello and keeps its own toolbar; so does a site that does not list this page's origin
+			// in `hostOrigins`, since its editor then talks to no host at all.
+			const showControls = (shown) => {
+				for (const control of document.querySelectorAll('.switch, #state, #discard, #save')) {
+					control.style.display = shown ? '' : 'none'
+				}
+			}
+			showControls(false)
+
 			let pages = []
+			let hasChanges = false
+			let saving = false
+			const updateButtons = () => {
+				$('save').disabled = !hasChanges || saving
+				$('discard').disabled = !hasChanges || saving
+			}
+
 			window.addEventListener('message', (event) => {
-				if (event.source !== frame.contentWindow) return
+				// Only the frame's editor, on the site's origin, speaks for the preview.
+				if (event.source !== frame.contentWindow || event.origin !== location.origin) return
 				const message = event.data
-				if (message?.type === 'cms-ready') {
-					// Features and theme last for the page: send them on every cms-ready. An older editor
-					// lists no capabilities and ignores the controls: leave its own toolbar to it.
-					const capabilities = message.data.capabilities ?? []
+				if (message?.type === 'cms-hello') {
+					// A new document: forget the previous one's state, and send the features and theme at once,
+					// before its toolbar would show. They last for the document.
+					const capabilities = message.capabilities ?? []
 					const hostControls = capabilities.includes('host-controls')
-					for (const control of document.querySelectorAll('.switch, #state, #discard, #save')) {
-						control.style.display = hostControls ? '' : 'none'
-					}
+					hasChanges = false
+					saving = false
+					updateButtons()
+					$('state').textContent = ''
+					showControls(hostControls)
 					send({ type: 'cms-set-features', features: { toolbar: !hostControls, collectionManagement: false } })
 					if (capabilities.includes('theme')) send({ type: 'cms-set-theme', preset: 'neutral' })
+				} else if (message?.type === 'cms-ready') {
 					pages = message.data.pages ?? pages
 					renderPages(pages, message.data.pathname)
 				} else if (message?.type === 'cms-page-navigated') {
 					renderPages(pages, message.page.pathname)
 				} else if (message?.type === 'cms-state-changed') {
-					const { isEditing, hasChanges, dirtyCount } = message.state
+					const { isEditing, dirtyCount } = message.state
+					hasChanges = message.state.hasChanges
 					$('preview').setAttribute('aria-pressed', String(!isEditing))
 					$('edit').setAttribute('aria-pressed', String(isEditing))
-					$('save').disabled = !hasChanges
-					$('discard').disabled = !hasChanges
-					$('state').textContent = hasChanges ? `${dirtyCount.total} unsaved` : isEditing ? 'All saved' : ''
+					updateButtons()
+					if (!saving) $('state').textContent = hasChanges ? `${dirtyCount.total} unsaved` : isEditing ? 'All saved' : ''
 				} else if (message?.type === 'cms-save-result') {
+					saving = false
+					updateButtons()
 					$('state').textContent = message.success ? `Saved ${message.updated}` : `Not saved: ${(message.errors ?? []).join('; ')}`
 				}
 			})
 
 			$('preview').addEventListener('click', () => send({ type: 'cms-set-editing', editing: false }))
 			$('edit').addEventListener('click', () => send({ type: 'cms-set-editing', editing: true }))
-			$('save').addEventListener('click', () => send({ type: 'cms-save' }))
-			$('discard').addEventListener('click', () => send({ type: 'cms-discard' }))
+			$('save').addEventListener('click', () => {
+				// No second save, and no discard, until this one answers.
+				saving = true
+				updateButtons()
+				$('state').textContent = 'Saving…'
+				send({ type: 'cms-save' })
+			})
+			$('discard').addEventListener('click', () => {
+				// The editor does not ask for a host: discarding cannot be undone, so the host asks.
+				if (confirm('Discard every unsaved change on this page?')) send({ type: 'cms-discard' })
+			})
 		</script>
 	</body>
 </html>

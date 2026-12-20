@@ -10,6 +10,8 @@ export default defineConfig({
 		cms: {
 			cmsConfig: {
 				editing: 'explicit',
+				// The example host page at /host/ frames the site on its own origin.
+				hostOrigins: ['self'],
 			},
 		},
 	},
