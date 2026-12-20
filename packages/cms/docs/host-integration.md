@@ -35,7 +35,9 @@ All messages go through `postMessage` between the host and the frame.
 
 The site names the hosts it accepts: `cmsConfig.hostOrigins` in its integration options, or the
 `NUA_CMS_HOST_ORIGINS` environment variable of the process that runs it (a platform that starts the
-site's dev server sets it there). Without a listed origin the editor sends no message and takes
+site's dev server sets it there), or a platform that serves the editor script names them on that
+script's URL (`cms-editor.js?hostOrigins=…`), which works whatever version of the integration the
+site runs. Without a listed origin the editor sends no message and takes
 none. With one, it takes a message only from its parent window on that origin, and posts only to
 it. A host does the same in return: it takes a message only when `event.source` is its frame and
 `event.origin` the site's origin, and posts to that origin, never to `'*'`. An editor that carries a
