@@ -495,7 +495,7 @@ A marked element's text is plain: the editor offers no bold, italic or links on 
 - `POST field/remove-item` takes `{ address, baseHash?, fallbackFrom? }`, with an item's address.
 - `POST field/move-item` takes `{ address, index, baseHash?, fallbackFrom? }`, with an item's address and the position it moves to.
 
-In edit mode, hovering an item of a marked list (`data-nua-item`) shows controls to move it up or down, duplicate it and remove it; each is one of these writes.
+In edit mode, hovering an item of a marked list (`data-nua-item`) shows controls to move it up or down, duplicate it and remove it; each is one of these writes, under the hash the page loaded with, and the page then reloads. The controls expect the whole list rendered in order (a slice or a filtered list gets the wrong ends disabled), and they follow the mouse: they cannot be reached from the keyboard yet.
 
 An address of an entry the scan does not know, or a path the collection's fields do not declare (its schema, or the fields inferred from its data when it declares none), is refused before anything is written. An edit whose `baseHash` no longer matches the file answers `409`. `fallbackFrom` is the locale the page showed the value from (`data-nua-fallback`): a list on the way that the requested locale lacks is first copied whole from that locale. The written value is not checked against the field's type.
 

@@ -16,17 +16,20 @@ const ACTIONS: Array<{ action: ListItemAction; label: string; icon: string }> = 
 /**
  * Item controls for a list the page marks with `data-nua-list`: hovering an item (`data-nua-item`)
  * in edit mode shows move up, move down, duplicate and remove. Each is one write through the field
- * routes; the page reloads with the file. Unsaved text edits would be lost by that reload, so the
- * controls ask for a save first.
+ * routes, after which the page reloads: until then its item indices are the old ones. Unsaved text
+ * edits would be lost by that reload, so the controls ask for a save first. The controls follow the
+ * mouse; they are not reachable from the keyboard yet.
  */
 export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBase: string }) {
 	const [item, setItem] = useState<HTMLElement | null>(null)
 	const [rect, setRect] = useState<DOMRect | null>(null)
 	const [busy, setBusy] = useState(false)
 	const toolbarRef = useRef<HTMLDivElement>(null)
+	const itemRef = useRef<HTMLElement | null>(null)
 
 	useEffect(() => {
 		if (!visible) {
+			itemRef.current = null
 			setItem(null)
 			return
 		}
@@ -34,14 +37,11 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 			if (toolbarRef.current && event.composedPath().includes(toolbarRef.current)) return
 			const target = event.target
 			const next = target instanceof Element ? target.closest<HTMLElement>('[data-nua-item]') : null
+			itemRef.current = next
 			setItem(next)
 			setRect(next ? next.getBoundingClientRect() : null)
 		}
-		const onMove = () =>
-			setItem(current => {
-				setRect(current ? current.getBoundingClientRect() : null)
-				return current
-			})
+		const onMove = () => setRect(itemRef.current ? itemRef.current.getBoundingClientRect() : null)
 		document.addEventListener('mouseover', onOver)
 		window.addEventListener('scroll', onMove, true)
 		window.addEventListener('resize', onMove)
@@ -71,8 +71,13 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 		}
 		setBusy(true)
 		const result = await runListItemAction(apiBase, item, action)
+		if (result.success) {
+			// Stay disabled: the page's indices are stale until the reload shows the new list.
+			window.location.reload()
+			return
+		}
 		setBusy(false)
-		if (!result.success) signals.showToast(result.error ?? 'The list was not changed', 'error')
+		signals.showToast(result.error ?? 'The list was not changed', 'error')
 	}
 
 	const top = rect.top >= HEIGHT ? rect.top - HEIGHT : rect.top
