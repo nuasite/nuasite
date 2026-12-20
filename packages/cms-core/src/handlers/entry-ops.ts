@@ -20,8 +20,8 @@ import { globToRegExp } from '../fs/glob.ts'
 import { digestBytes } from '../fs/staged.ts'
 import type { CmsFileSystem } from '../fs/types.ts'
 import { mimeFromExt } from '../media/mime.ts'
-import { editYamlSource, stringifyJsonLike } from './edit-in-place.ts'
 import { computeDerivedFieldUpdates, isPlainRecord, relativeImportPath, slugify } from '../shared.ts'
+import { editYamlSource, stringifyJsonLike } from './edit-in-place.ts'
 
 /** Frontmatter file extensions that hold markdown content (vs. pure data files). */
 const MARKDOWN_EXTENSIONS = ['md', 'mdx'] as const
