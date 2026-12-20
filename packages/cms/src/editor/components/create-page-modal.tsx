@@ -510,7 +510,7 @@ function PageCreatingOverlay({ phase, slug }: { phase: 'creating' | 'preparing';
  * Poll a URL until the dev server returns a non-404 response,
  * so navigation doesn't land on a 404 while Astro processes the new file.
  */
-async function waitForPageReady(url: string, maxAttempts = 20, intervalMs = 250): Promise<void> {
+export async function waitForPageReady(url: string, maxAttempts = 20, intervalMs = 250): Promise<void> {
 	for (let i = 0; i < maxAttempts; i++) {
 		try {
 			const res = await fetch(url, { method: 'HEAD' })

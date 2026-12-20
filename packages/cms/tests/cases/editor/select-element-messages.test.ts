@@ -40,6 +40,8 @@ let posted: Array<'cms-element-selected' | 'cms-element-deselected'> = []
 let navigated: string[] = []
 /** The last `cms-state-changed` state, what a host's bar shows. */
 let lastState: CmsEditorState | null = null
+/** Request ids of `cms-layouts` answers. */
+let layoutReplies: string[] = []
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
 
 /** Point the widget at another page, as a navigation does. */
@@ -62,6 +64,7 @@ beforeAll(() => {
 				if (message.type === 'cms-element-selected' || message.type === 'cms-element-deselected') posted.push(message.type)
 				if (message.type === 'cms-page-navigated') navigated.push(message.page.pathname)
 				if (message.type === 'cms-state-changed') lastState = message.state
+				if (message.type === 'cms-layouts') layoutReplies.push(message.requestId ?? '')
 			},
 		},
 		configurable: true,
@@ -422,6 +425,22 @@ test('a dialog already open is neither reset nor covered by another one from the
 		globalThis.fetch = originalFetch
 	}
 	expect(lastState?.isDialogOpen).toBe(false)
+})
+
+test('a host-form request is answered to the listed host only (the requests themselves: host-forms.test.ts)', async () => {
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = Object.assign(async () => Response.json({ layouts: [] }), { preconnect: () => {} })
+	layoutReplies = []
+	try {
+		await act(async () => {
+			window.dispatchEvent(fromHost({ type: 'cms-get-layouts', requestId: 'from-host' }))
+			window.dispatchEvent(fromHost({ type: 'cms-get-layouts', requestId: 'from-stranger' }, 'https://framer.example'))
+			await Bun.sleep(0)
+		})
+		expect(layoutReplies).toEqual(['from-host'])
+	} finally {
+		globalThis.fetch = originalFetch
+	}
 })
 
 test('the host shows and hides the outlines, and the state reports the setting', async () => {

@@ -40,6 +40,7 @@ import {
 	useTextSelection,
 	useTooltipState,
 } from './hooks/index.ts'
+import { handleHostFormMessage, isHostFormMessage } from './host-forms.ts'
 import {
 	buildEditorState,
 	buildPageNavigatedMessage,
@@ -453,6 +454,19 @@ const CmsUI = () => {
 				enableAllInteractiveElements()
 			}
 		}
+	}, [])
+
+	// A host with its own page and SEO forms (`host-pages`, `host-seo`): the editor does the work and answers.
+	useEffect(() => {
+		const handleHostForm = async (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
+			const msg = ev.data as CmsInboundMessage
+			if (!msg || typeof msg.type !== 'string' || !isHostFormMessage(msg)) return
+			const reply = await handleHostFormMessage(msg)
+			if (reply) postToParent(reply)
+		}
+		window.addEventListener('message', handleHostForm)
+		return () => window.removeEventListener('message', handleHostForm)
 	}, [])
 
 	// A host that hides the toolbar offers Select Element itself (`cms-set-select-mode`).
