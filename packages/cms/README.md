@@ -681,6 +681,10 @@ An editor that takes them lists `host-controls` in `cms-ready`'s `data.capabilit
 - `{ type: 'cms-undo' }` and `{ type: 'cms-redo' }` step through the edit history while edit mode is on.
 - `{ type: 'cms-set-select-mode', selecting: true }` enters Select Element as the toolbar menu does, `selecting: false` leaves it; ignored unless the `selectElement` feature is on. `cms-state-changed` reports it as `isSelecting`.
 
+While a save runs, or a page or SEO request from the host's forms (below), `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives. A save or discard the host sent shows no toast in the page (the toolbar's own still do): the host shows its own notice from `cms-save-result` and `cms-state-changed`.
+
+Follow `cms-state-changed` for what to show: whether edit mode is on, how many edits are pending, whether undo and redo are possible.
+
 #### `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights`, `cms-next-change`
 
 The rest of the toolbar, for a host with its own menu. An editor that takes them lists `host-actions` in `data.capabilities`. The editor opens its own dialogs, styled by the host's theme.
@@ -693,19 +697,34 @@ The rest of the toolbar, for a host with its own menu. An editor that takes them
 
 For a host that draws these forms itself instead of opening the editor's dialogs. The editor does the work through the site's dev server, as its dialogs do, and answers; it does not navigate, the host takes the frame to the `url` it gets back. An editor that takes them lists `host-pages` (layouts, slug check, create, duplicate, delete) and `host-seo` in `data.capabilities`. Each request may carry a `requestId`, which its answer repeats.
 
+A delete and an SEO change carry the `pathname` of the page the user saw (`cms-ready`'s `data.pathname`, or the latest `cms-page-navigated`). The frame can move on between the user's confirmation and the request (a link in the page, a redirect), and SEO ids repeat from page to page, so the editor refuses a request whose `pathname` is not the page in the frame (a trailing slash aside) with `page-changed`.
+
 - `{ type: 'cms-get-layouts' }` → `{ type: 'cms-layouts', layouts: [{ name, path }] }`.
 - `{ type: 'cms-check-slug', slug }` → `{ type: 'cms-slug-checked', slug, normalized, exists }`: the address the page would get, and whether a page has it.
-- `{ type: 'cms-create-page', title, slug?, layoutPath? }` creates a page under `src/pages`. `slug` may be nested (`blog/news`); the server normalizes it and derives it from `title` when left out. Without `layoutPath` the page has no layout. The answer comes once the new page responds.
-- `{ type: 'cms-duplicate-page', slug, title?, source?, createRedirect? }` copies `source`, the pathname of one of the site's pages (`cms-ready`'s `pages`), the page in the frame when left out.
-- `{ type: 'cms-delete-page', redirectTo? }` deletes the page in the frame, never another one. With `redirectTo`, a path on the site, a redirect to it is added.
+- `{ type: 'cms-create-page', title, slug?, layoutPath? }` creates a page under `src/pages`. `slug` may be nested (`blog/news`); the server normalizes it and derives it from `title` when left out. `layoutPath` is one of `cms-layouts`; without it the page gets the site's first layout, or none. The answer comes once the new page responds.
+- `{ type: 'cms-duplicate-page', slug, title?, source?, createRedirect? }` copies `source`, the pathname of one of the site's pages (`cms-ready`'s `pages`). Send it: without it the copy is of whatever page the frame shows when the request arrives.
+- `{ type: 'cms-delete-page', pathname, redirectTo? }` deletes the page in the frame, never another one. With `redirectTo`, a path on the site, a redirect to it is added.
 - All three answer `{ type: 'cms-page-result', action: 'create' | 'duplicate' | 'delete', success, url?, code?, error? }`. `url` is the new page, or after a delete `redirectTo` or `/`.
-- `{ type: 'cms-set-seo', changes: [{ id, value }] }` changes SEO tags, each named by its `id` in `cms-ready`'s `seo` (`seo.title.id`, `seo.openGraph.image.id`, …; for `canonical` the value is its `href`). Only tags the page has can change, and only those written out in a source file (with a `sourcePath`): a computed one such as `<title>{title}</title>` in a layout answers `unavailable`. It answers `{ type: 'cms-seo-result', success, updated, seo?, code?, errors? }`, with `seo` holding the new values; the page then reloads with the changed source and sends a fresh `cms-ready`.
+- `{ type: 'cms-set-seo', pathname, changes: [{ id, value }] }` changes SEO tags, each named by its `id` in `cms-ready`'s `seo` (`seo.title.id`, `seo.openGraph.image.id`, …; for `canonical` the value is its `href`). Only tags the page has can change, and only those written out in a source file (with a `sourcePath`): a computed one such as `<title>{title}</title>` in a layout answers `unavailable`. It answers `{ type: 'cms-seo-result', success, updated, seo?, code?, errors? }`, with `seo` holding the new values; the page then reloads with the changed source and sends a fresh `cms-ready`.
 
-`code` says why a request failed: `busy` (a save or another of these requests runs), `unavailable` (the page does not offer it: `canCreatePage`, `canDeletePage`, `hasSeo`), `invalid`, `exists` (the address is taken), `not-found` (the source page or the SEO tag), `failed` (`error` has the server's reason).
+`code` says why a request failed:
 
-While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives. A save or discard the host sent shows no toast in the page (the toolbar's own still do): the host shows its own notice from `cms-save-result` and `cms-state-changed`.
+- `busy`: a save or another of these requests runs, or one of the editor's dialogs, editors or panels is open (`isDialogOpen`; it may hold unsaved input for the page). `cms-set-seo` is also `busy` while the page has unsaved SEO changes from the editor's SEO dialog.
+- `unavailable`: the page does not offer it (`canCreatePage`, `canDeletePage`, `hasSeo`), or the SEO tag is computed.
+- `invalid`: a field is missing or malformed, or `layoutPath` is not one of the site's layouts.
+- `exists`: a page already has the address, whatever file serves it (`news.astro`, `news.md`, `news/index.astro`, …).
+- `not-found`: the source page or the SEO tag is not there.
+- `page-changed`: the frame is no longer on the `pathname` the request names.
+- `failed`: the server refused it or could not be reached (`error` has the reason).
 
-Follow `cms-state-changed` for what to show: whether edit mode is on, how many edits are pending, whether undo and redo are possible.
+`cms-layouts` and `cms-slug-checked` carry `code: 'failed'` and `error` when the server could not answer. A slug check that failed says nothing about the address: treat it as unknown, not free.
+
+**What the host guarantees.** The editor runs these requests on the message alone, with no confirmation in the page, so the host's interface is where the user decides:
+
+- Send create, duplicate, delete and set-seo only on the user's own action.
+- Send `cms-delete-page` only after the user confirmed, in the host, the page its `pathname` names. When `cms-state-changed` reports unsaved edits (`hasChanges`), say so first: they go with the page.
+- `cms-set-seo` writes at once. It is no pending edit: `cms-save`, `cms-undo` and `cms-discard` do not touch it, and no `cms-save-result` follows; `cms-seo-result` is its answer.
+- A tag written out in a shared layout changes on every page that uses the layout, as in the editor's SEO dialog. A form labelled "this page" should say so when the tag's `sourcePath` is a layout.
 
 #### `cms-set-theme`
 

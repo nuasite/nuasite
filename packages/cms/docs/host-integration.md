@@ -85,7 +85,11 @@ From the host to the editor:
   site's dev server and answers each request (`cms-layouts`, `cms-slug-checked`, `cms-page-result`,
   `cms-seo-result`); the host takes the frame to the new page. The host never names a file: a
   delete is always of the page in the frame, a copy only of one of the site's pages, an SEO change
-  only of a tag the page has.
+  only of a tag the page has. A delete and an SEO change carry the `pathname` the user saw, and are
+  refused (`page-changed`) once the frame is on another page. They wait (`busy`) while one of the
+  editor's dialogs or panels is open. The editor asks the user nothing: the host sends these only
+  on the user's own action, confirms a delete naming the page, and warns about unsaved edits first.
+  An SEO change is written at once, outside Save, Undo and Discard.
 
 ## Theming
 
