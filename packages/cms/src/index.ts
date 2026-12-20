@@ -585,6 +585,7 @@ export type {
 	CmsOpenRedirectsMessage,
 	CmsPageNavigatedMessage,
 	CmsPostMessage,
+	CmsCapability,
 	CmsReadyData,
 	CmsReadyMessage,
 	CmsSaveResultMessage,

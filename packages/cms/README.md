@@ -647,6 +647,8 @@ iframe.contentWindow.postMessage({ type: 'cms-open-redirects' }, '*')
 
 The toolbar's actions, for a host that shows its own controls and hides the toolbar (`toolbar: false`, below). The editor takes them only from the window that embeds it (`event.source` is its parent).
 
+An editor that takes them lists `host-controls` in `cms-ready`'s `data.capabilities` (and `theme` for `cms-set-theme`). An older one sends no list and ignores these messages, so a host shows its own controls, and sends `toolbar: false`, only when the list has `host-controls`; otherwise it leaves the editor's toolbar alone.
+
 - `{ type: 'cms-set-editing', editing: true }` starts edit mode as Edit Page does; `editing: false` stops it as Done does, keeping unsaved edits.
 - `{ type: 'cms-save' }` saves every pending edit and answers with `{ type: 'cms-save-result', success, updated, errors? }` (`errors` are the server's reasons, one per refused edit).
 - `{ type: 'cms-discard' }` drops every pending edit.

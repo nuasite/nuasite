@@ -292,7 +292,17 @@ export interface CmsReadyData {
 	availableColors?: AvailableColors
 	availableTextStyles?: AvailableTextStyles
 	metadata?: ManifestMetadata
+	/**
+	 * What this editor takes from a host, so a host can tell it from an older one that ignores the
+	 * messages. `host-controls`: `features.toolbar`, `cms-set-editing`, `cms-save` (answered by
+	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`. `theme`: `cms-set-theme`.
+	 * A host shows its own controls only when the list has `host-controls`.
+	 */
+	capabilities?: CmsCapability[]
 }
+
+/** A part of the host API an editor understands, listed in `CmsReadyData.capabilities`. */
+export type CmsCapability = 'host-controls' | 'theme'
 
 /** Message sent when the CMS manifest has loaded and the editor is ready */
 export interface CmsReadyMessage {

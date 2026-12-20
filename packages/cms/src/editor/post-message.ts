@@ -92,6 +92,7 @@ export function buildReadyMessage(manifest: CmsManifest, pathname: string): CmsR
 			availableColors: manifest.availableColors,
 			availableTextStyles: manifest.availableTextStyles,
 			metadata: manifest.metadata,
+			capabilities: ['host-controls', 'theme'],
 		},
 	}
 }
