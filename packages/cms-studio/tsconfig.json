@@ -3,6 +3,7 @@
 	"include": [],
 	"references": [
 		{ "path": "./src" },
-		{ "path": "./src/spa" }
+		{ "path": "./src/spa" },
+		{ "path": "./test" }
 	]
 }

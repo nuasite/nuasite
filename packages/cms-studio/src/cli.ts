@@ -12,7 +12,16 @@
  * `CMS_MEDIA_ADAPTER` (and friends) still override it for `s3` / `contember`.
  */
 import { createCmsCore, createNodeFs } from '@nuasite/cms-core'
-import { createServer, formatHostPort, guardRequests, mediaFromEnv, readAllowedOrigins, readFlag, readHost } from '@nuasite/cms-sidecar'
+import {
+	createServer,
+	formatHostPort,
+	guardRequests,
+	mediaFromEnv,
+	readAllowedHosts,
+	readAllowedOrigins,
+	readFlag,
+	readHost,
+} from '@nuasite/cms-sidecar'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -24,6 +33,7 @@ interface StudioArgs {
 	port: number
 	host: string
 	allowedOrigins: string[]
+	allowedHosts: string[]
 	root: string
 	contentDir?: string
 	componentDirs?: string[]
@@ -42,7 +52,8 @@ function parseArgs(args: string[]): StudioArgs {
 		? rawComponents.split(',').map(s => s.trim()).filter(Boolean)
 		: undefined
 	const allowedOrigins = readAllowedOrigins(readFlag(args, 'allowed-origins'), process.env.CMS_ALLOWED_ORIGINS)
-	return { port, host: readHost(args), allowedOrigins, root, contentDir, componentDirs }
+	const allowedHosts = readAllowedHosts(readFlag(args, 'allowed-hosts'), process.env.CMS_ALLOWED_HOSTS)
+	return { port, host: readHost(args), allowedOrigins, allowedHosts, root, contentDir, componentDirs }
 }
 
 /**
@@ -90,7 +101,8 @@ function studioMediaEnv(root: string): NodeJS.ProcessEnv {
 
 function printUsage(): void {
 	console.log(
-		'Usage: cms-studio [--root <dir>] [--port <port>] [--host <address>] [--allowed-origins <a,b>] [--content-dir <dir>] [--components-dir <a,b>]',
+		'Usage: cms-studio [--root <dir>] [--port <port>] [--host <address>] [--allowed-hosts <a,b>] [--allowed-origins <a,b>]'
+			+ ' [--content-dir <dir>] [--components-dir <a,b>]',
 	)
 	console.log('')
 	console.log('Serves the Nua CMS collections admin UI and the /cms/v1 API for a project,')
@@ -100,7 +112,7 @@ function printUsage(): void {
 }
 
 function serve(args: string[]): void {
-	const { port, host, allowedOrigins, root, contentDir, componentDirs } = parseArgs(args)
+	const { port, host, allowedOrigins, allowedHosts, root, contentDir, componentDirs } = parseArgs(args)
 
 	const nodeFs = createNodeFs(root)
 	const media = mediaFromEnv(studioMediaEnv(root))
@@ -115,7 +127,7 @@ function serve(args: string[]): void {
 		publicDir: fs.existsSync(publicDir) ? publicDir : undefined,
 	})
 
-	const server = Bun.serve({ port, hostname: host, fetch: guardRequests(studio.fetch, { host, allowedOrigins }) })
+	const server = Bun.serve({ port, hostname: host, fetch: guardRequests(studio.fetch, { host, allowedOrigins, allowedHosts }) })
 	console.log(`cms-studio: serving ${root}`)
 	console.log(`cms-studio: admin + API on http://${formatHostPort(host, Number(server.port))} (media: ${media.kind})`)
 }
