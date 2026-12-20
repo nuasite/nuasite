@@ -182,8 +182,9 @@ function useSlugForm() {
 function NewPageForm() {
 	const form = useSlugForm()
 	const [layouts, setLayouts] = useState<LayoutInfo[]>([])
-	// `null` is "No layout", sent as such: a left-out layout would make the server use the site's first one.
-	const [selectedLayout, setSelectedLayout] = useState<string | null>(null)
+	// `null` is "No layout", picked by the user and sent as such. Until the layouts load (or when they
+	// fail to), it stays undefined and is left out, so the server uses the site's first layout.
+	const [selectedLayout, setSelectedLayout] = useState<string | null | undefined>(undefined)
 
 	useEffect(() => {
 		const cfg = config.value
