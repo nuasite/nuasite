@@ -175,7 +175,9 @@
 
 			const renderPages = (pages, current) => {
 				const list = $('pages')
-				list.replaceChildren(...pages.filter((page) => !page.pathname.includes('404')).map((page) => {
+				// The site's pages, without its 404 page and without this example host page.
+				const shown = pages.filter((page) => !page.pathname.includes('404') && !page.pathname.startsWith('/host'))
+				list.replaceChildren(...shown.map((page) => {
 					const link = document.createElement('a')
 					link.href = page.pathname
 					link.textContent = page.title?.split(' | ')[0] || page.pathname
