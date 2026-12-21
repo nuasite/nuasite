@@ -34,10 +34,10 @@
 		"catalogs": {
 			"build": {
 				"@types/bun": "1.3.11",
-				"deptective": "^0.2.1",
-				"dprint": "^0.53.2",
-				"typescript": "^6.0.2",
-				"vite": "^8.3.7"
+				"deptective": "0.2.1",
+				"dprint": "0.53.2",
+				"typescript": "6.0.2",
+				"vite": "8.4.2"
 			},
 			"astro": {
 				"@astrojs/check": "0.9.12",
