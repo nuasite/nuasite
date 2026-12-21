@@ -1,4 +1,5 @@
 import { type CollectionNavSection, resolveCollectionNav } from '@nuasite/cms-types'
+import { declaredField } from '../handlers/field-ops.ts'
 import type { MediaUploadContext } from '../types.ts'
 import type { CmsManifest, CollectionDefinition, ComponentDefinition, ComponentInstance, FieldDefinition, ManifestEntry } from './types.ts'
 
@@ -33,6 +34,19 @@ export function getCollectionField(
 ): FieldDefinition | undefined {
 	if (!collectionName || !fieldName) return undefined
 	return manifest.collectionDefinitions?.[collectionName]?.fields.find(f => f.name === fieldName)
+}
+
+/**
+ * The declared type of the field an element marked with `data-nua-field` shows, from the scanned
+ * schema: the item type for an item of a list (`tags.0`). `undefined` for an unmarked element or
+ * a path the schema does not declare.
+ */
+export function getMarkedFieldType(manifest: CmsManifest, entry: ManifestEntry | undefined): string | undefined {
+	if (!entry?.fieldAddress || !entry.collectionName || entry.fieldPath === undefined) return undefined
+	const fields = manifest.collectionDefinitions?.[entry.collectionName]?.fields
+	const declared = fields ? declaredField(fields, entry.fieldPath) : null
+	if (!declared) return undefined
+	return declared.item ? declared.field.itemType : declared.field.type
 }
 
 /**

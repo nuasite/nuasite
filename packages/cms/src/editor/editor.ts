@@ -18,7 +18,7 @@ import {
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, recordChange, recordTextChange } from './history.ts'
-import { getManifestEntryCount, hasManifestEntry } from './manifest.ts'
+import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import { postToParent } from './post-message.ts'
 import * as signals from './signals.ts'
 import {
@@ -466,6 +466,8 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	makeElementEditable(el)
 
 	const stylingAllowed = manifestEntry?.allowStyling !== false
+	// A marked field declared multi-line (`n.textarea()`) takes line breaks; the value is saved with `\n`.
+	const takesLineBreaks = getMarkedFieldType(signals.manifest.value, manifestEntry) === 'textarea'
 
 	el.addEventListener('beforeinput', (e) => {
 		if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
@@ -473,6 +475,9 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		}
 		if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
 			e.preventDefault()
+			if (takesLineBreaks && insertLineBreakAtSelection(el)) {
+				el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }))
+			}
 		}
 		if (!stylingAllowed && e.inputType?.startsWith('format')) {
 			e.preventDefault()
@@ -658,6 +663,36 @@ function setupEntryHandoverClickHandler(el: HTMLElement, message: CmsOpenEntryMe
  * Undo an edit made in the page to a field the host now edits, restoring what the page rendered.
  * `prePaintHtml` is the element's content before a stored edit was painted over it.
  */
+/**
+ * A `<br>` at the caret inside `el`, replacing a selection, with the caret after it. A break at
+ * the very end gets a second one, the way browsers show an empty last line. `false` when the
+ * selection is not inside `el`.
+ */
+function insertLineBreakAtSelection(el: HTMLElement): boolean {
+	const selection = window.getSelection()
+	const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+	if (!selection || !range || !el.contains(range.commonAncestorContainer)) return false
+	range.deleteContents()
+	const br = document.createElement('br')
+	range.insertNode(br)
+	const atEnd = !br.nextSibling || (br.nextSibling.nodeType === Node.TEXT_NODE && br.nextSibling.textContent === '' && !br.nextSibling.nextSibling)
+	if (atEnd) br.after(document.createElement('br'))
+	const caret = document.createRange()
+	caret.setStartAfter(br)
+	caret.collapse(true)
+	selection.removeAllRanges()
+	selection.addRange(caret)
+	return true
+}
+
+/**
+ * The value a marked text field saves: the element's text with its line breaks as `\n`, never
+ * as `<br>` markup. Trailing breaks (the one a browser needs to show an empty last line) go.
+ */
+export function fieldTextValue(editableText: string): string {
+	return editableText.replace(/<br\s*\/?>/gi, '\n').replace(/\n+$/, '')
+}
+
 function dropEntryFieldEdit(el: HTMLElement, cmsId: string, prePaintHtml: string | undefined): void {
 	const textChange = signals.getPendingChange(cmsId)
 	const originalHtml = textChange?.originalHTML ?? prePaintHtml
@@ -971,7 +1006,9 @@ export async function saveAllChanges(
 		const fallbackOf = (element: HTMLElement | undefined) => element?.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
 		for (const [cmsId, change] of dirtyChanges) {
 			const address = manifest.entries[cmsId]?.fieldAddress
-			if (address) fieldEdits.push({ cmsId, address, value: change.newText, fallbackFrom: fallbackOf(change.element) })
+			if (!address) continue
+			const multiline = getMarkedFieldType(manifest, manifest.entries[cmsId]) === 'textarea'
+			fieldEdits.push({ cmsId, address, value: multiline ? fieldTextValue(change.newText) : change.newText, fallbackFrom: fallbackOf(change.element) })
 		}
 		for (const [cmsId, change] of dirtyImageChanges) {
 			const address = manifest.entries[cmsId]?.fieldAddress

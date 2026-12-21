@@ -487,7 +487,7 @@ nua({ cms: { cmsConfig: { editing: 'mixed' } } })
 
 It is read from the Astro config source like `locale`, so it only takes effect written as a string literal (or a top-level `const`) where the CMS options are passed. The Astro dev server and `createEditorHost` both read it; the editor host reads it again when `invalidate` is told the Astro config changed.
 
-A marked element's text is plain: the editor offers no bold, italic or links on it. Its edit goes to the field routes (on the dev server and on the editor host), which take the entry from the collection scan, not from a source snippet:
+A marked element's text is plain: the editor offers no bold, italic or links on it. It is one line, except for a field the schema declares `n.textarea()`: there Enter starts a new line, saved as `\n` in the value. Its edit goes to the field routes (on the dev server and on the editor host), which take the entry from the collection scan, not from a source snippet:
 
 - `GET field?address=` answers `{ value, sourceHash }`.
 - `POST field/update` takes `{ address, value, baseHash?, fallbackFrom? }`.
