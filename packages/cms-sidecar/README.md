@@ -17,6 +17,33 @@ machine or container passes `--host 0.0.0.0` and keeps it behind its own access
 control. Releases before `--host` existed listen on all interfaces and ignore the flag,
 so passing it is safe on any version.
 
+Two more rules keep a web page in the user's own browser out:
+
+- While it listens on a loopback address, a request must name a loopback host
+  (`localhost`, `127.0.0.1` or `[::1]`, any port) or one listed in `--allowed-hosts a,b`
+  / `CMS_ALLOWED_HOSTS=a,b`. A page that reaches `127.0.0.1` through DNS rebinding names
+  its own domain and gets `403`. With `--allowed-hosts` set the check runs on any listen
+  address. With another `--host` and no `--allowed-hosts` it is off, because a proxy in
+  front names whatever host it is reached by; that also gives up the rebinding protection.
+- A write (any method but `GET`, `HEAD`, `OPTIONS`) that carries an `Origin` header gets
+  `403` unless that origin is the server's own or listed in `--allowed-origins a,b` /
+  `CMS_ALLOWED_ORIGINS=a,b`. Its own means the host the request names, or the first
+  `X-Forwarded-Host` a proxy sets. That includes the multipart media upload, which a form
+  on any site can post without a CORS preflight. A request without `Origin` (a server-side
+  caller) is not affected.
+
+Behind a proxy:
+
+- A forwarder that reaches the CLI on `127.0.0.1` and keeps the public `Host` lists that
+  host: `--allowed-hosts 4400-box.example.dev`.
+- A proxy that forwards a browser's `Origin` either sets `X-Forwarded-Host` to the host the
+  browser called it on (then nothing else is needed, whatever that host is per deployment),
+  lists the app's origins (`--allowed-origins https://app.example.com`), or drops `Origin`
+  after its own checks.
+
+These rules belong to the CLI. `createServer` is unchanged; a host that embeds it can wrap
+its `fetch` with the exported `guardRequests`.
+
 `127.0.0.1` is IPv4 only. Connect to `127.0.0.1`, not `localhost`: a client that
 resolves `localhost` to `::1` first will not reach it. To listen on IPv6 loopback,
 pass `--host ::1` (or `--host '[::1]'`).
