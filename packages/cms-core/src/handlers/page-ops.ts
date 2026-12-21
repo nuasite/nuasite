@@ -124,9 +124,21 @@ export async function checkSlugExists(deps: PageOpsDeps, slug: string): Promise<
 
 // --- Internal helpers ---
 
+/**
+ * The page path as a path below `src/pages`, or null when it could step out of it: a `.` or `..` segment,
+ * a backslash or a NUL. A browser normalizes `location.pathname` before the editor sends it, so a real page never has one.
+ */
+function pagePathStem(pagePath: string): string | null {
+	if (pagePath.includes('\\') || pagePath.includes('\0')) return null
+	const segments = pagePath.split('/').filter(segment => segment !== '')
+	if (segments.some(segment => segment === '.' || segment === '..')) return null
+	return segments.join('/') || 'index'
+}
+
 /** The file serving a page's address: `<path>.astro|.md|.mdx`, or `<path>/index.*`. A new page must not take an address one of them serves. */
 async function findPageFile(deps: PageOpsDeps, pagePath: string): Promise<string | null> {
-	const normalized = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index'
+	const normalized = pagePathStem(pagePath)
+	if (normalized === null) return null
 
 	for (const ext of PAGE_EXTENSIONS) {
 		const direct = `src/pages/${normalized}${ext}`

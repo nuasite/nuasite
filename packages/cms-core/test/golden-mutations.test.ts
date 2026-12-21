@@ -373,6 +373,28 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		expect(await fileExists(root, 'src/pages/news.astro')).toBe(false)
 	})
 
+	// A page path names a page under src/pages, never a file next to it or above it.
+	test('a page path with a . or .. segment, a backslash or a NUL names no page', async () => {
+		const { core, root } = await freshCore()
+		await fs.writeFile(path.join(root, 'notes.md'), '# Root notes\n')
+		await fs.writeFile(path.join(root, 'src/notes.md'), '# Src notes\n')
+
+		for (const pagePath of ['/../../notes', '/../notes', '/about/../../notes', '/./about', '/..\\..\\notes', '/about\0']) {
+			expect(await core.deletePage({ pagePath })).toEqual({ success: false, error: `Page not found: ${pagePath}` })
+			expect(await core.duplicatePage({ sourcePagePath: pagePath, slug: 'stolen' })).toEqual({
+				success: false,
+				error: `Source page not found: ${pagePath}`,
+			})
+		}
+		expect(await fileExists(root, 'notes.md')).toBe(true)
+		expect(await fileExists(root, 'src/notes.md')).toBe(true)
+		expect(await fileExists(root, 'src/pages/about.astro')).toBe(true)
+		expect(await fileExists(root, 'src/pages/stolen.astro')).toBe(false)
+
+		// Doubled and trailing slashes still name the page.
+		expect(await core.duplicatePage({ sourcePagePath: '//about/', slug: 'about-copy' })).toMatchObject({ success: true })
+	})
+
 	// ---- deletePage ----
 	test('deletePage removes the resolved page file', async () => {
 		const { core, root } = await freshCore()
