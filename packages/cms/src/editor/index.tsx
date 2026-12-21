@@ -27,7 +27,7 @@ import { TextStyleToolbar } from './components/text-style-toolbar.tsx'
 import { ToastContainer } from './components/toast/toast-container.tsx'
 import { Toolbar } from './components/toolbar.tsx'
 import { getConfig } from './config.ts'
-import { Z_INDEX } from './constants.ts'
+import { CSS, Z_INDEX } from './constants.ts'
 import { disableAllInteractiveElements, enableAllInteractiveElements, logDebug } from './dom.ts'
 import { discardAllChanges, handleColorChange, saveAllChanges, startEditMode, stopEditMode, toggleShowOriginal } from './editor.ts'
 import { canRedo, canUndo, performRedo, performUndo } from './history.ts'
@@ -791,7 +791,7 @@ class CmsEditor {
 
 	private setupUI(): void {
 		const hostElement = document.createElement('div')
-		hostElement.id = 'cms-app-host'
+		hostElement.id = CSS.APP_HOST_ID
 		hostElement.style.cssText = `position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: ${Z_INDEX.MODAL};`
 		document.body.appendChild(hostElement)
 

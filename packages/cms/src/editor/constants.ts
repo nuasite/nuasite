@@ -103,6 +103,8 @@ export const STORAGE_KEYS = {
 export const CSS = {
 	/** Data attribute for CMS UI elements (to prevent event propagation) */
 	UI_ATTRIBUTE: 'data-cms-ui',
+	/** ID of the element whose shadow root holds the editor's UI */
+	APP_HOST_ID: 'cms-app-host',
 	/** Data attribute for CMS element IDs */
 	ID_ATTRIBUTE: 'data-cms-id',
 	/** Data attribute for component IDs */
@@ -116,6 +118,9 @@ export const CSS = {
 	LOCKED_ATTRIBUTE: 'data-cms-locked',
 	/** Data attribute set during edit mode on elements whose click hands their collection entry to the host. */
 	ENTRY_HANDOVER_ATTRIBUTE: 'data-cms-entry-handover',
+	/** Data attribute set during edit mode on elements whose click the editor handles itself and stops there
+	 *  (an image opens the media library, a reference its picker). Inside a disabled link the click still reaches them. */
+	EDITOR_CLICK_ATTRIBUTE: 'data-cms-click',
 } as const
 
 /**

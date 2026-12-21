@@ -477,3 +477,135 @@ test('a click after edit mode restarted searches again, though the previous sess
 	expect(locked.hasAttribute('data-cms-locked')).toBe(false)
 	expect(locked.contentEditable).toBe('true')
 })
+
+test('in edit mode a card link opens the media library for its image and edits its title, and navigates again after', async () => {
+	const manifest: CmsManifest = {
+		entries: {
+			'card-img': { id: 'card-img', tag: 'img', text: '', sourcePath: 'src/components/Card.astro', sourceLine: 3 },
+			'card-title': { id: 'card-title', tag: 'h3', text: 'Post title', sourcePath: 'src/components/Card.astro', sourceLine: 4 },
+		},
+		components: {},
+		componentDefinitions: {},
+	}
+	spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async () => Response.json(manifest), { preconnect: fetch.preconnect }))
+	document.body.innerHTML = `
+    <a href="/blog/post" class="card">
+      <img data-cms-id="card-img" data-cms-img src="/cover.jpg" alt="Cover">
+      <h3 data-cms-id="card-title">Post title</h3>
+    </a>
+  `
+	const link = document.querySelector('a')!
+	const img = document.querySelector('img')!
+	const title = document.querySelector('h3')!
+	let siteHandlerRan = 0
+	link.addEventListener('click', () => siteHandlerRan++)
+	const click = (el: Element) => {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		el.dispatchEvent(event)
+		return event.defaultPrevented
+	}
+
+	await startEditMode(mockConfig, () => {})
+	try {
+		expect(click(img)).toBe(true)
+		expect(signals.isMediaLibraryOpen.value).toBe(true)
+		signals.resetMediaLibraryState()
+
+		expect(click(title)).toBe(true)
+		expect(title.contentEditable).toBe('true')
+		expect(signals.isMediaLibraryOpen.value).toBe(false)
+		expect(siteHandlerRan).toBe(0)
+	} finally {
+		stopEditMode(() => {})
+	}
+
+	expect(click(title)).toBe(false)
+	expect(click(img)).toBe(false)
+	expect(siteHandlerRan).toBe(2)
+	expect(img.hasAttribute('data-cms-click')).toBe(false)
+})
+
+test('in edit mode a link, button or island in a markdown body opens the markdown editor, and the page handlers there do not run', async () => {
+	const requests: string[] = []
+	const manifest: CmsManifest = {
+		entries: {
+			'post-body': {
+				id: 'post-body',
+				tag: 'div',
+				text: '',
+				sourcePath: 'src/content/blog/post.mdx',
+				sourceLine: 1,
+				contentPath: 'src/content/blog/post.mdx',
+			},
+		},
+		components: {},
+		componentDefinitions: {},
+	}
+	spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+		requests.push(input instanceof Request ? input.url : input.toString())
+		return Response.json(manifest)
+	}, { preconnect: fetch.preconnect }))
+	document.body.innerHTML = `
+    <div data-cms-id="post-body" data-cms-markdown>
+      <p>Read <a href="/elsewhere">elsewhere</a>.</p>
+      <div class="island-root"><button type="button">Go</button><span role="link">Docs</span></div>
+    </div>
+  `
+	const pageHandlers: string[] = []
+	const button = document.querySelector('button')!
+	button.addEventListener('click', () => pageHandlers.push('button'))
+	document.querySelector('.island-root')!.addEventListener('click', () => pageHandlers.push('island root'))
+	document.querySelector('a')!.addEventListener('click', () => pageHandlers.push('link'))
+
+	await startEditMode(mockConfig, () => {})
+	try {
+		for (const target of [button, document.querySelector('[role="link"]')!, document.querySelector('a')!]) {
+			const before = requests.length
+			const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+			target.dispatchEvent(event)
+			expect(event.defaultPrevented).toBe(true)
+			// The markdown handler starts by fetching the manifest again.
+			expect(requests.length).toBeGreaterThan(before)
+		}
+		expect(pageHandlers).toEqual([])
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
+test('in edit mode a locked link says why it cannot be edited, and its own page handlers do not run', async () => {
+	// A nav item from data the source finder could not place; an island hydrated a handler on it earlier.
+	document.body.innerHTML = `<nav><a href="/team" data-cms-id="no-source-id">Text with no source path</a></nav>`
+	const link = document.querySelector('a')!
+	const pageHandlers: string[] = []
+	link.addEventListener('click', () => pageHandlers.push('link'))
+	document.querySelector('nav')!.addEventListener('click', () => pageHandlers.push('nav'))
+	await startEditMode(mockConfig, () => {})
+	try {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		link.dispatchEvent(event)
+		expect(event.defaultPrevented).toBe(true)
+		expect(pageHandlers).toEqual([])
+		expect(signals.toasts.value).toHaveLength(1)
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
+test('in edit mode a locked text in a link says why it cannot be edited, and the link does not navigate', async () => {
+	document.body.innerHTML = `<a href="/team"><span data-cms-id="no-source-id">Text with no source path</span></a>`
+	let siteHandlerRan = false
+	document.querySelector('a')!.addEventListener('click', () => {
+		siteHandlerRan = true
+	})
+	await startEditMode(mockConfig, () => {})
+	try {
+		const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+		document.querySelector('span')!.dispatchEvent(event)
+		expect(event.defaultPrevented).toBe(true)
+		expect(siteHandlerRan).toBe(false)
+		expect(signals.toasts.value).toHaveLength(1)
+	} finally {
+		stopEditMode(() => {})
+	}
+})

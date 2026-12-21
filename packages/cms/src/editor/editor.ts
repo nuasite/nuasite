@@ -12,9 +12,11 @@ import {
 	getEditableHtmlFromElement,
 	getEditableTextFromElement,
 	initHighlightSystem,
+	isEditorClickFor,
 	logDebug,
 	makeElementEditable,
 	makeElementNonEditable,
+	stopEditorClick,
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
@@ -140,6 +142,8 @@ function handleLockedClick(event: Event, session: EditSession): void {
 	const target = event.currentTarget
 	// Its listener outlives a rewire, which removes the lock.
 	if (target instanceof HTMLElement && !target.hasAttribute(CSS.LOCKED_ATTRIBUTE)) return
+	if (target instanceof HTMLElement && !isEditorClickFor(target, event)) return
+	stopEditorClick(event)
 	const id = target instanceof HTMLElement ? target.getAttribute(CSS.ID_ATTRIBUTE) : null
 	const locating = locatingEntries.get(session.signal) ?? new Set<string>()
 	locatingEntries.set(session.signal, locating)
@@ -534,7 +538,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Skipping element without source path:', cmsId)
 		makeElementNonEditable(el)
 		el.setAttribute(CSS.LOCKED_ATTRIBUTE, 'true')
-		el.addEventListener('click', event => handleLockedClick(event, session), { signal: editModeSignal })
+		el.addEventListener('click', event => handleLockedClick(event, session), { signal: editModeSignal, capture: true })
 		return
 	}
 
@@ -737,11 +741,12 @@ function setupEntryHandoverClickHandler(el: HTMLElement, message: CmsOpenEntryMe
 	el.style.cursor = 'pointer'
 	// Lets a click inside a disabled link reach this handler (see disableAllInteractiveElements)
 	el.setAttribute(CSS.ENTRY_HANDOVER_ATTRIBUTE, 'true')
+	// Capturing: a link or button in the field takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
-		e.preventDefault()
-		e.stopPropagation()
+		if (!isEditorClickFor(el, e)) return
+		stopEditorClick(e)
 		postToParent(message)
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**
@@ -821,6 +826,7 @@ export function stopEditMode(onStateChange?: () => void): void {
 		makeElementNonEditable(el)
 		el.removeAttribute(CSS.LOCKED_ATTRIBUTE)
 		el.removeAttribute(CSS.ENTRY_HANDOVER_ATTRIBUTE)
+		el.removeAttribute(CSS.EDITOR_CLICK_ATTRIBUTE)
 	})
 }
 
@@ -1401,13 +1407,13 @@ function setupReferenceClickHandler(
 	signal: AbortSignal,
 ): void {
 	el.style.cursor = 'pointer'
-	// Remove the disabled guard so our click handler can fire
-	// (disableAllInteractiveElements adds a capturing handler that blocks clicks on <a> elements)
-	el.removeAttribute('data-cms-disabled')
+	// Lets the click reach this handler when the element is a link or sits in one (see disableAllInteractiveElements)
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
+	// Capturing: a link in the reference (an author's page) takes no click before this one stops it.
 	el.addEventListener('click', (e) => {
-		e.preventDefault()
-		e.stopPropagation()
+		if (!isEditorClickFor(el, e)) return
+		stopEditorClick(e)
 
 		logDebug(config.debug, 'Reference element clicked:', cmsId, entry.referenceCollection)
 
@@ -1443,7 +1449,7 @@ function setupReferenceClickHandler(
 			currentValues: [],
 			cursorPos: { x: rect.left, y: rect.bottom + 4 },
 		})
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**
@@ -1458,10 +1464,13 @@ function setupMarkdownClickHandler(
 ): void {
 	// Add visual indicator that this is a markdown-editable element
 	el.style.cursor = 'pointer'
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 
+	// Capturing: a click on a link, button or island in the content opens the editor, and the page's
+	// handlers there do not run (see disableAllInteractiveElements).
 	el.addEventListener('click', async (e) => {
-		e.preventDefault()
-		e.stopPropagation()
+		if (!isEditorClickFor(el, e)) return
+		stopEditorClick(e)
 
 		logDebug(config.debug, 'Markdown element clicked:', cmsId)
 
@@ -1518,7 +1527,7 @@ function setupMarkdownClickHandler(
 			signals.showToast(STRINGS.editor.markdownLoadFailed(message), 'error')
 			logDebug(config.debug, 'Failed to fetch markdown content:', error)
 		}
-	}, { signal })
+	}, { signal, capture: true })
 }
 
 /**
@@ -1574,6 +1583,8 @@ function setupImageClickHandler(
 		}
 	}
 
+	// An image in a link (a card, a logo) still opens the media library (see disableAllInteractiveElements)
+	el.setAttribute(CSS.EDITOR_CLICK_ATTRIBUTE, 'true')
 	el.addEventListener('click', (e) => {
 		e.preventDefault()
 		e.stopPropagation()

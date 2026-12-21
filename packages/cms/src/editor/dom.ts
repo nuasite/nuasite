@@ -413,57 +413,109 @@ export function logDebug(debug: boolean, ...args: any[]): void {
 	console.debug('[CMS]', ...args)
 }
 
+const DISABLED_ATTRIBUTE = 'data-cms-disabled'
+
 /**
- * Disable all interactive elements (links, buttons, forms) to prevent
- * accidental navigation or form submission while in edit mode.
+ * What edit mode keeps from acting: following a link, pressing a button. A `role="link"` element is a
+ * link a script follows. Forms are kept from submitting separately.
+ */
+const LINK_OR_BUTTON = 'a, [role="link"], button, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"]'
+
+/** Elements disabled with a listener of their own, and the event it listens to, so re-enabling takes each one off. */
+const disabledElements = new Map<Element, 'click' | 'submit'>()
+
+function isEditorUi(el: Element): boolean {
+	return el.closest(`[${CSS.UI_ATTRIBUTE}]`) !== null
+}
+
+/** The editor's UI: marked, a `cms-*` element, or the host of the shadow root it renders in. */
+function isEditorUiNode(el: Element): boolean {
+	return el.hasAttribute(CSS.UI_ATTRIBUTE) || el.id === CSS.APP_HOST_ID || el.tagName.startsWith('CMS-')
+}
+
+/**
+ * Elements whose click the editor handles on the element itself and stops there (an image opening the
+ * media library, a locked text saying why it cannot be edited). Inside a disabled link the click still
+ * reaches them. One that wraps a link (a markdown body, a reference, an entry field) listens in the
+ * capture phase instead, so it takes the click before the link and the page's handlers inside it.
+ */
+const EDITOR_CLICK_SELECTOR = `[${CSS.EDITOR_CLICK_ATTRIBUTE}], [${CSS.ENTRY_HANDOVER_ATTRIBUTE}], [${CSS.LOCKED_ATTRIBUTE}]`
+
+/**
+ * Whether a click is for the editor element `el` itself, and not for one inside it that handles its own
+ * (an image in a markdown body). A capturing handler sees both, the inner one's click first.
+ */
+export function isEditorClickFor(el: Element, event: Event): boolean {
+	return event.target instanceof Element && event.target.closest(EDITOR_CLICK_SELECTOR) === el
+}
+
+/**
+ * End a click the editor took: nothing is followed, and no page handler runs, those on the same element
+ * included. A handler calling this listens in the capture phase, so on a link that is itself the editor
+ * element (a nav item whose text has no source) it runs before the page's handlers on that link: at the
+ * target, capturing listeners come first.
+ */
+export function stopEditorClick(event: Event): void {
+	event.preventDefault()
+	event.stopPropagation()
+	event.stopImmediatePropagation()
+}
+
+function disableElement(el: Element, type: 'click' | 'submit'): void {
+	el.setAttribute(DISABLED_ATTRIBUTE, 'true')
+	if (disabledElements.has(el)) return
+	disabledElements.set(el, type)
+	el.addEventListener(type, preventInteraction, true)
+}
+
+/**
+ * A link, button or form the page rendered after edit mode started (an island's menu, a nav a script
+ * builds, a page the client router swapped in, a web component's shadow root) is disabled on its first
+ * click or submit. The window sees the event before the element does, and a listener added on the way is
+ * still called for this event. The path is the composed one, so a link in an open shadow root is found too.
+ */
+function disableLateElement(event: Event): void {
+	const path = event.composedPath().filter((node): node is Element => node instanceof Element)
+	if (path.length === 0 || path.some(isEditorUiNode)) return
+	if (event.type === 'submit') {
+		const form = path[0]
+		if (form instanceof HTMLFormElement && !disabledElements.has(form)) disableElement(form, 'submit')
+		return
+	}
+	const el = path.find(node => node.matches(LINK_OR_BUTTON))
+	if (el && !disabledElements.has(el)) disableElement(el, 'click')
+}
+
+/**
+ * Disable all interactive elements (links, buttons, forms) to prevent accidental navigation or form
+ * submission while in edit mode, those the page adds later included. A click on a link selects or edits
+ * what was clicked instead: its text, or the element inside it the editor handles (see `preventInteraction`).
  */
 export function disableAllInteractiveElements(): void {
-	// Disable links
-	const links = document.querySelectorAll('a')
-	links.forEach(link => {
-		link.setAttribute('data-cms-disabled', 'true')
-		link.addEventListener('click', preventInteraction, true)
-	})
-
-	// Disable buttons (submit, button, reset)
-	const buttons = document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="reset"]')
-	buttons.forEach(button => {
-		button.setAttribute('data-cms-disabled', 'true')
-		button.addEventListener('click', preventInteraction, true)
-	})
-
-	// Disable form submissions
-	const forms = document.querySelectorAll('form')
-	forms.forEach(form => {
-		form.setAttribute('data-cms-disabled', 'true')
-		form.addEventListener('submit', preventInteraction, true)
-	})
+	for (const el of document.querySelectorAll(LINK_OR_BUTTON)) {
+		if (!isEditorUi(el)) disableElement(el, 'click')
+	}
+	for (const form of document.querySelectorAll('form')) {
+		if (!isEditorUi(form)) disableElement(form, 'submit')
+	}
+	window.addEventListener('click', disableLateElement, true)
+	window.addEventListener('submit', disableLateElement, true)
 }
 
 /**
  * Re-enable all interactive elements that were disabled.
  */
 export function enableAllInteractiveElements(): void {
-	// Re-enable links
-	const links = document.querySelectorAll('a[data-cms-disabled]')
-	links.forEach(link => {
-		link.removeAttribute('data-cms-disabled')
-		link.removeEventListener('click', preventInteraction, true)
-	})
-
-	// Re-enable buttons
-	const buttons = document.querySelectorAll('button[data-cms-disabled], input[data-cms-disabled]')
-	buttons.forEach(button => {
-		button.removeAttribute('data-cms-disabled')
-		button.removeEventListener('click', preventInteraction, true)
-	})
-
-	// Re-enable forms
-	const forms = document.querySelectorAll('form[data-cms-disabled]')
-	forms.forEach(form => {
-		form.removeAttribute('data-cms-disabled')
-		form.removeEventListener('submit', preventInteraction, true)
-	})
+	window.removeEventListener('click', disableLateElement, true)
+	window.removeEventListener('submit', disableLateElement, true)
+	for (const [el, type] of disabledElements) {
+		el.removeAttribute(DISABLED_ATTRIBUTE)
+		el.removeEventListener(type, preventInteraction, true)
+	}
+	disabledElements.clear()
+	for (const el of document.querySelectorAll(`[${DISABLED_ATTRIBUTE}]`)) {
+		el.removeAttribute(DISABLED_ATTRIBUTE)
+	}
 }
 
 /**
@@ -480,15 +532,22 @@ export function enableAllLinks(): void {
 	enableAllInteractiveElements()
 }
 
+/**
+ * Keeps a disabled element from acting: the browser does not follow or submit it, and the page's own
+ * handlers on it and above it do not run. A text inside a link still takes the caret, since that
+ * happens on mousedown.
+ */
 function preventInteraction(event: Event): void {
-	const target = event.currentTarget as HTMLElement
-	if (target.hasAttribute('data-cms-disabled')) {
-		event.preventDefault()
-		// An entry field inside a link hands its entry to the host on click, so the click must reach it.
-		if (event.target instanceof Element && event.target.closest(`[${CSS.ENTRY_HANDOVER_ATTRIBUTE}]`)) return
-		event.stopPropagation()
-		event.stopImmediatePropagation()
-	}
+	const el = event.currentTarget as Element
+	if (!el.hasAttribute(DISABLED_ATTRIBUTE)) return
+	event.preventDefault()
+	// The editor's own click on the disabled element or inside it must reach that element, which stops the
+	// click itself. One around the disabled element does not count: it took the click in the capture phase
+	// already, and letting the click on here would run the page's handlers on the link or button.
+	const handler = event.target instanceof Element ? event.target.closest(EDITOR_CLICK_SELECTOR) : null
+	if (handler && el.contains(handler)) return
+	event.stopPropagation()
+	event.stopImmediatePropagation()
 }
 
 // Chromium exposes `caretRangeFromPoint`; Firefox exposes `caretPositionFromPoint`.
