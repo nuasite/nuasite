@@ -21,7 +21,8 @@ navigation, a save state and a style of its own.
 | Collections and entries                      | Collection browser in the page         | Host's collections view; `collectionManagement: false`, `openEntriesInParent`    |
 | Redirects                                    | Toolbar menu, modal in the page        | Host's navigation opens it with `cms-open-redirects` (a host view later)         |
 | Select Element                               | Toolbar menu                           | Host's button, `cms-set-select-mode`, `isSelecting` in `cms-state-changed`       |
-| SEO, new and delete page, highlights         | Toolbar menu, panels in the page       | Not offered with `toolbar: false` yet: no host command for them so far           |
+| SEO, new and delete page                     | Toolbar menu, dialogs in the page      | Host's menu opens the dialogs: `cms-open-seo`, `cms-open-*-page`                 |
+| Outlines toggle, next change                 | Toolbar                                | Host's toggle and button: `cms-set-highlights`, `cms-next-change`                |
 | Text, image, list item and component editing | In the page                            | In the page, styled by the host                                                  |
 | Outlines of editable elements                | In the page                            | In the page, styled by the host                                                  |
 | Activation (the floating button)             | Always shown when the editor is loaded | Gone: `toolbar: false`; the host decides when editing starts                     |
@@ -46,14 +47,15 @@ user's session should also be framed only where `frame-ancestors` allows.
 From the editor to the host:
 
 - `cms-hello` (as soon as the editor starts in a document, before the manifest loads):
-  `capabilities`, what this editor takes from a host (`host-controls`, `theme`). The host resets
-  its state for the new document and sends its features and theme in reply. A site pins its own
+  `capabilities`, what this editor takes from a host (`host-controls`, `theme`, `host-actions`).
+  The host resets its state for the new document and sends its features and theme in reply. A site pins its own
   `@nuasite/cms`, so a host checks the list before it hides the toolbar or draws its own controls;
   an older editor sends no hello and no list, and keeps its own toolbar.
 - `cms-ready` (when the manifest loads): page path and title, the site's pages, collections, SEO,
   and the same `capabilities`.
 - `cms-state-changed`: edit mode on or off, pending edits by kind and in total, undo and redo
-  availability, whether Select Element is on.
+  availability, whether Select Element is on, the outlines setting, which of New Page, Delete
+  Page and SEO this page offers, and whether a dialog or panel of the editor is open.
 - `cms-page-navigated`, `cms-element-selected`, `cms-element-deselected`, `cms-open-entry`.
 - `cms-save-result`, the answer to `cms-save`: success, how many edits were written, the server's
   reasons for each refused edit.
@@ -70,9 +72,11 @@ From the host to the editor:
   `cms-save-result` arrives.
 - `cms-set-theme { preset, theme }`: the look of the editor's controls (below).
 - `cms-open-redirects`, `cms-deselect-element`: as before.
-
-The rest of the toolbar's menu (SEO, new and delete page, the highlights toggle) has no host
-command yet, so a host that hides the toolbar does not offer it.
+- `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights { visible }`,
+  `cms-next-change` (`host-actions`): the rest of the toolbar. The editor opens its own dialogs,
+  styled by the host's theme, and only where `cms-state-changed` says the page offers them; not
+  while a save runs, and not while one of its dialogs, editors or panels is open (`isDialogOpen`),
+  so the host disables its menu meanwhile.
 
 ## Theming
 

@@ -184,7 +184,7 @@ test('buildReadyMessage creates correct message structure', () => {
 	expect(msg.data.componentDefinitions).toHaveProperty('Hero')
 	expect(msg.data.metadata?.version).toBe('1.0')
 	// A host shows its own controls only for an editor that says it takes them.
-	expect(msg.data.capabilities).toEqual(['host-controls', 'theme'])
+	expect(msg.data.capabilities).toEqual(['host-controls', 'theme', 'host-actions'])
 })
 
 test('buildReadyMessage resolves page title from pages array', () => {

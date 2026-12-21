@@ -238,6 +238,11 @@ const CmsUI = () => {
 
 	// Send cms-state-changed when editor state changes. Read in render, so a change re-renders.
 	const isSelecting = signals.isSelectMode.value
+	const highlightsVisible = signals.showEditableHighlights.value
+	const canCreatePage = signals.canCreatePage.value
+	const canDeletePage = signals.canDeletePage.value
+	const hasSeo = signals.hasSeoEditor.value
+	const isDialogOpen = signals.isEditorOverlayOpen.value
 	const prevStateRef = useRef<string>('')
 	useEffect(() => {
 		const state = buildEditorState({
@@ -254,6 +259,11 @@ const CmsUI = () => {
 			canUndo: canUndo.value,
 			canRedo: canRedo.value,
 			isSelecting,
+			highlightsVisible,
+			canCreatePage,
+			canDeletePage,
+			hasSeo,
+			isDialogOpen,
 		})
 
 		const key = JSON.stringify(state)
@@ -295,11 +305,28 @@ const CmsUI = () => {
 			} else if (msg.type === 'cms-set-features') {
 				signals.setFeatures(msg.features)
 			} else if (msg.type === 'cms-open-redirects') {
-				// As from the toolbar: not without editing, and not over an open editor, whose unsaved
-				// work the modal would cover (the markdown editor renders above it).
-				const busy = signals.isMarkdownEditorOpen.value || signals.isMarkdownPreview.value || signals.isColorEditorOpen.value
-					|| signals.isAttributeEditorOpen.value || signals.isBgImageOverlayOpen.value
-				if (signals.isInlineEditingEnabled.value && !busy) signals.openRedirectsManager()
+				// As from the toolbar: not without editing, and not over an open editor, panel or dialog,
+				// whose unsaved work the modal would cover or reset.
+				if (signals.isInlineEditingEnabled.value && !signals.isEditorOverlayOpen.value) signals.openRedirectsManager()
+			} else if (msg.type === 'cms-open-create-page' || msg.type === 'cms-open-delete-page' || msg.type === 'cms-open-seo') {
+				// Only what the toolbar's menu would offer here (the flags in `cms-state-changed`), not
+				// over an open editor, panel or dialog (opening one again would reset its form, or a
+				// running delete), and not while a save writes the page a dialog would change.
+				if (signals.isEditorOverlayOpen.value || signals.isSaving.value) return
+				if (msg.type === 'cms-open-create-page') {
+					if (signals.canCreatePage.value) signals.setCreatePageOpen(true)
+				} else if (msg.type === 'cms-open-delete-page') {
+					if (signals.canDeletePage.value) signals.openDeletePageDialog({ pathname: window.location.pathname })
+				} else if (signals.hasSeoEditor.value) {
+					signals.openSeoEditor()
+				}
+			} else if (msg.type === 'cms-set-highlights') {
+				if (typeof msg.visible !== 'boolean' || msg.visible === signals.showEditableHighlights.value) return
+				signals.setShowEditableHighlights(msg.visible)
+				saveSettingsToStorage(signals.settings.value)
+			} else if (msg.type === 'cms-next-change') {
+				// As the toolbar's arrow, which is not shown during a save or while comparing.
+				if (!signals.isSaving.value && !signals.showingOriginal.value) signals.navigateToNextChange()
 			}
 		}
 
@@ -545,7 +572,6 @@ const CmsUI = () => {
 	const toasts = signals.toasts.value
 	const collectionDefinitions = manifest.collectionDefinitions ?? {}
 	const showEditableHighlights = signals.showEditableHighlights.value
-	const hasSeoData = !!(manifest as any).seo
 
 	// Check if selected text element allows inline styling
 	const selectedElementCmsId = textSelectionState.element?.getAttribute('data-cms-id')
@@ -632,7 +658,7 @@ const CmsUI = () => {
 							},
 							onEditContent: handleEditContent,
 							onToggleHighlights: handleToggleHighlights,
-							onSeoEditor: hasSeoData ? handleSeoEditor : undefined,
+							onSeoEditor: hasSeo ? handleSeoEditor : undefined,
 							onOpenCollection: handleOpenCollection,
 							onOpenCollections: openCollectionsBrowser,
 						}}

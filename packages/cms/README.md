@@ -595,6 +595,11 @@ Sent whenever editor state changes (editing mode, dirty counts, deployment, undo
 | `state.canUndo`                   | `boolean`                      | Whether undo is available         |
 | `state.canRedo`                   | `boolean`                      | Whether redo is available         |
 | `state.isSelecting`               | `boolean`                      | Whether Select Element is on      |
+| `state.highlightsVisible`         | `boolean`                      | The outlines setting              |
+| `state.canCreatePage`             | `boolean`                      | Whether New Page is offered       |
+| `state.canDeletePage`             | `boolean`                      | Whether Delete Page is offered    |
+| `state.hasSeo`                    | `boolean`                      | Whether the SEO editor is offered |
+| `state.isDialogOpen`              | `boolean`                      | Whether a dialog or panel is open |
 
 ### `cms-page-navigated`
 
@@ -676,7 +681,13 @@ An editor that takes them lists `host-controls` in `cms-ready`'s `data.capabilit
 - `{ type: 'cms-undo' }` and `{ type: 'cms-redo' }` step through the edit history while edit mode is on.
 - `{ type: 'cms-set-select-mode', selecting: true }` enters Select Element as the toolbar menu does, `selecting: false` leaves it; ignored unless the `selectElement` feature is on. `cms-state-changed` reports it as `isSelecting`.
 
-New Page, Delete Page, the SEO editor, the highlights toggle and next change have no host command yet: with `toolbar: false` they are not offered.
+#### `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights`, `cms-next-change`
+
+The rest of the toolbar, for a host with its own menu. An editor that takes them lists `host-actions` in `data.capabilities`. The editor opens its own dialogs, styled by the host's theme.
+
+- `{ type: 'cms-open-create-page' }` opens New Page, `{ type: 'cms-open-delete-page' }` Delete Page for the page in the frame, `{ type: 'cms-open-seo' }` the SEO editor. Each is ignored where `cms-state-changed` says the page does not offer it (`canCreatePage`, `canDeletePage`, `hasSeo`), while a save runs, and while one of the editor's dialogs, editors or panels is open (`isDialogOpen`; opening a dialog again would reset its form). `cms-open-redirects` follows the same rule.
+- `{ type: 'cms-set-highlights', visible: true }` shows the outlines of editable elements, `visible: false` hides them; kept in the editor's settings and reported as `highlightsVisible`. Outlines are drawn only in edit mode.
+- `{ type: 'cms-next-change' }` scrolls to the next unsaved change; nothing happens without one, during a save or while comparing with the original.
 
 While a save runs, `cms-save`, `cms-discard` and `cms-set-editing` are ignored, and a `cms-save` is answered with `{ success: false, updated: 0, errors: ['busy'] }`. A host disables its Save and Discard from sending `cms-save` until `cms-save-result` arrives.
 

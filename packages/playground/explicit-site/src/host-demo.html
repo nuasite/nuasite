@@ -118,6 +118,21 @@
 				background: var(--soft);
 				font-weight: 500;
 			}
+			nav .action {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				width: 100%;
+				padding: 6px 8px;
+				border: 0;
+				background: none;
+				font: inherit;
+				text-align: left;
+				color: var(--fg);
+			}
+			nav .action:hover:not(:disabled) {
+				background: var(--soft);
+			}
 			.preview {
 				padding: 12px;
 				min-height: 0;
@@ -158,6 +173,7 @@
 			</div>
 			<span class="spacer"></span>
 			<span class="state" id="state"></span>
+			<button id="next-change" hidden>Next change</button>
 			<button id="discard" disabled>Discard</button>
 			<button id="save" class="primary" disabled>Save</button>
 		</header>
@@ -165,6 +181,13 @@
 			<nav>
 				<h2>Pages</h2>
 				<div id="pages"></div>
+				<div id="actions" hidden>
+					<h2>This page</h2>
+					<button class="action" id="create-page">New page</button>
+					<button class="action" id="delete-page">Delete page</button>
+					<button class="action" id="seo">SEO</button>
+					<label class="action"><input type="checkbox" id="highlights" /> Outline editable elements</label>
+				</div>
 			</nav>
 			<div class="preview"><iframe id="site" src="/" title="Site preview"></iframe></div>
 		</main>
@@ -203,9 +226,21 @@
 			let pages = []
 			let hasChanges = false
 			let saving = false
+			// The rest of the toolbar (`host-actions`), shown only for an editor that takes it.
+			let hostActions = false
+			let state = null
 			const updateButtons = () => {
 				$('save').disabled = !hasChanges || saving
 				$('discard').disabled = !hasChanges || saving
+				$('actions').hidden = !hostActions
+				$('next-change').hidden = !hostActions || !hasChanges
+				if (!state) return
+				// The editor ignores these while a save runs or one of its dialogs is open.
+				const busy = saving || state.isDialogOpen
+				$('create-page').disabled = !state.canCreatePage || busy
+				$('delete-page').disabled = !state.canDeletePage || busy
+				$('seo').disabled = !state.hasSeo || busy
+				$('highlights').checked = state.highlightsVisible
 			}
 
 			window.addEventListener('message', (event) => {
@@ -219,6 +254,8 @@
 					const hostControls = capabilities.includes('host-controls')
 					hasChanges = false
 					saving = false
+					hostActions = capabilities.includes('host-actions')
+					state = null
 					updateButtons()
 					$('state').textContent = ''
 					showControls(hostControls)
@@ -231,6 +268,7 @@
 					renderPages(pages, message.page.pathname)
 				} else if (message?.type === 'cms-state-changed') {
 					const { isEditing, dirtyCount } = message.state
+					state = message.state
 					hasChanges = message.state.hasChanges
 					$('preview').setAttribute('aria-pressed', String(!isEditing))
 					$('edit').setAttribute('aria-pressed', String(isEditing))
@@ -256,6 +294,12 @@
 				// The editor does not ask for a host: discarding cannot be undone, so the host asks.
 				if (confirm('Discard every unsaved change on this page?')) send({ type: 'cms-discard' })
 			})
+			// The editor opens its own dialogs for these, in the host's theme; Delete Page asks first.
+			$('create-page').addEventListener('click', () => send({ type: 'cms-open-create-page' }))
+			$('delete-page').addEventListener('click', () => send({ type: 'cms-open-delete-page' }))
+			$('seo').addEventListener('click', () => send({ type: 'cms-open-seo' }))
+			$('highlights').addEventListener('change', (event) => send({ type: 'cms-set-highlights', visible: event.target.checked }))
+			$('next-change').addEventListener('click', () => send({ type: 'cms-next-change' }))
 		</script>
 	</body>
 </html>
