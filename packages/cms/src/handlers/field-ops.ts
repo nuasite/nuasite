@@ -18,11 +18,11 @@ export interface FieldResponse {
 }
 
 export interface FieldWriteBody {
-	/** The value's address; for `add-item` the list's, for `remove-item` the item's. */
+	/** The value's address; for `add-item` the list's, for `remove-item` and `move-item` the item's. */
 	address: string
 	/** The new value (`update`), or the item to add (`add-item`). */
 	value?: unknown
-	/** Where `add-item` inserts; the end of the list when absent. */
+	/** Where `add-item` inserts (the end of the list when absent), or where `move-item` puts the item. */
 	index?: number
 	/** The entry file's hash the edit was made against: a file that changed since is not written. */
 	baseHash?: string
@@ -34,7 +34,7 @@ export interface FieldWriteBody {
 	fallbackFrom?: string
 }
 
-export type FieldWriteOperation = 'update' | 'add-item' | 'remove-item'
+export type FieldWriteOperation = 'update' | 'add-item' | 'remove-item' | 'move-item'
 
 const fail = (status: number, error: string): FieldResponse => ({ status, body: { success: false, error } })
 
@@ -112,10 +112,11 @@ export function scannedCollection(definitions: Record<string, CollectionDefiniti
 	return definitions && Object.hasOwn(definitions, name) ? definitions[name] : undefined
 }
 
-/** The body of a field write, or why it is refused: an address always, a value for `update` and `add-item`. */
+/** The body of a field write, or why it is refused: an address always, a value for `update` and `add-item`, an index for `move-item`. */
 function checkedBody(operation: FieldWriteOperation, body: unknown): FieldWriteBody | FieldResponse {
 	if (!isContainer(body) || Array.isArray(body) || typeof body.address !== 'string') return fail(400, 'address is required')
-	if (operation !== 'remove-item' && !('value' in body)) return fail(400, 'value is required')
+	if ((operation === 'update' || operation === 'add-item') && !('value' in body)) return fail(400, 'value is required')
+	if (operation === 'move-item' && !Number.isInteger(body.index)) return fail(400, 'index is required')
 	if (body.baseHash !== undefined && typeof body.baseHash !== 'string') return fail(400, 'baseHash must be a string')
 	if (body.fallbackFrom !== undefined && typeof body.fallbackFrom !== 'string') return fail(400, 'fallbackFrom must be a string')
 	return body as unknown as FieldWriteBody
@@ -154,7 +155,7 @@ export async function writeField(
 	const target = resolve(body.address, definitions)
 	if ('status' in target) return target
 	if (operation === 'add-item' && (target.item || target.field.type !== 'array')) return fail(400, `${body.address} is not a list`)
-	if (operation === 'remove-item' && !target.item) return fail(400, `${body.address} is not a list item`)
+	if ((operation === 'remove-item' || operation === 'move-item') && !target.item) return fail(400, `${body.address} is not a list item`)
 
 	const entry = await core.getEntry(target.collection, target.id)
 	if (!entry) return fail(404, `Entry file not found: ${target.collection}/${target.id}`)
@@ -181,7 +182,11 @@ export async function writeField(
 		if (typeof last === 'number') {
 			if (!Array.isArray(parent) || last >= parent.length) return fail(400, `No item ${last} in ${segments.slice(0, -1).join('.')}`)
 			if (operation === 'remove-item') parent.splice(last, 1)
-			else parent[last] = body.value
+			else if (operation === 'move-item') {
+				const to = body.index!
+				if (to < 0 || to >= parent.length) return fail(400, `No position ${to} in ${segments.slice(0, -1).join('.')}`)
+				parent.splice(to, 0, ...parent.splice(last, 1))
+			} else parent[last] = body.value
 		} else {
 			parent[last] = body.value
 		}

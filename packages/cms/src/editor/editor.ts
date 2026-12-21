@@ -17,6 +17,7 @@ import {
 	makeElementNonEditable,
 } from './dom.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
+import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, recordChange, recordTextChange } from './history.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import { postToParent } from './post-message.ts'
@@ -326,19 +327,103 @@ const fieldBaseHashes = new Map<string, string>()
 /** The read of {@link fieldBaseHashes} the page started; a save waits for it, so an edit is not sent before its hash is known. */
 let fieldBaseHashesLoading: Promise<void> = Promise.resolve()
 
-/** Read the file hash of every entry the page's marked fields lie in, once per entry. */
-async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Promise<void> {
+/**
+ * Entries whose list a control on this page moved, duplicated or removed an item of. The page's item
+ * addresses are the old indices until it reloads, so no write for such an entry is sent before that:
+ * it would land on whatever item now sits at the index.
+ */
+const restructuredEntries = new Set<string>()
+
+/** Read the file hash of every entry the page's marked fields and marked lists lie in, once per entry. */
+export async function loadFieldBaseHashes(apiBase: string, manifest: CmsManifest): Promise<void> {
 	fieldBaseHashes.clear()
 	const addressByEntry = new Map<string, string>()
 	for (const entry of Object.values(manifest.entries)) {
 		if (entry.fieldAddress) addressByEntry.set(fieldEntryKey(entry.fieldAddress), entry.fieldAddress)
 	}
+	// A list's markers are not manifest entries; a list may be the only thing of its entry on the page.
+	for (const list of document.querySelectorAll('[data-nua-list]')) {
+		const address = list.getAttribute('data-nua-list')
+		if (address?.includes('#') && !addressByEntry.has(fieldEntryKey(address))) addressByEntry.set(fieldEntryKey(address), address)
+	}
 	await Promise.all(
-		[...addressByEntry].map(async ([key, address]) => {
+		[...addressByEntry].filter(([key]) => !restructuredEntries.has(key)).map(async ([key, address]) => {
 			const hash = await readFieldHash(apiBase, address)
 			if (hash) fieldBaseHashes.set(key, hash)
 		}),
 	)
+}
+
+export type ListItemAction = 'up' | 'down' | 'duplicate' | 'remove'
+
+/**
+ * Where a `data-nua-item` element sits: its address, its list's address, its index and the list's length.
+ * The index is the file's (from the address), the length what the page renders, so the controls expect
+ * the whole list rendered in order; on a slice the server still refuses a move past the list's end.
+ */
+export function listItemPosition(
+	item: HTMLElement,
+): { address: string; list: HTMLElement; listAddress: string; index: number; count: number } | null {
+	const address = item.getAttribute('data-nua-item')
+	const list = item.parentElement?.closest<HTMLElement>('[data-nua-list]')
+	const listAddress = list?.getAttribute('data-nua-list')
+	if (!address || !list || !listAddress || !address.startsWith(`${listAddress}.`)) return null
+	const index = Number(address.slice(listAddress.length + 1))
+	if (!Number.isInteger(index) || index < 0) return null
+	const own = new RegExp(`^${listAddress.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+$`)
+	const count = [...list.querySelectorAll('[data-nua-item]')].filter(el => own.test(el.getAttribute('data-nua-item') ?? '')).length
+	return { address, list, listAddress, index, count }
+}
+
+/**
+ * Move, duplicate or remove the list item an element marked with `data-nua-item` shows, through
+ * the field routes. The index is the page's, so the write carries the hash the page was loaded
+ * against: a list changed since is a conflict, never a write to the neighbouring item. Without that
+ * hash nothing is written. After a write the page's indices are stale until it reloads, so every
+ * later write for the entry is refused until then (the caller reloads the page).
+ */
+export async function runListItemAction(apiBase: string, item: HTMLElement, action: ListItemAction): Promise<{ success: boolean; error?: string }> {
+	const position = listItemPosition(item)
+	if (!position) return { success: false, error: 'Not an item of a marked list' }
+	const { address, list, listAddress, index, count } = position
+	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+	await fieldBaseHashesLoading
+	const key = fieldEntryKey(listAddress)
+	if (restructuredEntries.has(key)) return { success: false, error: 'The list changed; reload the page first' }
+	const baseHash = fieldBaseHashes.get(key)
+	if (baseHash === undefined) return { success: false, error: `Could not read ${key} when the page loaded; reload and try again` }
+
+	let route: string
+	let body: Record<string, unknown>
+	if (action === 'up' || action === 'down') {
+		const to = action === 'up' ? index - 1 : index + 1
+		if (to < 0 || to >= count) return { success: false, error: 'The item is already at that end of the list' }
+		route = 'move-item'
+		body = { address, index: to }
+	} else if (action === 'remove') {
+		route = 'remove-item'
+		body = { address }
+	} else {
+		const res = await fetchWithTimeout(`${apiBase}/field?address=${encodeURIComponent(address)}`, { credentials: 'include' })
+		const read: { value?: unknown } = res.ok ? await res.json().catch(() => ({})) : {}
+		if (!res.ok || read.value === undefined) return { success: false, error: `Could not read ${address}` }
+		route = 'add-item'
+		body = { address: listAddress, index: index + 1, value: read.value }
+	}
+
+	const res = await fetchWithTimeout(`${apiBase}/field/${route}`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ ...body, baseHash, fallbackFrom }),
+	})
+	const result: { success?: boolean; error?: string; sourceHash?: string } = await res.json().catch(() => ({}))
+	if (!res.ok || !result.success) return { success: false, error: result.error ?? `Failed (${res.status})` }
+	// Not the new hash: under it the page's old indices would pass as current. A text save of the
+	// entry finds no hash either and is refused (`saveFieldEdits`).
+	fieldBaseHashes.delete(key)
+	restructuredEntries.add(key)
+	return { success: true }
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */

@@ -149,4 +149,40 @@ describe('field routes', () => {
 		expect((await writeField('add-item', { address: 'site/site#name', value: 'x' }, core, definitions)).status).toBe(400)
 		expect((await writeField('remove-item', { address: 'site/site#translations.en.links' }, core, definitions)).status).toBe(400)
 	})
+
+	test('move-item puts an item at a new position in its list, under the entry hash', async () => {
+		await writeField('add-item', { address: 'site/site#translations.en.links', value: { label: 'Blog' } }, core, definitions)
+		const { body: loaded } = await readField('site/site#translations.en.links', core, definitions)
+
+		const down = await writeField(
+			'move-item',
+			{ address: 'site/site#translations.en.links.0', index: 2, baseHash: loaded.sourceHash },
+			core,
+			definitions,
+		)
+		expect(down.status).toBe(200)
+		expect((await site()).translations.en.links).toEqual([{ label: 'About' }, { label: 'Blog' }, { label: 'Home' }])
+
+		// The index was read against the file before the move: it may now name another item.
+		const stale = await writeField(
+			'move-item',
+			{ address: 'site/site#translations.en.links.0', index: 1, baseHash: loaded.sourceHash },
+			core,
+			definitions,
+		)
+		expect(stale.status).toBe(409)
+
+		const up = await writeField('move-item', { address: 'site/site#translations.en.links.2', index: 0 }, core, definitions)
+		expect(up.status).toBe(200)
+		expect((await site()).translations.en.links).toEqual([{ label: 'Home' }, { label: 'About' }, { label: 'Blog' }])
+	})
+
+	test('move-item refuses a position outside the list, a missing index, and an address that is not an item', async () => {
+		const outside = await writeField('move-item', { address: 'site/site#translations.en.links.0', index: 2 }, core, definitions)
+		expect(outside.status).toBe(400)
+		expect((await writeField('move-item', { address: 'site/site#translations.en.links.0', index: -1 }, core, definitions)).status).toBe(400)
+		expect((await writeField('move-item', { address: 'site/site#translations.en.links.0' }, core, definitions)).status).toBe(400)
+		expect((await writeField('move-item', { address: 'site/site#translations.en.links', index: 0 }, core, definitions)).status).toBe(400)
+		expect((await site()).translations.en.links).toEqual(SITE.translations.en.links)
+	})
 })
