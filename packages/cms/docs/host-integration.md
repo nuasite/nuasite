@@ -21,7 +21,7 @@ navigation, a save state and a style of its own.
 | Collections and entries                      | Collection browser in the page         | Host's collections view; `collectionManagement: false`, `openEntriesInParent`    |
 | Redirects                                    | Toolbar menu, modal in the page        | Host's navigation opens it with `cms-open-redirects` (a host view later)         |
 | Select Element                               | Toolbar menu                           | Host's button, `cms-set-select-mode`, `isSelecting` in `cms-state-changed`       |
-| SEO, new and delete page                     | Toolbar menu, dialogs in the page      | Host's menu opens the dialogs: `cms-open-seo`, `cms-open-*-page`                 |
+| SEO, new, copied and deleted page            | Toolbar menu, dialogs in the page      | Host's own forms: `cms-create-page`, `cms-set-seo`, … (or the editor's dialogs)  |
 | Outlines toggle, next change                 | Toolbar                                | Host's toggle and button: `cms-set-highlights`, `cms-next-change`                |
 | Text, image, list item and component editing | In the page                            | In the page, styled by the host                                                  |
 | Outlines of editable elements                | In the page                            | In the page, styled by the host                                                  |
@@ -47,7 +47,8 @@ user's session should also be framed only where `frame-ancestors` allows.
 From the editor to the host:
 
 - `cms-hello` (as soon as the editor starts in a document, before the manifest loads):
-  `capabilities`, what this editor takes from a host (`host-controls`, `theme`, `host-actions`).
+  `capabilities`, what this editor takes from a host (`host-controls`, `theme`, `host-actions`,
+  `host-pages`, `host-seo`).
   The host resets its state for the new document and sends its features and theme in reply. A site pins its own
   `@nuasite/cms`, so a host checks the list before it hides the toolbar or draws its own controls;
   an older editor sends no hello and no list, and keeps its own toolbar.
@@ -69,7 +70,8 @@ From the host to the editor:
   `cms-set-select-mode { selecting }`: the toolbar's actions. The editor does not ask before a
   discard it is sent, so the host confirms first; and while a save runs the editor ignores another
   save, a discard and a mode change, so the host disables its Save and Discard until
-  `cms-save-result` arrives.
+  `cms-save-result` arrives. A save or discard the host sent shows no toast in the page: the host
+  shows its own notice.
 - `cms-set-theme { preset, theme }`: the look of the editor's controls (below).
 - `cms-open-redirects`, `cms-deselect-element`: as before.
 - `cms-open-create-page`, `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights { visible }`,
@@ -77,6 +79,17 @@ From the host to the editor:
   styled by the host's theme, and only where `cms-state-changed` says the page offers them; not
   while a save runs, and not while one of its dialogs, editors or panels is open (`isDialogOpen`),
   so the host disables its menu meanwhile.
+- `cms-get-layouts`, `cms-check-slug`, `cms-create-page`, `cms-duplicate-page`, `cms-delete-page`
+  (`host-pages`) and `cms-set-seo` (`host-seo`): for a host that draws the page and SEO forms in
+  its own interface, which keeps the page itself free of them. The editor does the work through the
+  site's dev server and answers each request (`cms-layouts`, `cms-slug-checked`, `cms-page-result`,
+  `cms-seo-result`); the host takes the frame to the new page. The host never names a file: a
+  delete is always of the page in the frame, a copy only of one of the site's pages, an SEO change
+  only of a tag the page has. A delete and an SEO change carry the `pathname` the user saw, and are
+  refused (`page-changed`) once the frame is on another page. They wait (`busy`) while one of the
+  editor's dialogs or panels is open. The editor asks the user nothing: the host sends these only
+  on the user's own action, confirms a delete naming the page, and warns about unsaved edits first.
+  An SEO change is written at once, outside Save, Undo and Discard.
 
 ## Theming
 

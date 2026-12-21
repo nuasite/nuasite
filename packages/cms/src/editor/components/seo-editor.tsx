@@ -2,6 +2,7 @@ import { useCallback, useState } from 'preact/hooks'
 import { saveBatchChanges } from '../api.ts'
 import { isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
+import { findSeoField, seoFieldValue } from '../seo-fields.ts'
 import {
 	clearPendingSeoChanges,
 	closeSeoEditor,
@@ -176,32 +177,14 @@ export function SeoEditor() {
 
 	// Helper to find SEO element by id and get its source info
 	const findSeoElementById = useCallback((id: string): { sourcePath: string; sourceLine: number; sourceSnippet: string; content: string } | null => {
-		if (!seoData) return null
-
-		// Search through all SEO fields
-		const fields = [
-			seoData.title,
-			seoData.description,
-			seoData.keywords,
-			seoData.canonical,
-			seoData.themeColor,
-			seoData.robots,
-			...(seoData.openGraph ? Object.values(seoData.openGraph) : []),
-			...(seoData.twitterCard ? Object.values(seoData.twitterCard) : []),
-			...(seoData.favicons || []),
-		]
-
-		for (const field of fields) {
-			if (field && (field as any).id === id) {
-				return {
-					sourcePath: field.sourcePath ?? '',
-					sourceLine: field.sourceLine ?? 0,
-					sourceSnippet: field.sourceSnippet ?? '',
-					content: (field as any).content ?? (field as any).href ?? '',
-				}
-			}
+		const field = findSeoField(seoData, id)
+		if (!field) return null
+		return {
+			sourcePath: field.sourcePath ?? '',
+			sourceLine: field.sourceLine ?? 0,
+			sourceSnippet: field.sourceSnippet ?? '',
+			content: seoFieldValue(field),
 		}
-		return null
 	}, [seoData])
 
 	const handleSaveAll = useCallback(async () => {

@@ -225,6 +225,16 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
+	// The fixture has a layout, so only an explicit null leaves it out.
+	test('createPage with layoutPath null writes a page with no layout', async () => {
+		const { core, root } = await freshCore()
+		const res = await core.createPage({ title: 'Plain', slug: 'plain', layoutPath: null })
+		expect(res).toEqual({ success: true, filePath: 'src/pages/plain.astro', slug: 'plain', url: '/plain' })
+		const content = await readFile(root, 'src/pages/plain.astro')
+		expect(content).not.toContain('import')
+		expect(content).toContain('<title>Plain</title>')
+	})
+
 	// ---- duplicatePage ----
 	test('duplicatePage copies the source page and rewrites the title (golden output)', async () => {
 		const { core, root } = await freshCore()
@@ -259,6 +269,22 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		expect(await readFile(root, 'src/pages/copy.astro')).toBe(
 			'---\nimport Base from \'../layouts/Base.astro\'\n---\n\n<Base title="Copy" description="">\n\t<main>\n\t\t<h1>Copy</h1>\n\t</main>\n</Base>\n',
 		)
+	})
+
+	// Astro serves `/blog` from `blog/index.*` or `blog.md` as well: a second file there is a route collision.
+	test('createPage and duplicatePage refuse an address another page file already serves', async () => {
+		const { core, root } = await freshCore()
+		await fs.mkdir(path.join(root, 'src/pages/blog'), { recursive: true })
+		await fs.writeFile(path.join(root, 'src/pages/blog/index.astro'), '<h1>Blog</h1>\n')
+		await fs.writeFile(path.join(root, 'src/pages/news.md'), '# News\n')
+
+		expect(await core.createPage({ title: 'Blog', slug: 'blog' })).toEqual({ success: false, error: 'Page already exists: src/pages/blog/index.astro' })
+		expect(await core.duplicatePage({ sourcePagePath: '/about', slug: 'news' })).toEqual({
+			success: false,
+			error: 'Page already exists: src/pages/news.md',
+		})
+		expect(await fileExists(root, 'src/pages/blog.astro')).toBe(false)
+		expect(await fileExists(root, 'src/pages/news.astro')).toBe(false)
 	})
 
 	// ---- deletePage ----

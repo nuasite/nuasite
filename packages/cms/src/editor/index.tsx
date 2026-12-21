@@ -40,6 +40,7 @@ import {
 	useTextSelection,
 	useTooltipState,
 } from './hooks/index.ts'
+import { handleHostFormMessage, isHostFormMessage, isHostFormRunning } from './host-forms.ts'
 import {
 	buildEditorState,
 	buildPageNavigatedMessage,
@@ -353,12 +354,14 @@ const CmsUI = () => {
 		toggleShowOriginal(config, updateUI)
 	}, [config, updateUI])
 
-	const handleSave = useCallback(async (): Promise<CmsSaveResultMessage> => {
+	// `notify` is off when the host asked: it shows its own notice from `cms-save-result` and
+	// `cms-state-changed`, so the editor's toast would say the same thing twice.
+	const saveChanges = useCallback(async (notify: boolean): Promise<CmsSaveResultMessage> => {
 		try {
 			const result = await saveAllChanges(config, updateUI)
-			if (result.success) {
+			if (notify && result.success) {
 				signals.showToast(STRINGS.save.success(result.updated), 'success')
-			} else if (result.errors) {
+			} else if (notify && result.errors) {
 				const details = result.errors.map(e => e.error).join('; ')
 				signals.showToast(STRINGS.save.failed(details), 'error')
 			}
@@ -366,15 +369,18 @@ const CmsUI = () => {
 			return { type: 'cms-save-result', success: result.success, updated: result.updated, ...(errors?.length ? { errors } : {}) }
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Unknown error'
-			signals.showToast(STRINGS.save.failed(message), 'error')
+			if (notify) signals.showToast(STRINGS.save.failed(message), 'error')
 			return { type: 'cms-save-result', success: false, updated: 0, errors: [message] }
 		}
 	}, [config, updateUI])
 
-	const handleDiscard = useCallback(() => {
+	const discardChanges = useCallback((notify: boolean) => {
 		discardAllChanges(updateUI)
-		signals.showToast(STRINGS.save.discarded, 'info')
+		if (notify) signals.showToast(STRINGS.save.discarded, 'info')
 	}, [updateUI])
+
+	const handleSave = useCallback(() => saveChanges(true), [saveChanges])
+	const handleDiscard = useCallback(() => discardChanges(true), [discardChanges])
 
 	// The toolbar's actions, for a host that shows its own controls (`features.toolbar: false`).
 	// Only the host may drive them (`isFromHost`): these write and discard edits.
@@ -385,16 +391,18 @@ const CmsUI = () => {
 			if (!msg || typeof msg.type !== 'string') return
 			// The toolbar hides Save and Discard while a save runs; a host's buttons may not, so a second
 			// save would send the same edits again, and a discard would restore the page under the save.
-			if (signals.isSaving.value && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
+			// A page operation or SEO save from the host's forms writes files too, so it counts as a save.
+			const busy = signals.isSaving.value || isHostFormRunning()
+			if (busy && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
 				if (msg.type === 'cms-save') postToParent({ type: 'cms-save-result', success: false, updated: 0, errors: ['busy'] })
 				return
 			}
 			if (msg.type === 'cms-set-editing') {
 				if (typeof msg.editing === 'boolean' && msg.editing !== signals.isEditing.value) await handleEditToggle()
 			} else if (msg.type === 'cms-save') {
-				postToParent(await handleSave())
+				postToParent(await saveChanges(false))
 			} else if (msg.type === 'cms-discard') {
-				handleDiscard()
+				discardChanges(false)
 			} else if (msg.type === 'cms-undo') {
 				if (signals.isEditing.value) performUndo()
 			} else if (msg.type === 'cms-redo') {
@@ -409,7 +417,7 @@ const CmsUI = () => {
 		}
 		window.addEventListener('message', handleHostControl)
 		return () => window.removeEventListener('message', handleHostControl)
-	}, [config, handleEditToggle, handleSave, handleDiscard])
+	}, [config, handleEditToggle, saveChanges, discardChanges])
 
 	const handleOpenCollection = useCallback((name: string) => {
 		openCollectionsBrowser()
@@ -453,6 +461,19 @@ const CmsUI = () => {
 				enableAllInteractiveElements()
 			}
 		}
+	}, [])
+
+	// A host with its own page and SEO forms (`host-pages`, `host-seo`): the editor does the work and answers.
+	useEffect(() => {
+		const handleHostForm = async (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
+			const msg = ev.data as CmsInboundMessage
+			if (!msg || typeof msg.type !== 'string' || !isHostFormMessage(msg)) return
+			const reply = await handleHostFormMessage(msg)
+			if (reply) postToParent(reply)
+		}
+		window.addEventListener('message', handleHostForm)
+		return () => window.removeEventListener('message', handleHostForm)
 	}, [])
 
 	// A host that hides the toolbar offers Select Element itself (`cms-set-select-mode`).

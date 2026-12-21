@@ -60,3 +60,10 @@ export async function getJson<TRes>(
 	if (!res.ok) return fallback
 	return res.json()
 }
+
+/** GET JSON, throwing when the server does not answer with it: for a caller that must tell a failure from an empty answer. */
+export async function getJsonOrThrow<TRes>(url: string): Promise<TRes> {
+	const res = await fetchWithTimeout(url, { method: 'GET', credentials: 'include' })
+	if (!res.ok) throw new Error(`Request failed (${res.status}): ${res.statusText}`)
+	return res.json()
+}

@@ -8,6 +8,7 @@ import type {
 	ComponentDefinition,
 	ContentConstraints,
 	ImageMetadata,
+	LayoutInfo,
 	ManifestMetadata,
 	PageEntry,
 } from '@nuasite/cms-types'
@@ -298,14 +299,16 @@ export interface CmsReadyData {
 	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`, `cms-set-select-mode`, and
 	 * `cms-hello` on start. `theme`: `cms-set-theme`. `host-actions`: `cms-open-create-page`,
 	 * `cms-open-delete-page`, `cms-open-seo`, `cms-set-highlights` and `cms-next-change`, with the
-	 * flags they need in `cms-state-changed`. A host shows its own controls only when the list has
-	 * `host-controls`, and each of the actions only when it has `host-actions`.
+	 * flags they need in `cms-state-changed`. `host-pages`: `cms-get-layouts`, `cms-check-slug`,
+	 * `cms-create-page`, `cms-duplicate-page`, `cms-delete-page` for the host's own page forms.
+	 * `host-seo`: `cms-set-seo` for the host's own SEO form. A host shows its own controls only when
+	 * the list has `host-controls`, and each of the others only when it has its capability.
 	 */
 	capabilities?: CmsCapability[]
 }
 
 /** A part of the host API an editor understands, listed in `CmsReadyData.capabilities`. */
-export type CmsCapability = 'host-controls' | 'theme' | 'host-actions'
+export type CmsCapability = 'host-controls' | 'theme' | 'host-actions' | 'host-pages' | 'host-seo'
 
 /** Message sent when the CMS manifest has loaded and the editor is ready */
 export interface CmsReadyMessage {
@@ -391,6 +394,150 @@ export type CmsPostMessage =
 	| CmsOpenEntryMessage
 	| CmsSaveResultMessage
 	| CmsHelloMessage
+	| CmsLayoutsMessage
+	| CmsSlugCheckedMessage
+	| CmsPageResultMessage
+	| CmsSeoResultMessage
+
+// ============================================================================
+// Host forms: page operations and SEO from the host's own UI
+// ============================================================================
+
+/**
+ * Why a host's page or SEO request did not go through. `busy`: a save or another request runs, a
+ * dialog or panel of the editor is open (`isDialogOpen`), or, for `cms-set-seo`, the page has
+ * unsaved SEO changes from the editor. `unavailable`: the page does not offer it (see
+ * `cms-state-changed`). `invalid`: a field is missing or malformed. `exists`: a page already has
+ * that address. `not-found`: the source page or an SEO field is not there. `page-changed`: the
+ * frame is on another page than the `pathname` the request was meant for. `failed`: the server
+ * refused it or could not be reached (`error` says why, in English).
+ */
+export type CmsHostFormErrorCode = 'busy' | 'unavailable' | 'invalid' | 'exists' | 'not-found' | 'page-changed' | 'failed'
+
+/** Message sent from parent for the site's layouts, which a new page can use. Answered by `cms-layouts`. */
+export interface CmsGetLayoutsMessage {
+	type: 'cms-get-layouts'
+	requestId?: string
+}
+
+/** The answer to `cms-get-layouts`. With `code: 'failed'` the server could not list them and `layouts` is empty. */
+export interface CmsLayoutsMessage {
+	type: 'cms-layouts'
+	requestId?: string
+	layouts: LayoutInfo[]
+	code?: 'failed'
+	error?: string
+}
+
+/** Message sent from parent to check whether a page address is taken. Answered by `cms-slug-checked`. */
+export interface CmsCheckSlugMessage {
+	type: 'cms-check-slug'
+	slug: string
+	requestId?: string
+}
+
+/**
+ * The answer to `cms-check-slug`: the address the page would get (`slug` as the server normalizes it)
+ * and whether it is taken. With `code: 'failed'` the server could not say: the address is unknown,
+ * not free, whatever `exists` holds.
+ */
+export interface CmsSlugCheckedMessage {
+	type: 'cms-slug-checked'
+	requestId?: string
+	slug: string
+	normalized: string
+	exists: boolean
+	code?: 'failed'
+	error?: string
+}
+
+/**
+ * Message sent from parent to create a page under `src/pages`. `slug` may be nested (`blog/news`);
+ * the server normalizes it (lower case, no diacritics, no leading slash) and derives it from `title`
+ * when left out. `layoutPath` is one of `cms-layouts`, or `null` for a page with no layout; left
+ * out, the page gets the site's first layout (none when the site has none). Answered by
+ * `cms-page-result` once the new page responds.
+ */
+export interface CmsCreatePageMessage {
+	type: 'cms-create-page'
+	title: string
+	slug?: string
+	layoutPath?: string | null
+	requestId?: string
+}
+
+/**
+ * Message sent from parent to copy a page to a new address. `source` is the pathname of one of the
+ * site's pages (`cms-ready`'s `pages`), the page in the frame when left out. Send it: without it the
+ * copy is of whatever page the frame shows when the message arrives. `createRedirect` adds a
+ * redirect from the source to the copy. Answered by `cms-page-result`.
+ */
+export interface CmsDuplicatePageMessage {
+	type: 'cms-duplicate-page'
+	slug: string
+	title?: string
+	source?: string
+	createRedirect?: boolean
+	requestId?: string
+}
+
+/**
+ * Message sent from parent to delete the page in the frame (never another one). `pathname` is the
+ * page the user confirmed, as `cms-ready` or `cms-page-navigated` reported it: when the frame has
+ * moved on since, the answer is `page-changed` and nothing is deleted. With `redirectTo`, a path on
+ * the site, a redirect from the deleted page to it is added. Answered by `cms-page-result`.
+ */
+export interface CmsDeletePageMessage {
+	type: 'cms-delete-page'
+	pathname: string
+	redirectTo?: string
+	requestId?: string
+}
+
+/**
+ * The answer to `cms-create-page`, `cms-duplicate-page` and `cms-delete-page`. On success `url` is
+ * where the host takes the frame: the new page, or after a delete the redirect target or `/`. The
+ * editor does not navigate itself.
+ */
+export interface CmsPageResultMessage {
+	type: 'cms-page-result'
+	action: 'create' | 'duplicate' | 'delete'
+	requestId?: string
+	success: boolean
+	url?: string
+	code?: CmsHostFormErrorCode
+	error?: string
+}
+
+/**
+ * Message sent from parent to change the page's SEO tags. Each change names a field by the `id` it
+ * has in `cms-ready`'s `seo` (`seo.title.id`, `seo.openGraph.image.id`, …); only tags the page
+ * already has can change, none is added, and only those written out in a source file (with a
+ * `sourcePath`), not computed ones such as `<title>{title}</title>`. `pathname` is the page the form
+ * was opened for, as for `cms-delete-page`: ids repeat from page to page, so a request for another
+ * page answers `page-changed`. The change is written at once: it is no pending edit, so `cms-save`,
+ * `cms-undo` and `cms-discard` do not touch it. Answered by `cms-seo-result`.
+ */
+export interface CmsSetSeoMessage {
+	type: 'cms-set-seo'
+	pathname: string
+	changes: Array<{ id: string; value: string }>
+	requestId?: string
+}
+
+/**
+ * The answer to `cms-set-seo`. On success `seo` is the page's SEO data with the new values; the page
+ * also reloads after the source changes and sends a fresh `cms-ready`.
+ */
+export interface CmsSeoResultMessage {
+	type: 'cms-seo-result'
+	requestId?: string
+	success: boolean
+	updated: number
+	seo?: PageSeoData
+	code?: CmsHostFormErrorCode
+	errors?: string[]
+}
 
 // ============================================================================
 // Feature Flags
@@ -543,6 +690,12 @@ export type CmsInboundMessage =
 	| CmsOpenDialogMessage
 	| CmsSetHighlightsMessage
 	| CmsNextChangeMessage
+	| CmsGetLayoutsMessage
+	| CmsCheckSlugMessage
+	| CmsCreatePageMessage
+	| CmsDuplicatePageMessage
+	| CmsDeletePageMessage
+	| CmsSetSeoMessage
 	| CmsSetEditingMessage
 	| CmsSaveMessage
 	| CmsDiscardMessage

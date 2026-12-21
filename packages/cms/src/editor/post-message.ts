@@ -17,7 +17,7 @@ import type {
 import type { ComponentInstance } from '../types.ts'
 
 /** What this editor takes from a host, sent in `cms-hello` and `cms-ready`. */
-export const HOST_CAPABILITIES: readonly CmsCapability[] = ['host-controls', 'theme', 'host-actions']
+export const HOST_CAPABILITIES: readonly CmsCapability[] = ['host-controls', 'theme', 'host-actions', 'host-pages', 'host-seo']
 
 /**
  * The origins a host may embed the editor from, as exact origins (`https://dashboard.example`).

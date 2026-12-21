@@ -182,7 +182,9 @@ function useSlugForm() {
 function NewPageForm() {
 	const form = useSlugForm()
 	const [layouts, setLayouts] = useState<LayoutInfo[]>([])
-	const [selectedLayout, setSelectedLayout] = useState<string | undefined>(undefined)
+	// `null` is "No layout", picked by the user and sent as such. Until the layouts load (or when they
+	// fail to), it stays undefined and is left out, so the server uses the site's first layout.
+	const [selectedLayout, setSelectedLayout] = useState<string | null | undefined>(undefined)
 
 	useEffect(() => {
 		const cfg = config.value
@@ -248,8 +250,8 @@ function NewPageForm() {
 				{layouts.length > 0 && (
 					<Field label="Layout">
 						<select
-							value={selectedLayout}
-							onChange={(e) => setSelectedLayout((e.target as HTMLSelectElement).value || undefined)}
+							value={selectedLayout ?? ''}
+							onChange={(e) => setSelectedLayout((e.target as HTMLSelectElement).value || null)}
 							class="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-cms-md text-white focus:outline-none focus:border-white/40"
 							data-cms-ui
 						>
@@ -510,7 +512,7 @@ function PageCreatingOverlay({ phase, slug }: { phase: 'creating' | 'preparing';
  * Poll a URL until the dev server returns a non-404 response,
  * so navigation doesn't land on a 404 while Astro processes the new file.
  */
-async function waitForPageReady(url: string, maxAttempts = 20, intervalMs = 250): Promise<void> {
+export async function waitForPageReady(url: string, maxAttempts = 20, intervalMs = 250): Promise<void> {
 	for (let i = 0; i < maxAttempts; i++) {
 		try {
 			const res = await fetch(url, { method: 'HEAD' })
