@@ -28,6 +28,59 @@ export const THEME_PRESETS: Record<CmsThemePreset, CmsThemeConfig> = {
 		borderRadius: 'soft',
 		shadowStyle: 'none',
 	},
+	/** Quiet controls for an editor shown inside a host's own interface: near-black on white, small radii. */
+	neutral: {
+		primary: '#18181B',
+		secondary: '#18181B',
+		background: '#FFFFFF',
+		card: '#FFFFFF',
+		text: '#09090B',
+		textMuted: '#71717A',
+		dark: '#18181B',
+		borderRadius: 'soft',
+		shadowStyle: 'soft',
+		fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
+	},
+}
+
+const PRESET_NAMES = Object.keys(THEME_PRESETS) as CmsThemePreset[]
+
+export const isThemePreset = (value: unknown): value is CmsThemePreset => PRESET_NAMES.includes(value as CmsThemePreset)
+
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
+/**
+ * Comma-separated font names, each bare or wholly in matching quotes, with no line breaks:
+ * nothing that could end the declaration it goes into, and no quote left open to break the next one.
+ */
+const FONT_NAME = String.raw` *(?:"[\w .-]+"|'[\w .-]+'|[\w .-]+) *`
+const FONT_LIST = new RegExp(String.raw`^${FONT_NAME}(?:,${FONT_NAME})*$`)
+const COLOR_KEYS = ['primary', 'secondary', 'background', 'card', 'text', 'textMuted', 'dark'] as const
+
+/** `#abc` as `#aabbcc`: the derived colors are computed from six digits. */
+const fullHex = (hex: string): string => hex.length === 4 ? `#${[...hex.slice(1)].map(c => c + c).join('')}` : hex
+
+/**
+ * The theme values a host sent, keeping only what is safe to put into the editor's style sheet:
+ * hex colors, the known radius and shadow styles, and a plain font list. Anything else is dropped.
+ */
+export function sanitizeThemeConfig(input: unknown): CmsThemeConfig {
+	if (typeof input !== 'object' || input === null) return {}
+	const raw = input as Record<string, unknown>
+	const theme: CmsThemeConfig = {}
+	for (const key of COLOR_KEYS) {
+		const value = raw[key]
+		if (typeof value === 'string' && HEX_COLOR.test(value)) theme[key] = fullHex(value)
+	}
+	if (raw.borderRadius === 'sharp' || raw.borderRadius === 'soft' || raw.borderRadius === 'rounded') theme.borderRadius = raw.borderRadius
+	if (raw.shadowStyle === 'none' || raw.shadowStyle === 'soft' || raw.shadowStyle === 'brutalist') theme.shadowStyle = raw.shadowStyle
+	if (typeof raw.fontFamily === 'string' && raw.fontFamily.length <= 200 && FONT_LIST.test(raw.fontFamily)) theme.fontFamily = raw.fontFamily
+	return theme
+}
+
+/** Replace the editor's theme variables, as a host's `cms-set-theme` asks. */
+export function applyTheme(theme: ResolvedTheme): void {
+	const style = document.getElementById('cms-app-host')?.shadowRoot?.getElementById('cms-theme-vars')
+	if (style) style.textContent = `:host { ${generateCSSVariables(theme)} }`
 }
 
 /**
@@ -45,6 +98,9 @@ export interface ResolvedTheme {
 	text: string
 	textMuted: string
 	border: string
+	dark: string
+	darkHover: string
+	fontFamily: string
 
 	// Radii
 	radiusSm: string
@@ -68,9 +124,11 @@ export interface ResolvedTheme {
 function darkenColor(hex: string, percent: number): string {
 	const num = Number.parseInt(hex.replace('#', ''), 16)
 	const amt = Math.round(2.55 * percent)
-	const R = Math.max(0, (num >> 16) - amt)
-	const G = Math.max(0, ((num >> 8) & 0x00ff) - amt)
-	const B = Math.max(0, (num & 0x0000ff) - amt)
+	// A negative percent lightens; both ends are clamped to a channel's range.
+	const channel = (value: number) => Math.min(255, Math.max(0, value - amt))
+	const R = channel(num >> 16)
+	const G = channel((num >> 8) & 0x00ff)
+	const B = channel(num & 0x0000ff)
 	return `#${((1 << 24) | (R << 16) | (G << 8) | B).toString(16).slice(1)}`
 }
 
@@ -160,6 +218,7 @@ export function resolveTheme(config: CmsConfig): ResolvedTheme {
 	const card = overrides.card || preset.card || '#FFFFFF'
 	const borderRadius = overrides.borderRadius || preset.borderRadius || 'rounded'
 	const shadowStyle = overrides.shadowStyle || preset.shadowStyle || 'soft'
+	const dark = overrides.dark || preset.dark || '#1A1A1A'
 
 	return {
 		primary,
@@ -169,9 +228,14 @@ export function resolveTheme(config: CmsConfig): ResolvedTheme {
 		secondaryHover: darkenColor(secondary, 10),
 		background,
 		card,
-		text: '#1A1A1A',
-		textMuted: '#666666',
+		text: overrides.text || preset.text || '#1A1A1A',
+		textMuted: overrides.textMuted || preset.textMuted || '#666666',
 		border: 'rgba(0, 0, 0, 0.1)',
+		dark,
+		// Lighter on hover: the dark surface is near black.
+		darkHover: dark.toUpperCase() === '#1A1A1A' ? '#333333' : darkenColor(dark, -12),
+		fontFamily: overrides.fontFamily || preset.fontFamily
+			|| 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
 		...getRadii(borderRadius),
 		...getShadows(shadowStyle),
 		preset: presetName,
@@ -190,8 +254,9 @@ export function generateCSSVariables(theme: ResolvedTheme): string {
 		--color-cms-primary-text: ${theme.primaryText};
 		--color-cms-secondary: ${theme.secondary};
 		--color-cms-secondary-hover: ${theme.secondaryHover};
-		--color-cms-dark: #1A1A1A;
-		--color-cms-dark-hover: #333333;
+		--color-cms-dark: ${theme.dark};
+		--color-cms-dark-hover: ${theme.darkHover};
+		--font-cms: ${theme.fontFamily};
 		--color-cms-text: ${theme.text};
 		--color-cms-text-muted: ${theme.textMuted};
 		--color-cms-border: ${theme.border};

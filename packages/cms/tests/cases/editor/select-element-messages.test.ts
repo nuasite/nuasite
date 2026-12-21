@@ -38,8 +38,13 @@ function setPageUrl(url: string): void {
 const originalParent = Object.getOwnPropertyDescriptor(window, 'parent')
 const originalElementsFromPoint = document.elementsFromPoint
 
+/** A message from the embedding window, on the site's own origin (listed as `'self'` below). */
+const fromHost = (data: unknown, origin = 'http://localhost') =>
+	new MessageEvent('message', { data, origin, source: window.parent as unknown as MessageEventSource })
+
 beforeAll(() => {
 	setPageUrl('http://localhost/')
+	window.NuaCmsConfig = { hostOrigins: ['self'] }
 	Object.defineProperty(window, 'parent', {
 		value: {
 			postMessage: (message: CmsPostMessage) => {
@@ -60,6 +65,7 @@ afterAll(() => {
 	selectModeElement.value = null
 	isSelectMode.value = false
 	if (originalParent) Object.defineProperty(window, 'parent', originalParent)
+	delete window.NuaCmsConfig
 	document.elementsFromPoint = originalElementsFromPoint
 	if (originalLocation) Object.defineProperty(window, 'location', originalLocation)
 })
@@ -89,6 +95,35 @@ const hover = async (el: HTMLElement) => {
 		document.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 10, bubbles: true }))
 	})
 }
+
+// The widget started before this file framed it, so it has no host until one speaks from a listed origin.
+const toolbar = () => document.getElementById('cms-app-host')?.shadowRoot?.querySelector('.fixed.bottom-4')
+
+test('toolbar: false hides the toolbar only once the host has spoken from a listed origin', async () => {
+	await act(() => {
+		isSelectMode.value = false
+	})
+	expect(toolbar()).toBeTruthy()
+
+	// From another window, or from the parent on an origin not listed: ignored, the toolbar stays.
+	await act(async () => {
+		window.dispatchEvent(
+			new MessageEvent('message', { data: { type: 'cms-set-features', features: { toolbar: false } }, origin: 'http://localhost', source: window }),
+		)
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: false } }, 'https://framer.example'))
+	})
+	expect(toolbar()).toBeTruthy()
+
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: false } }))
+	})
+	expect(toolbar()).toBeFalsy()
+
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-features', features: { toolbar: true } }))
+	})
+	expect(toolbar()).toBeTruthy()
+})
 
 test('hovering in select mode reports no selection', async () => {
 	await hover(element('title'))
@@ -125,7 +160,7 @@ test('after the host lets the picked element go, picking it again selects it aga
 		element('title').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 	})
 	await act(async () => {
-		window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-deselect-element' } }))
+		window.dispatchEvent(fromHost({ type: 'cms-deselect-element' }))
 	})
 	expect(selectModeElement.value).toBeNull()
 
@@ -134,6 +169,43 @@ test('after the host lets the picked element go, picking it again selects it aga
 		element('title').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 	})
 	expect(posted).toEqual(['cms-element-selected', 'cms-element-deselected', 'cms-element-selected'])
+})
+
+test('a host without the toolbar enters and leaves Select Element, and only with the feature on', async () => {
+	await act(() => {
+		isSelectMode.value = false
+		setFeatures({ selectElement: false })
+	})
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-select-mode', selecting: true }))
+	})
+	expect(isSelectMode.value).toBe(false)
+
+	await act(() => setFeatures({ selectElement: true }))
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-select-mode', selecting: true }))
+	})
+	expect(isSelectMode.value).toBe(true)
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-select-mode', selecting: 'false' }))
+	})
+	expect(isSelectMode.value).toBe(true)
+	await act(async () => {
+		window.dispatchEvent(fromHost({ type: 'cms-set-select-mode', selecting: false }))
+	})
+	expect(isSelectMode.value).toBe(false)
+})
+
+test('a message from another window, or from the parent on an origin not listed, is ignored', async () => {
+	await hover(element('title'))
+	await act(() => {
+		element('title').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+	})
+	await act(async () => {
+		window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-deselect-element' }, origin: 'http://localhost', source: window }))
+		window.dispatchEvent(fromHost({ type: 'cms-deselect-element' }, 'https://framer.example'))
+	})
+	expect(selectModeElement.value?.id).toBe('title')
 })
 
 test('hovering and picking an element is no page navigation', async () => {
@@ -184,7 +256,7 @@ const openRedirectsFromHost = async (): Promise<string[]> => {
 	)
 	try {
 		await act(async () => {
-			window.dispatchEvent(new MessageEvent('message', { data: { type: 'cms-open-redirects' } }))
+			window.dispatchEvent(fromHost({ type: 'cms-open-redirects' }))
 			// Let the rules request answer before `fetch` is restored.
 			await Bun.sleep(0)
 		})

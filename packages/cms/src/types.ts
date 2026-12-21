@@ -292,7 +292,18 @@ export interface CmsReadyData {
 	availableColors?: AvailableColors
 	availableTextStyles?: AvailableTextStyles
 	metadata?: ManifestMetadata
+	/**
+	 * What this editor takes from a host, so a host can tell it from an older one that ignores the
+	 * messages. `host-controls`: `features.toolbar`, `cms-set-editing`, `cms-save` (answered by
+	 * `cms-save-result`), `cms-discard`, `cms-undo`, `cms-redo`, `cms-set-select-mode`, and
+	 * `cms-hello` on start. `theme`: `cms-set-theme`. A host shows its own controls only when the
+	 * list has `host-controls`.
+	 */
+	capabilities?: CmsCapability[]
 }
+
+/** A part of the host API an editor understands, listed in `CmsReadyData.capabilities`. */
+export type CmsCapability = 'host-controls' | 'theme'
 
 /** Message sent when the CMS manifest has loaded and the editor is ready */
 export interface CmsReadyMessage {
@@ -315,6 +326,8 @@ export interface CmsEditorState {
 	}
 	canUndo: boolean
 	canRedo: boolean
+	/** Whether Select Element is on (the toolbar's menu item, or `cms-set-select-mode`) */
+	isSelecting: boolean
 }
 
 /** Message sent when editor state changes (dirty counts, deployment, editing mode, undo/redo) */
@@ -358,6 +371,8 @@ export type CmsPostMessage =
 	| CmsStateChangedMessage
 	| CmsPageNavigatedMessage
 	| CmsOpenEntryMessage
+	| CmsSaveResultMessage
+	| CmsHelloMessage
 
 // ============================================================================
 // Feature Flags
@@ -365,6 +380,14 @@ export type CmsPostMessage =
 
 export interface CmsFeatures {
 	selectElement?: boolean
+	/**
+	 * The floating toolbar in the page (Edit Page, Save, Discard, the menu). Defaults to shown. When
+	 * `false`, the page shows no CMS controls of its own until edit mode is on, and then only what
+	 * edits in place (outlines, the text toolbar, item controls, editors it opens); the host drives
+	 * the rest with `cms-set-editing`, `cms-save`, `cms-discard`, `cms-undo` and `cms-redo`, and
+	 * follows `cms-state-changed`.
+	 */
+	toolbar?: boolean
 	/**
 	 * Controls the in-preview collection browser/management UI (browse collections,
 	 * list/open entries). Defaults to enabled. When `false`, the widget hides this
@@ -423,8 +446,85 @@ export interface CmsOpenRedirectsMessage {
 	type: 'cms-open-redirects'
 }
 
+/**
+ * Message sent from parent to start or stop edit mode, as the toolbar's Edit Page and Done do.
+ * Starting does nothing where the page offers no inline editing; stopping keeps unsaved edits
+ * (they are restored when edit mode starts again), as Done does.
+ */
+export interface CmsSetEditingMessage {
+	type: 'cms-set-editing'
+	editing: boolean
+}
+
+/** Message sent from parent to save every pending edit; the editor answers with `cms-save-result`. */
+export interface CmsSaveMessage {
+	type: 'cms-save'
+}
+
+/** Message sent from parent to discard every pending edit, as the toolbar's Discard does. */
+export interface CmsDiscardMessage {
+	type: 'cms-discard'
+}
+
+/** Message sent from parent to undo or redo the last edit, as Cmd+Z and Cmd+Shift+Z do. */
+export interface CmsHistoryMessage {
+	type: 'cms-undo' | 'cms-redo'
+}
+
+/**
+ * Message sent from parent to enter or leave Select Element, as the toolbar menu's item does.
+ * Ignored unless the `selectElement` feature is on. `cms-state-changed` reports it as `isSelecting`.
+ */
+export interface CmsSetSelectModeMessage {
+	type: 'cms-set-select-mode'
+	selecting: boolean
+}
+
+/**
+ * Message sent from parent to restyle the editor's own controls, so they match the host. `preset`
+ * names a built-in theme (`soft`, `brutalist`, `minimal`, `neutral`); `theme` overrides its values:
+ * colors as hex (`primary`, `secondary`, `background`, `card`, `text`, `textMuted`, `dark`),
+ * `borderRadius` (`sharp`, `soft`, `rounded`), `shadowStyle` (`none`, `soft`, `brutalist`) and
+ * `fontFamily`. Values of any other form are ignored. The site's own styles are not touched.
+ */
+export interface CmsSetThemeMessage {
+	type: 'cms-set-theme'
+	preset?: string
+	theme?: Record<string, unknown>
+}
+
 /** All possible CMS postMessage types sent from the parent to the editor iframe */
-export type CmsInboundMessage = CmsDeselectElementMessage | CmsSetFeaturesMessage | CmsOpenRedirectsMessage
+export type CmsInboundMessage =
+	| CmsDeselectElementMessage
+	| CmsSetFeaturesMessage
+	| CmsOpenRedirectsMessage
+	| CmsSetEditingMessage
+	| CmsSaveMessage
+	| CmsDiscardMessage
+	| CmsHistoryMessage
+	| CmsSetSelectModeMessage
+	| CmsSetThemeMessage
+
+/**
+ * Sent to the host as soon as the editor starts in a document, before the manifest loads (and on a
+ * page whose manifest has no entries, which sends no `cms-ready`). A host resets what it knows of the
+ * previous document and sends its features and theme right away, so the toolbar it hides never shows.
+ * A document that sent no `cms-hello` by the frame's `load` event has no editor.
+ */
+export interface CmsHelloMessage {
+	type: 'cms-hello'
+	capabilities: CmsCapability[]
+}
+
+/** Message sent to the parent when a save it asked for with `cms-save` ends */
+export interface CmsSaveResultMessage {
+	type: 'cms-save-result'
+	success: boolean
+	/** How many edits were written */
+	updated: number
+	/** The edits the server refused, and why */
+	errors?: string[]
+}
 
 // Page & Redirect operation request/response types now live in @nuasite/cms-types
 // and are re-exported at the top of this file.

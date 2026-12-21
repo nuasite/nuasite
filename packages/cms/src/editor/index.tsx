@@ -1,6 +1,6 @@
 import { render } from 'preact'
-import { useCallback, useEffect, useRef } from 'preact/hooks'
-import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage } from '../types.ts'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage, CmsSaveResultMessage } from '../types.ts'
 import { fetchManifest } from './api.ts'
 import { AttributeEditor } from './components/attribute-editor.tsx'
 import { BgImageOverlay } from './components/bg-image-overlay.tsx'
@@ -46,7 +46,13 @@ import {
 	buildReadyMessage,
 	buildSelectedElement,
 	buildStateChangedMessage,
+	hasHost,
+	HOST_CAPABILITIES,
+	HOST_WAIT_MS,
+	type HostState,
+	isFromHost,
 	postToParent,
+	showsToolbar,
 } from './post-message.ts'
 import {
 	openCollectionsBrowser,
@@ -61,7 +67,7 @@ import * as signals from './signals.ts'
 import { hasAnyMarkdownDraft, hasPendingEntryNavigation, loadEditingState, loadSettingsFromStorage, saveSettingsToStorage } from './storage.ts'
 import { STRINGS } from './strings.ts'
 import CMS_STYLES from './styles.css?inline'
-import { generateCSSVariables, resolveTheme } from './themes.ts'
+import { applyTheme, generateCSSVariables, isThemePreset, resolveTheme, sanitizeThemeConfig } from './themes.ts'
 
 /** Inline CSS values for Tailwind text style classes (for preview before save) */
 const TEXT_STYLE_INLINE_CSS: Record<string, Record<string, string>> = {
@@ -203,6 +209,17 @@ const CmsUI = () => {
 		}
 	})
 
+	// Say hello to the host at once, before the manifest loads, so it can send its features (and
+	// hide the toolbar) before the toolbar would show. A framed editor with origins listed waits for
+	// a message from one of them (`showsToolbar`); if none comes in time, the parent is not a host.
+	const [hostState, setHostState] = useState<HostState>(() => hasHost() ? 'pending' : 'none')
+	useEffect(() => {
+		postToParent({ type: 'cms-hello', capabilities: [...HOST_CAPABILITIES] })
+		if (!hasHost()) return
+		const timer = setTimeout(() => setHostState(state => state === 'pending' ? 'none' : state), HOST_WAIT_MS)
+		return () => clearTimeout(timer)
+	}, [])
+
 	// Send cms-ready when the manifest first loads, cms-page-navigated when it loads for another page.
 	// A reload for the same page (edit mode, the markdown editor) is no navigation: a host clears
 	// the user's selection on it.
@@ -219,7 +236,8 @@ const CmsUI = () => {
 		postToParent(isFirst ? buildReadyMessage(loadedManifest, pathname) : buildPageNavigatedMessage(loadedManifest, pathname))
 	}, [loadedManifest])
 
-	// Send cms-state-changed when editor state changes
+	// Send cms-state-changed when editor state changes. Read in render, so a change re-renders.
+	const isSelecting = signals.isSelectMode.value
 	const prevStateRef = useRef<string>('')
 	useEffect(() => {
 		const state = buildEditorState({
@@ -235,6 +253,7 @@ const CmsUI = () => {
 			},
 			canUndo: canUndo.value,
 			canRedo: canRedo.value,
+			isSelecting,
 		})
 
 		const key = JSON.stringify(state)
@@ -261,11 +280,14 @@ const CmsUI = () => {
 		onComponentDeselect: handleBlockEditorClose,
 	})
 
-	// Listen for inbound messages from parent window (when inside an iframe)
+	// Listen for inbound messages from the host: the parent window, on a configured host origin.
 	useEffect(() => {
 		const handleMessage = (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
 			const msg = ev.data as CmsInboundMessage
 			if (!msg || typeof msg.type !== 'string') return
+			// A message from a listed origin: the parent is the host, and may hide the toolbar.
+			setHostState('confirmed')
 
 			if (msg.type === 'cms-deselect-element') {
 				handleBlockEditorClose()
@@ -304,7 +326,7 @@ const CmsUI = () => {
 		toggleShowOriginal(config, updateUI)
 	}, [config, updateUI])
 
-	const handleSave = useCallback(async () => {
+	const handleSave = useCallback(async (): Promise<CmsSaveResultMessage> => {
 		try {
 			const result = await saveAllChanges(config, updateUI)
 			if (result.success) {
@@ -313,9 +335,12 @@ const CmsUI = () => {
 				const details = result.errors.map(e => e.error).join('; ')
 				signals.showToast(STRINGS.save.failed(details), 'error')
 			}
+			const errors = result.errors?.map(e => e.error)
+			return { type: 'cms-save-result', success: result.success, updated: result.updated, ...(errors?.length ? { errors } : {}) }
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Unknown error'
 			signals.showToast(STRINGS.save.failed(message), 'error')
+			return { type: 'cms-save-result', success: false, updated: 0, errors: [message] }
 		}
 	}, [config, updateUI])
 
@@ -323,6 +348,41 @@ const CmsUI = () => {
 		discardAllChanges(updateUI)
 		signals.showToast(STRINGS.save.discarded, 'info')
 	}, [updateUI])
+
+	// The toolbar's actions, for a host that shows its own controls (`features.toolbar: false`).
+	// Only the host may drive them (`isFromHost`): these write and discard edits.
+	useEffect(() => {
+		const handleHostControl = async (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
+			const msg = ev.data as CmsInboundMessage
+			if (!msg || typeof msg.type !== 'string') return
+			// The toolbar hides Save and Discard while a save runs; a host's buttons may not, so a second
+			// save would send the same edits again, and a discard would restore the page under the save.
+			if (signals.isSaving.value && (msg.type === 'cms-save' || msg.type === 'cms-discard' || msg.type === 'cms-set-editing')) {
+				if (msg.type === 'cms-save') postToParent({ type: 'cms-save-result', success: false, updated: 0, errors: ['busy'] })
+				return
+			}
+			if (msg.type === 'cms-set-editing') {
+				if (typeof msg.editing === 'boolean' && msg.editing !== signals.isEditing.value) await handleEditToggle()
+			} else if (msg.type === 'cms-save') {
+				postToParent(await handleSave())
+			} else if (msg.type === 'cms-discard') {
+				handleDiscard()
+			} else if (msg.type === 'cms-undo') {
+				if (signals.isEditing.value) performUndo()
+			} else if (msg.type === 'cms-redo') {
+				if (signals.isEditing.value) performRedo()
+			} else if (msg.type === 'cms-set-theme') {
+				applyTheme(resolveTheme({
+					...config,
+					themePreset: isThemePreset(msg.preset) ? msg.preset : config.themePreset,
+					theme: { ...config.theme, ...sanitizeThemeConfig(msg.theme) },
+				}))
+			}
+		}
+		window.addEventListener('message', handleHostControl)
+		return () => window.removeEventListener('message', handleHostControl)
+	}, [config, handleEditToggle, handleSave, handleDiscard])
 
 	const handleOpenCollection = useCallback((name: string) => {
 		openCollectionsBrowser()
@@ -367,6 +427,19 @@ const CmsUI = () => {
 			}
 		}
 	}, [])
+
+	// A host that hides the toolbar offers Select Element itself (`cms-set-select-mode`).
+	useEffect(() => {
+		const handleSelectMode = (ev: MessageEvent) => {
+			if (!isFromHost(ev)) return
+			const msg = ev.data as CmsInboundMessage
+			if (msg?.type !== 'cms-set-select-mode' || typeof msg.selecting !== 'boolean') return
+			if (!signals.config.value.features?.selectElement || msg.selecting === signals.isSelectMode.value) return
+			handleSelectElementToggle()
+		}
+		window.addEventListener('message', handleSelectMode)
+		return () => window.removeEventListener('message', handleSelectMode)
+	}, [handleSelectElementToggle])
 
 	// Color toolbar handlers
 	const handleColorToolbarChange = useCallback(
@@ -543,25 +616,29 @@ const CmsUI = () => {
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Toolbar">
-				<Toolbar
-					callbacks={{
-						onEdit: handleEditToggle,
-						onCompare: handleCompare,
-						onSave: handleSave,
-						onDiscard: handleDiscard,
-						onSelectElement: handleSelectElementToggle,
-						onMediaLibrary: handleMediaLibrary,
-						onNavigateChange: () => {
-							signals.navigateToNextChange()
-						},
-						onEditContent: handleEditContent,
-						onToggleHighlights: handleToggleHighlights,
-						onSeoEditor: hasSeoData ? handleSeoEditor : undefined,
-						onOpenCollection: handleOpenCollection,
-						onOpenCollections: openCollectionsBrowser,
-					}}
-					collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
-				/>
+				{/* A host that shows its own controls (`features.toolbar: false`) drives these by postMessage. */}
+				{/* Hidden only with a host that can start edit mode itself; a site on its own always keeps it. */}
+				{showsToolbar(hostState, signals.config.value.features?.toolbar) && (
+					<Toolbar
+						callbacks={{
+							onEdit: handleEditToggle,
+							onCompare: handleCompare,
+							onSave: handleSave,
+							onDiscard: handleDiscard,
+							onSelectElement: handleSelectElementToggle,
+							onMediaLibrary: handleMediaLibrary,
+							onNavigateChange: () => {
+								signals.navigateToNextChange()
+							},
+							onEditContent: handleEditContent,
+							onToggleHighlights: handleToggleHighlights,
+							onSeoEditor: hasSeoData ? handleSeoEditor : undefined,
+							onOpenCollection: handleOpenCollection,
+							onOpenCollections: openCollectionsBrowser,
+						}}
+						collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
+					/>
+				)}
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Text Style Toolbar">

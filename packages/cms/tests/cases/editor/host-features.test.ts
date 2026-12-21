@@ -104,7 +104,8 @@ beforeEach(() => {
 	config.value = { ...DEFAULT_CONFIG }
 	container = document.createElement('div')
 	document.body.appendChild(container)
-	// Framed: postToParent only posts when window.parent is another window.
+	// Framed, with the host's origin listed: postToParent posts only then.
+	window.NuaCmsConfig = { hostOrigins: ['self'] }
 	posted = []
 	originalParent = Object.getOwnPropertyDescriptor(window, 'parent')
 	Object.defineProperty(window, 'parent', {
@@ -120,6 +121,7 @@ afterEach(() => {
 	config.value = found.config
 	manifest.value = found.manifest
 	if (originalParent) Object.defineProperty(window, 'parent', originalParent)
+	delete window.NuaCmsConfig
 })
 
 function host(features: CmsFeatures | undefined, collections?: Record<string, CollectionEntry>): void {

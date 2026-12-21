@@ -12,7 +12,7 @@ import type { ComponentInstance } from '../../../src/types'
 
 // --- postToParent ---
 
-test('postToParent sends message when inside an iframe', () => {
+test('postToParent sends a message inside an iframe only to the listed host origins', () => {
 	const messages: any[] = []
 	const originalParent = Object.getOwnPropertyDescriptor(window, 'parent')
 
@@ -20,15 +20,17 @@ test('postToParent sends message when inside an iframe', () => {
 	const fakeParent = { postMessage: (msg: any, origin: string) => messages.push({ msg, origin }) }
 	Object.defineProperty(window, 'parent', { value: fakeParent, configurable: true })
 
-	postToParent({ type: 'cms-element-deselected' })
+	try {
+		// No host origins: the editor talks to no host.
+		postToParent({ type: 'cms-element-deselected' })
+		expect(messages).toEqual([])
 
-	expect(messages.length).toBe(1)
-	expect(messages[0].msg).toEqual({ type: 'cms-element-deselected' })
-	expect(messages[0].origin).toBe('*')
-
-	// Restore
-	if (originalParent) {
-		Object.defineProperty(window, 'parent', originalParent)
+		window.NuaCmsConfig = { hostOrigins: ['https://dashboard.example'] }
+		postToParent({ type: 'cms-element-deselected' })
+		expect(messages).toEqual([{ msg: { type: 'cms-element-deselected' }, origin: 'https://dashboard.example' }])
+	} finally {
+		delete window.NuaCmsConfig
+		if (originalParent) Object.defineProperty(window, 'parent', originalParent)
 	}
 })
 
@@ -181,6 +183,8 @@ test('buildReadyMessage creates correct message structure', () => {
 	expect(msg.data.pages).toHaveLength(2)
 	expect(msg.data.componentDefinitions).toHaveProperty('Hero')
 	expect(msg.data.metadata?.version).toBe('1.0')
+	// A host shows its own controls only for an editor that says it takes them.
+	expect(msg.data.capabilities).toEqual(['host-controls', 'theme'])
 })
 
 test('buildReadyMessage resolves page title from pages array', () => {
