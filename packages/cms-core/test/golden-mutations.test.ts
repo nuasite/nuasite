@@ -271,6 +271,92 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		)
 	})
 
+	// ---- nested pages: relative imports follow the page's folder ----
+	test('createPage under a nested slug imports the layout from its own folder', async () => {
+		const { core, root } = await freshCore()
+		const res = await core.createPage({ title: 'News', slug: 'blog/news' })
+		expect(res).toEqual({ success: true, filePath: 'src/pages/blog/news.astro', slug: 'blog/news', url: '/blog/news' })
+		expect(await readFile(root, 'src/pages/blog/news.astro')).toBe(
+			'---\nimport Base from \'../../layouts/Base.astro\'\n---\n\n<Base title="News" description="">\n\t<main>\n\t\t<h1>News</h1>\n\t</main>\n</Base>\n',
+		)
+
+		await core.createPage({ title: 'Deep', slug: 'docs/guides/deep', layoutPath: 'src/layouts/Base.astro' })
+		expect(await readFile(root, 'src/pages/docs/guides/deep.astro')).toStartWith("---\nimport Base from '../../../layouts/Base.astro'\n---\n")
+	})
+
+	test('duplicatePage into a nested folder rebases the relative imports', async () => {
+		const { core, root } = await freshCore()
+		const res = await core.duplicatePage({ sourcePagePath: '/about', slug: 'blog/about-copy', title: 'About Copy' })
+		expect(res).toEqual({ success: true, filePath: 'src/pages/blog/about-copy.astro', slug: 'blog/about-copy', url: '/blog/about-copy' })
+		expect(await readFile(root, 'src/pages/blog/about-copy.astro')).toBe(
+			'---\nimport Base from \'../../layouts/Base.astro\'\n---\n\n<Base title="About Copy" description="Learn more about us">\n\t<main>\n\t\t<h1>About Copy</h1>\n\t\t<p>We build things.</p>\n\t</main>\n</Base>\n',
+		)
+	})
+
+	// Rebased: what Vite resolves against the page file. Unchanged: what the browser resolves against the page URL.
+	test('duplicatePage out of a nested folder rebases what Vite resolves against the page file', async () => {
+		const { core, root } = await freshCore()
+		await fs.mkdir(path.join(root, 'src/pages/blog'), { recursive: true })
+		const source = [
+			'---',
+			"import Base from '../../layouts/Base.astro'",
+			'import Card from "../../components/Card.astro"',
+			"import type { Props } from './types.ts'",
+			"import '../../styles/global.css'",
+			"const data = await import('../../data/posts.json')",
+			"const posts = import.meta.glob('../../content/posts/*.md', { eager: true })",
+			"const pages = import.meta.glob(['../[a-z]*.astro', '!../index.astro'])",
+			"const hero = new URL('./hero.png', import.meta.url)",
+			"const remote = 'https://example.com/x.js'",
+			'---',
+			'<Base title="Post">',
+			'\t<Card />',
+			'\t<img src="../../assets/a.png" />',
+			'</Base>',
+			'<script>',
+			"\timport '../../scripts/menu.ts'",
+			"\tconst notes = import.meta.glob('../../content/notes/*.md')",
+			'</script>',
+			'<script src="../../scripts/analytics.ts"></script>',
+			"<script src='../../scripts/self.ts' />",
+			'<script is:inline>',
+			"\timport '../../scripts/inline.js'",
+			'</script>',
+			'<script type="module" src="../../scripts/module.js"></script>',
+			'<style>',
+			"\t@import '../../styles/base.css';",
+			'\t.hero { background: url(../../assets/hero.png); }',
+			'</style>',
+			'<style is:inline>',
+			"\t.x { background: url('../../assets/inline.png'); }",
+			'</style>',
+			'',
+		]
+		await fs.writeFile(path.join(root, 'src/pages/blog/post.astro'), source.join('\n'))
+
+		await core.duplicatePage({ sourcePagePath: '/blog/post', slug: 'post-copy' })
+		const expected = [...source]
+		expected[1] = "import Base from '../layouts/Base.astro'"
+		expected[2] = 'import Card from "../components/Card.astro"'
+		expected[3] = "import type { Props } from './blog/types.ts'"
+		expected[4] = "import '../styles/global.css'"
+		expected[5] = "const data = await import('../data/posts.json')"
+		expected[6] = "const posts = import.meta.glob('../content/posts/*.md', { eager: true })"
+		expected[7] = "const pages = import.meta.glob(['./[a-z]*.astro', '!./index.astro'])"
+		expected[8] = "const hero = new URL('./blog/hero.png', import.meta.url)"
+		expected[16] = "\timport '../scripts/menu.ts'"
+		expected[17] = "\tconst notes = import.meta.glob('../content/notes/*.md')"
+		expected[19] = '<script src="../scripts/analytics.ts"></script>'
+		expected[20] = "<script src='../scripts/self.ts' />"
+		expected[26] = "\t@import '../styles/base.css';"
+		expected[27] = '\t.hero { background: url(../assets/hero.png); }'
+		expect(await readFile(root, 'src/pages/post-copy.astro')).toBe(expected.join('\n'))
+
+		// Within one folder the copy is byte-identical.
+		await core.duplicatePage({ sourcePagePath: '/blog/post', slug: 'blog/post-twin' })
+		expect(await readFile(root, 'src/pages/blog/post-twin.astro')).toBe(await readFile(root, 'src/pages/blog/post.astro'))
+	})
+
 	// Astro serves `/blog` from `blog/index.*` or `blog.md` as well: a second file there is a route collision.
 	test('createPage and duplicatePage refuse an address another page file already serves', async () => {
 		const { core, root } = await freshCore()
