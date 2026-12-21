@@ -1,0 +1,91 @@
+# Embedding the editor in a host
+
+A host is an application that shows a site with the CMS editor inside its own interface: a hosting
+dashboard, or a partner's product that offers editing to its users. This page says what the host
+owns, what stays in the page, how the two talk, and how the host makes the editor look like itself.
+`src/host-demo.html` in the explicit sample site (`packages/playground/explicit-site`), served by
+`src/pages/host/index.ts`, is a working example; open `/host/` while its dev server runs.
+
+## What lives where
+
+The page keeps only what has to sit on the site itself: editing in place. Everything that is a
+decision about the whole site or the whole session belongs to the host, which already has a
+navigation, a save state and a style of its own.
+
+| Concern                                      | Today, in the page                     | With a host                                                                      |
+| -------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
+| Starting and stopping edit mode              | Floating toolbar: Edit Page, Done      | Host's mode switch, `cms-set-editing`                                            |
+| Save, discard, pending count                 | Floating toolbar                       | Host's bar, `cms-save` / `cms-discard`, state from `cms-state-changed`           |
+| Undo, redo                                   | Keyboard only                          | Host's buttons, `cms-undo` / `cms-redo` (the keyboard still works)               |
+| Page list, navigation                        | Toolbar menu                           | Host's page list from `cms-ready` (`pages`), navigation by setting the frame URL |
+| Collections and entries                      | Collection browser in the page         | Host's collections view; `collectionManagement: false`, `openEntriesInParent`    |
+| Redirects                                    | Toolbar menu, modal in the page        | Host's navigation opens it with `cms-open-redirects` (a host view later)         |
+| Select Element                               | Toolbar menu                           | Host's button, `cms-set-select-mode`, `isSelecting` in `cms-state-changed`       |
+| SEO, new and delete page, highlights         | Toolbar menu, panels in the page       | Not offered with `toolbar: false` yet: no host command for them so far           |
+| Text, image, list item and component editing | In the page                            | In the page, styled by the host                                                  |
+| Outlines of editable elements                | In the page                            | In the page, styled by the host                                                  |
+| Activation (the floating button)             | Always shown when the editor is loaded | Gone: `toolbar: false`; the host decides when editing starts                     |
+
+A site opened on its own, or in a frame whose origin it does not list, keeps the floating toolbar:
+`toolbar: false` takes effect only with a host.
+
+## The host API
+
+All messages go through `postMessage` between the host and the frame.
+
+The site names the hosts it accepts: `cmsConfig.hostOrigins` in its integration options, or the
+`NUA_CMS_HOST_ORIGINS` environment variable of the process that runs it (a platform that starts the
+site's dev server sets it there), or a platform that serves the editor script names them on that
+script's URL (`cms-editor.js?hostOrigins=…`), which works whatever version of the integration the
+site runs. Without a listed origin the editor sends no message and takes
+none. With one, it takes a message only from its parent window on that origin, and posts only to
+it. A host does the same in return: it takes a message only when `event.source` is its frame and
+`event.origin` the site's origin, and posts to that origin, never to `'*'`. An editor that carries a
+user's session should also be framed only where `frame-ancestors` allows.
+
+From the editor to the host:
+
+- `cms-hello` (as soon as the editor starts in a document, before the manifest loads):
+  `capabilities`, what this editor takes from a host (`host-controls`, `theme`). The host resets
+  its state for the new document and sends its features and theme in reply. A site pins its own
+  `@nuasite/cms`, so a host checks the list before it hides the toolbar or draws its own controls;
+  an older editor sends no hello and no list, and keeps its own toolbar.
+- `cms-ready` (when the manifest loads): page path and title, the site's pages, collections, SEO,
+  and the same `capabilities`.
+- `cms-state-changed`: edit mode on or off, pending edits by kind and in total, undo and redo
+  availability, whether Select Element is on.
+- `cms-page-navigated`, `cms-element-selected`, `cms-element-deselected`, `cms-open-entry`.
+- `cms-save-result`, the answer to `cms-save`: success, how many edits were written, the server's
+  reasons for each refused edit.
+
+From the host to the editor:
+
+- `cms-set-features`: `toolbar: false` removes the floating toolbar; `collectionManagement`,
+  `openEntriesInParent`, `inlineEditing`, `selectElement` as before. A host that sends
+  `toolbar: false` always offers its own way into edit mode: nothing in the page does any more.
+- `cms-set-editing { editing }`, `cms-save`, `cms-discard`, `cms-undo`, `cms-redo`,
+  `cms-set-select-mode { selecting }`: the toolbar's actions. The editor does not ask before a
+  discard it is sent, so the host confirms first; and while a save runs the editor ignores another
+  save, a discard and a mode change, so the host disables its Save and Discard until
+  `cms-save-result` arrives.
+- `cms-set-theme { preset, theme }`: the look of the editor's controls (below).
+- `cms-open-redirects`, `cms-deselect-element`: as before.
+
+The rest of the toolbar's menu (SEO, new and delete page, the highlights toggle) has no host
+command yet, so a host that hides the toolbar does not offer it.
+
+## Theming
+
+The editor draws its controls in a shadow root, from CSS variables. A host sets them with
+`cms-set-theme`, or a site with `cmsConfig.themePreset` and `cmsConfig.theme`:
+
+- `preset`: `soft` (the default, for a site edited on its own), `brutalist`, `minimal`, and
+  `neutral`, near-black on white with small radii, meant for an editor inside a host.
+- `theme` overrides: colors as hex (`primary`, `secondary`, `background`, `card`, `text`,
+  `textMuted`, `dark` for the floating controls over the page), `borderRadius` (`sharp`, `soft`,
+  `rounded`), `shadowStyle` (`none`, `soft`, `brutalist`), `fontFamily`.
+
+Only those values pass, and only in those forms: a host cannot inject other CSS into the editor,
+and nothing it sends reaches the site's own styles. A partner matches its look with a preset and a
+few colors; a font the site does not load falls back to the next one in the list. Each
+`cms-set-theme` replaces the one before it.

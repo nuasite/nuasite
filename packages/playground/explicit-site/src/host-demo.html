@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Host example | Harbor Street Bakery</title>
+		<!--
+			A host that embeds the site with the CMS editor and shows its own controls: no floating toolbar
+			in the page, edit mode, save and discard from here, the editor styled to match. It uses only
+			the editor's postMessage API (see the PostMessage API section of the @nuasite/cms README).
+			Open /host/ while the dev server runs.
+		-->
+		<style>
+			:root {
+				--fg: #09090b;
+				--muted: #71717a;
+				--line: #e4e4e7;
+				--soft: #f4f4f5;
+				--primary: #18181b;
+				font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+				color: var(--fg);
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				height: 100vh;
+				display: grid;
+				grid-template-rows: 52px 1fr;
+				background: var(--soft);
+			}
+			header {
+				display: flex;
+				align-items: center;
+				gap: 12px;
+				padding: 0 16px;
+				background: #fff;
+				border-bottom: 1px solid var(--line);
+				font-size: 14px;
+			}
+			header strong {
+				font-weight: 600;
+			}
+			.spacer {
+				flex: 1;
+			}
+			.state {
+				color: var(--muted);
+				font-size: 13px;
+			}
+			button {
+				font: inherit;
+				font-size: 13px;
+				height: 32px;
+				padding: 0 12px;
+				border-radius: 8px;
+				border: 1px solid var(--line);
+				background: #fff;
+				color: var(--fg);
+				cursor: pointer;
+			}
+			button.primary {
+				background: var(--primary);
+				border-color: var(--primary);
+				color: #fff;
+			}
+			button:disabled {
+				opacity: 0.4;
+				cursor: default;
+			}
+			.switch {
+				display: inline-flex;
+				padding: 2px;
+				border-radius: 8px;
+				background: var(--soft);
+				border: 1px solid var(--line);
+			}
+			.switch button {
+				border: 0;
+				height: 26px;
+				background: transparent;
+				color: var(--muted);
+			}
+			.switch button[aria-pressed='true'] {
+				background: #fff;
+				color: var(--fg);
+				box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+			}
+			main {
+				display: grid;
+				grid-template-columns: 220px 1fr;
+				min-height: 0;
+			}
+			nav {
+				background: #fff;
+				border-right: 1px solid var(--line);
+				padding: 12px 8px;
+				font-size: 13px;
+				overflow: auto;
+			}
+			nav h2 {
+				font-size: 11px;
+				font-weight: 600;
+				text-transform: uppercase;
+				letter-spacing: 0.04em;
+				color: var(--muted);
+				margin: 8px 8px;
+			}
+			nav a {
+				display: block;
+				padding: 6px 8px;
+				border-radius: 6px;
+				color: var(--fg);
+				text-decoration: none;
+			}
+			nav a[aria-current='page'] {
+				background: var(--soft);
+				font-weight: 500;
+			}
+			.preview {
+				padding: 12px;
+				min-height: 0;
+			}
+			iframe {
+				width: 100%;
+				height: 100%;
+				border: 1px solid var(--line);
+				border-radius: 8px;
+				background: #fff;
+			}
+			@media (max-width: 720px) {
+				main {
+					grid-template-columns: 1fr;
+				}
+				nav {
+					display: none;
+				}
+				header .name {
+					display: none;
+				}
+				.preview {
+					padding: 0;
+				}
+				iframe {
+					border-radius: 0;
+					border: 0;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<strong class="name">Harbor Street Bakery</strong>
+			<div class="switch" role="group" aria-label="Mode">
+				<button id="preview" aria-pressed="true">Preview</button>
+				<button id="edit" aria-pressed="false">Edit</button>
+			</div>
+			<span class="spacer"></span>
+			<span class="state" id="state"></span>
+			<button id="discard" disabled>Discard</button>
+			<button id="save" class="primary" disabled>Save</button>
+		</header>
+		<main>
+			<nav>
+				<h2>Pages</h2>
+				<div id="pages"></div>
+			</nav>
+			<div class="preview"><iframe id="site" src="/" title="Site preview"></iframe></div>
+		</main>
+		<script type="module">
+			const frame = document.getElementById('site')
+			const send = (message) => frame.contentWindow.postMessage(message, location.origin)
+			const $ = (id) => document.getElementById(id)
+
+			const renderPages = (pages, current) => {
+				const list = $('pages')
+				// The site's pages, without its 404 page and without this example host page.
+				const shown = pages.filter((page) => !page.pathname.includes('404') && !page.pathname.startsWith('/host'))
+				list.replaceChildren(...shown.map((page) => {
+					const link = document.createElement('a')
+					link.href = page.pathname
+					link.textContent = page.title?.split(' | ')[0] || page.pathname
+					if (page.pathname === current) link.setAttribute('aria-current', 'page')
+					link.addEventListener('click', (event) => {
+						event.preventDefault()
+						frame.src = page.pathname
+					})
+					return link
+				}))
+			}
+
+			// The host's own controls show only for an editor that takes them. An older editor sends no
+			// cms-hello and keeps its own toolbar; so does a site that does not list this page's origin
+			// in `hostOrigins`, since its editor then talks to no host at all.
+			const showControls = (shown) => {
+				for (const control of document.querySelectorAll('.switch, #state, #discard, #save')) {
+					control.style.display = shown ? '' : 'none'
+				}
+			}
+			showControls(false)
+
+			let pages = []
+			let hasChanges = false
+			let saving = false
+			const updateButtons = () => {
+				$('save').disabled = !hasChanges || saving
+				$('discard').disabled = !hasChanges || saving
+			}
+
+			window.addEventListener('message', (event) => {
+				// Only the frame's editor, on the site's origin, speaks for the preview.
+				if (event.source !== frame.contentWindow || event.origin !== location.origin) return
+				const message = event.data
+				if (message?.type === 'cms-hello') {
+					// A new document: forget the previous one's state, and send the features and theme at once,
+					// before its toolbar would show. They last for the document.
+					const capabilities = message.capabilities ?? []
+					const hostControls = capabilities.includes('host-controls')
+					hasChanges = false
+					saving = false
+					updateButtons()
+					$('state').textContent = ''
+					showControls(hostControls)
+					send({ type: 'cms-set-features', features: { toolbar: !hostControls, collectionManagement: false } })
+					if (capabilities.includes('theme')) send({ type: 'cms-set-theme', preset: 'neutral' })
+				} else if (message?.type === 'cms-ready') {
+					pages = message.data.pages ?? pages
+					renderPages(pages, message.data.pathname)
+				} else if (message?.type === 'cms-page-navigated') {
+					renderPages(pages, message.page.pathname)
+				} else if (message?.type === 'cms-state-changed') {
+					const { isEditing, dirtyCount } = message.state
+					hasChanges = message.state.hasChanges
+					$('preview').setAttribute('aria-pressed', String(!isEditing))
+					$('edit').setAttribute('aria-pressed', String(isEditing))
+					updateButtons()
+					if (!saving) $('state').textContent = hasChanges ? `${dirtyCount.total} unsaved` : isEditing ? 'All saved' : ''
+				} else if (message?.type === 'cms-save-result') {
+					saving = false
+					updateButtons()
+					$('state').textContent = message.success ? `Saved ${message.updated}` : `Not saved: ${(message.errors ?? []).join('; ')}`
+				}
+			})
+
+			$('preview').addEventListener('click', () => send({ type: 'cms-set-editing', editing: false }))
+			$('edit').addEventListener('click', () => send({ type: 'cms-set-editing', editing: true }))
+			$('save').addEventListener('click', () => {
+				// No second save, and no discard, until this one answers.
+				saving = true
+				updateButtons()
+				$('state').textContent = 'Saving…'
+				send({ type: 'cms-save' })
+			})
+			$('discard').addEventListener('click', () => {
+				// The editor does not ask for a host: discarding cannot be undone, so the host asks.
+				if (confirm('Discard every unsaved change on this page?')) send({ type: 'cms-discard' })
+			})
+		</script>
+	</body>
+</html>
