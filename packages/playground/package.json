@@ -6,6 +6,7 @@
 	"license": "Apache-2.0",
 	"scripts": {
 		"dev": "astro dev",
+		"dev:explicit": "astro dev --root explicit-site",
 		"build": "nua build",
 		"preview": "astro preview"
 	},

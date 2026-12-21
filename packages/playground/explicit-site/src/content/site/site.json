@@ -1,0 +1,22 @@
+{
+	"name": "Harbor Street Bakery",
+	"nav": [
+		{
+			"label": "Home",
+			"href": "/"
+		},
+		{
+			"label": "News",
+			"href": "/news"
+		},
+		{
+			"label": "Team",
+			"href": "/team"
+		}
+	],
+	"footer": {
+		"address": "12 Harbor Street\nPortside",
+		"phone": "+1 555 0100",
+		"note": "Baked fresh every morning since 1998."
+	}
+}

@@ -1,0 +1,24 @@
+---
+import { fieldsOf } from '@nuasite/cms/fields'
+import { Image, Text } from '@nuasite/components'
+import { getCollection } from 'astro:content'
+import Layout from '../layouts/Layout.astro'
+
+const people = (await getCollection('team')).sort((a, b) => a.data.order - b.data.order).map(person => fieldsOf(person))
+---
+
+<Layout title="Team">
+	<h1>Team</h1>
+	<ul class="cards">
+		{
+			people.map(person => (
+				<li class="card">
+					<Image field={person.photo} alt={person.name.value} width={160} height={160} />
+					<Text field={person.name} as="h3" />
+					<Text field={person.role} as="p" class="meta" />
+					<Text field={person.bio} as="p" />
+				</li>
+			))
+		}
+	</ul>
+</Layout>

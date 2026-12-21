@@ -1,0 +1,29 @@
+hero:
+  eyebrow: Open from 7 am
+  title: Bread worth getting up for
+  lead: Sourdough, rye and pastries, baked in small batches on Harbor Street. Order by noon and pick up the next morning.
+  image: /images/loaf.svg
+  cta:
+    label: See this week's bakes
+    href: /news
+services:
+  title: What we make
+  items:
+    - title: Sourdough
+      text: Three-day fermented loaves with a dark crust.
+      icon: /images/wheat.svg
+    - title: Pastries
+      text: Butter croissants, cardamom buns and seasonal tarts.
+      icon: /images/croissant.svg
+    - title: Catering
+      text: Bread boards and breakfast trays for offices and parties.
+      icon: /images/basket.svg
+hours:
+  title: Opening hours
+  rows:
+    - days: Monday to Friday
+      time: 7:00 to 18:00
+    - days: Saturday
+      time: 8:00 to 14:00
+    - days: Sunday
+      time: Closed

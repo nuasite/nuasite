@@ -1,0 +1,26 @@
+---
+import { fieldsOf } from '@nuasite/cms/fields'
+import { Image, Text } from '@nuasite/components'
+import { getCollection, render } from 'astro:content'
+import Layout from '../../layouts/Layout.astro'
+
+export async function getStaticPaths() {
+	const posts = await getCollection('news')
+	return posts.map(post => ({ params: { slug: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+const f = fieldsOf(post)
+const { Content } = await render(post)
+---
+
+<Layout title={f.title.value} description={f.excerpt.value}>
+	<article>
+		<Text field={f.date} as="p" class="meta" />
+		<Text field={f.title} as="h1" />
+		<Image field={f.cover} alt="" width={400} height={260} class="post-cover" />
+		<div class="body">
+			<Content />
+		</div>
+	</article>
+</Layout>

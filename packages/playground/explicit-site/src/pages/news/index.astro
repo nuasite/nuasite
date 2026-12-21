@@ -1,0 +1,26 @@
+---
+import { fieldsOf } from '@nuasite/cms/fields'
+import { Image, Text } from '@nuasite/components'
+import { getCollection } from 'astro:content'
+import Layout from '../../layouts/Layout.astro'
+
+const posts = (await getCollection('news'))
+	.sort((a, b) => b.data.date.localeCompare(a.data.date))
+	.map(post => ({ href: `/news/${post.id}`, f: fieldsOf(post) }))
+---
+
+<Layout title="News">
+	<h1>News</h1>
+	<ul class="cards">
+		{
+			posts.map(({ href, f }) => (
+				<li class="card">
+					<Image field={f.cover} alt="" width={400} height={260} class="post-cover" />
+					<Text field={f.date} as="p" class="meta" />
+					<h3><a href={href}><Text field={f.title} /></a></h3>
+					<Text field={f.excerpt} as="p" />
+				</li>
+			))
+		}
+	</ul>
+</Layout>
