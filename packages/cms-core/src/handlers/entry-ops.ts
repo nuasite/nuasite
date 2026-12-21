@@ -21,6 +21,7 @@ import { digestBytes } from '../fs/staged.ts'
 import type { CmsFileSystem } from '../fs/types.ts'
 import { mimeFromExt } from '../media/mime.ts'
 import { computeDerivedFieldUpdates, isPlainRecord, relativeImportPath, slugify } from '../shared.ts'
+import { editYamlSource, stringifyJsonLike } from './edit-in-place.ts'
 
 /** Frontmatter file extensions that hold markdown content (vs. pure data files). */
 const MARKDOWN_EXTENSIONS = ['md', 'mdx'] as const
@@ -202,6 +203,23 @@ export function serializeFrontmatter(frontmatter: Record<string, unknown>, conte
 	})
 	const yamlStr = doc.toString().trim()
 	return `---\n${yamlStr}\n---\n${content}`
+}
+
+/**
+ * The entry file with `frontmatter` and `content`, editing the file's own frontmatter block in
+ * place so keys the save left alone keep their comments and layout. A file whose block does not
+ * parse (or has none) is serialized afresh, as before.
+ */
+function withFrontmatterEdited(raw: string, frontmatter: Record<string, unknown>, content: string, bodyChanged: boolean): string {
+	const lines = raw.trimStart().split('\n')
+	const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
+	const edited = end === -1 ? null : editYamlSource(lines.slice(1, end).join('\n'), frontmatter)
+	if (edited === null) return serializeFrontmatter(frontmatter, content)
+	// A body the save did not change is kept byte for byte, with the blank line `parseFrontmatter`
+	// takes off it; a new body goes right after the block, as `serializeFrontmatter` writes it.
+	const body = bodyChanged ? content : lines.slice(end + 1).join('\n')
+	const block = edited.trim()
+	return block === '' ? `---\n---\n${body}` : `---\n${block}\n---\n${body}`
 }
 
 /**
@@ -633,9 +651,10 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				return { success: false, error: missingRequiredMessage(missing) }
 			}
 
+			// Only what changed is rewritten: the file keeps its comments, quoting and indentation.
 			const output = sourcePath.endsWith('.json')
-				? JSON.stringify(resolved, null, 2) + '\n'
-				: yaml.stringify(resolved)
+				? stringifyJsonLike(raw, resolved)
+				: editYamlSource(raw, resolved) ?? yaml.stringify(resolved)
 			await deps.fs.writeFile(sourcePath, output)
 		} else {
 			const raw = await deps.fs.readFile(sourcePath)
@@ -665,7 +684,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				finalContent = ensureMdxImports(finalContent, sourcePath, componentDefinitions)
 			}
 
-			await deps.fs.writeFile(sourcePath, serializeFrontmatter(resolvedFrontmatter, finalContent))
+			await deps.fs.writeFile(sourcePath, withFrontmatterEdited(raw, resolvedFrontmatter, finalContent, finalContent !== existing.content))
 		}
 
 		return { success: true, sourcePath }
