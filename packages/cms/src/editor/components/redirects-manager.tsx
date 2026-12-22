@@ -39,7 +39,8 @@ export function RedirectsManager() {
 
 						{!state.isLoading && state.rules.map((rule) => (
 							<RedirectRow
-								key={rule.lineIndex}
+								// The row keeps its form's values, so a rule that takes over a line needs a new row.
+								key={JSON.stringify(rule)}
 								rule={rule}
 								isEditing={state.editingIndex === rule.lineIndex}
 							/>
