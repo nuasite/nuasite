@@ -597,6 +597,8 @@ describe('cms-sidecar HTTP server (/cms/v1)', () => {
 		expect(afterUpdate.rules.find(r => r.source === '/from')?.destination).toBe('/to2')
 
 		const target = afterUpdate.rules.find(r => r.source === '/from')!
+		const stale = { lineIndex: target.lineIndex, expected: { source: '/from', destination: '/to', statusCode: 307 } }
+		expect((await call(server, 'DELETE', '/redirects', stale)).status).toBe(400)
 		expect((await call(server, 'DELETE', '/redirects', { lineIndex: target.lineIndex })).status).toBe(200)
 		const afterDelete = await jsonOf<GetRedirectsResponse>(await call(server, 'GET', '/redirects'))
 		expect(afterDelete.rules.find(r => r.source === '/from')).toBeUndefined()

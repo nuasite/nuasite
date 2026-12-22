@@ -57,6 +57,11 @@ export function RedirectsManager() {
 	)
 }
 
+/** Sent with a write, so a line that moved since the list was read is not taken for this rule. */
+function ruleAsListed({ source, destination, statusCode }: RedirectRule) {
+	return { source, destination, statusCode }
+}
+
 function RedirectRow({ rule, isEditing }: { rule: RedirectRule; isEditing: boolean }) {
 	const [source, setSource] = useState(rule.source)
 	const [destination, setDestination] = useState(rule.destination)
@@ -70,6 +75,7 @@ function RedirectRow({ rule, isEditing }: { rule: RedirectRule; isEditing: boole
 		setIsSaving(true)
 		const result = await updateRedirect(cfg, {
 			lineIndex: rule.lineIndex,
+			expected: ruleAsListed(rule),
 			source,
 			destination,
 			statusCode: parseInt(statusCode, 10) || 307,
@@ -83,20 +89,20 @@ function RedirectRow({ rule, isEditing }: { rule: RedirectRule; isEditing: boole
 		} else {
 			showToast(result.error || STRINGS.redirects.updateFailed, 'error')
 		}
-	}, [rule.lineIndex, source, destination, statusCode])
+	}, [rule, source, destination, statusCode])
 
 	const handleDelete = useCallback(async () => {
 		const cfg = config.value
 		if (!cfg) return
 
-		const result = await deleteRedirect(cfg, { lineIndex: rule.lineIndex })
+		const result = await deleteRedirect(cfg, { lineIndex: rule.lineIndex, expected: ruleAsListed(rule) })
 		if (result.success) {
 			await refreshRedirects()
 			showToast(STRINGS.redirects.deleted, 'success')
 		} else {
 			showToast(result.error || STRINGS.redirects.deleteFailed, 'error')
 		}
-	}, [rule.lineIndex])
+	}, [rule])
 
 	if (isEditing) {
 		return (

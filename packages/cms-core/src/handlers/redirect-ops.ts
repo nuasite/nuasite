@@ -1,6 +1,7 @@
 import type {
 	AddRedirectRequest,
 	DeleteRedirectRequest,
+	ExpectedRedirect,
 	GetRedirectsResponse,
 	RedirectOperationResponse,
 	RedirectRule,
@@ -11,6 +12,7 @@ import { CMS_REDIRECTS_FILE, parseRedirectRule } from '../redirects.ts'
 
 const DEFAULT_STATUS_CODE = 307
 const REDIRECTS_FILE = CMS_REDIRECTS_FILE
+const STALE_LINE_ERROR = 'The redirect at this line has changed — please refresh and try again'
 
 export interface RedirectOpsDeps {
 	fs: CmsFileSystem
@@ -40,7 +42,7 @@ export async function addRedirect(deps: RedirectOpsDeps, request: AddRedirectReq
 }
 
 export async function updateRedirect(deps: RedirectOpsDeps, request: UpdateRedirectRequest): Promise<RedirectOperationResponse> {
-	const { lineIndex, source, destination, statusCode = DEFAULT_STATUS_CODE } = request
+	const { lineIndex, expected, source, destination, statusCode = DEFAULT_STATUS_CODE } = request
 
 	// The same rules as adding: a line the editor list cannot show is one the editor cannot fix.
 	const invalid = ruleError(source, destination, statusCode)
@@ -57,6 +59,7 @@ export async function updateRedirect(deps: RedirectOpsDeps, request: UpdateRedir
 	// the file can still be fixed.
 	const rules = parseRedirectLines(lines)
 	const current = rules.find(r => r.lineIndex === lineIndex)
+	if (expected && !isSameRule(current, expected)) return { success: false, error: STALE_LINE_ERROR }
 	if (current?.source !== source && rules.some(r => r.source === source && r.lineIndex !== lineIndex)) {
 		return { success: false, error: `Redirect already exists for ${source}` }
 	}
@@ -67,7 +70,7 @@ export async function updateRedirect(deps: RedirectOpsDeps, request: UpdateRedir
 }
 
 export async function deleteRedirect(deps: RedirectOpsDeps, request: DeleteRedirectRequest): Promise<RedirectOperationResponse> {
-	const { lineIndex } = request
+	const { lineIndex, expected } = request
 
 	const lines = await readRedirectsFile(deps)
 
@@ -79,6 +82,9 @@ export async function deleteRedirect(deps: RedirectOpsDeps, request: DeleteRedir
 	if (!line || line.startsWith('#')) {
 		return { success: false, error: 'Line is not a redirect rule' }
 	}
+	if (expected && !isSameRule(parseRedirectLines(lines).find(r => r.lineIndex === lineIndex), expected)) {
+		return { success: false, error: STALE_LINE_ERROR }
+	}
 
 	lines.splice(lineIndex, 1)
 	await writeRedirectsFile(deps, lines)
@@ -86,6 +92,10 @@ export async function deleteRedirect(deps: RedirectOpsDeps, request: DeleteRedir
 }
 
 // --- Internal helpers ---
+
+function isSameRule(rule: RedirectRule | undefined, expected: ExpectedRedirect): boolean {
+	return rule !== undefined && rule.source === expected.source && rule.destination === expected.destination && rule.statusCode === expected.statusCode
+}
 
 function ruleError(source: string, destination: string, statusCode: number): string | undefined {
 	if (!source || !destination) return 'Source and destination are required'
