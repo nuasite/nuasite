@@ -432,6 +432,27 @@ describe('cms-core mutations — committed golden output (proven byte-parity wit
 		expect(await readFile(root, 'src/_redirects')).toBe('# Existing redirects\n/legacy /about 301\n')
 	})
 
+	test('a write for a rule that moved to another line is refused and leaves the file alone', async () => {
+		const { core, root } = await freshCore()
+		const { lineIndex, ...expected } = (await core.listRedirects()).rules[0]!
+		// Another writer drops the first rule, so its line now holds the second one.
+		await core.deleteRedirect({ lineIndex, expected })
+		const after = '# Existing redirects\n/legacy /about 301\n'
+		expect(await readFile(root, 'src/_redirects')).toBe(after)
+
+		const refused = { success: false, error: expect.stringContaining('has changed') }
+		expect(await core.updateRedirect({ lineIndex, expected, source: '/old-home', destination: '/home' })).toEqual(refused)
+		expect(await core.deleteRedirect({ lineIndex, expected })).toEqual(refused)
+		expect(await readFile(root, 'src/_redirects')).toBe(after)
+	})
+
+	test('updateRedirect applies when the line still holds the expected rule', async () => {
+		const { core, root } = await freshCore()
+		const { lineIndex, ...expected } = (await core.listRedirects()).rules[0]!
+		expect(await core.updateRedirect({ lineIndex, expected, source: '/old-home', destination: '/home', statusCode: 301 })).toEqual({ success: true })
+		expect(await readFile(root, 'src/_redirects')).toBe('# Existing redirects\n/old-home /home 301\n/legacy /about 301\n')
+	})
+
 	// ---- getLayouts / listRedirects / getEntry read parity ----
 	test('getLayouts returns the golden layout list', async () => {
 		const core = createCmsCore(createNodeFs(FIXTURE_ROOT), { componentDirs: COMPONENT_DIRS })

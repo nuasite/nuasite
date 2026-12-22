@@ -621,8 +621,13 @@ export interface AddRedirectRequest {
 	statusCode?: number
 }
 
+/** The rule a write was made for, as the list showed it. */
+export type ExpectedRedirect = Omit<RedirectRule, 'lineIndex'>
+
 export interface UpdateRedirectRequest {
 	lineIndex: number
+	/** Refuses the write when the line holds another rule by now. */
+	expected?: ExpectedRedirect
 	source: string
 	destination: string
 	statusCode?: number
@@ -630,6 +635,8 @@ export interface UpdateRedirectRequest {
 
 export interface DeleteRedirectRequest {
 	lineIndex: number
+	/** Refuses the delete when the line holds another rule by now. */
+	expected?: ExpectedRedirect
 }
 
 export interface RedirectOperationResponse {
