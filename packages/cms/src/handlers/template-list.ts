@@ -119,19 +119,22 @@ export function templateListText(itemHtml: string[]): string {
 /**
  * Write the list's items as the editor sent them. An item that says what the source already
  * says keeps its source text, wherever it moved, so a save changes only the lines it has to.
+ * `originalItems` are those the edit began on. What the source has besides them (an item or bold text
+ * someone added since) would be removed unseen, so then nothing is written.
  */
 export function applyListChange(
 	content: string,
-	change: { sourceSnippet: string; sourceLine: number; originalValue: string },
+	change: { sourceSnippet: string; sourceLine: number },
 	items: string[],
+	originalItems: string[],
 	isInline: IsInlineFormatting,
 ): { success: true; content: string } | { success: false; error: string } {
 	const source = change.sourceSnippet
 	const list = source ? parseTemplateList(source) : null
 	const at = list ? locateSnippet(content, source, change.sourceLine) : -1
-	// An item the page did not show when the edit began (someone added it to the source since) would be removed unseen.
-	const isAsShown = list && withoutSpace(templateListText(list.items.map(item => item.inner))) === withoutSpace(change.originalValue)
-	if (!isAsShown || at < 0) {
+	// The editor leaves out a line break at the end of an item: it cannot tell it from its own.
+	const shownItems = (inner: string[]) => templateListKey(inner.map(item => item.replace(/(?:\s*<br\s*\/?>)+\s*$/i, '')))
+	if (!list || at < 0 || shownItems(list.items.map(item => item.inner)) !== shownItems(originalItems)) {
 		return { success: false, error: 'The list is no longer in the file as the page showed it. Reload the page and edit it again' }
 	}
 
@@ -183,11 +186,6 @@ function itemKey(html: string): string {
 		}).join('')
 	// The editor sends a non-breaking space next to formatting as a plain one.
 	return collapse(write(parse(html)).replace(/\u00a0/g, ' ')).trim()
-}
-
-/** The editor does not always know where the text of one item ends and the next begins. */
-function withoutSpace(text: string): string {
-	return text.replace(/\s+/g, '')
 }
 
 /** The class Astro scopes a component's styles with under `scopedStyleStrategy: 'class'`. */

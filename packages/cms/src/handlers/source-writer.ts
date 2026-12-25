@@ -965,7 +965,7 @@ export function applyTextChange(
 ): { success: true; content: string } | { success: false; error: string } {
 	const { sourceSnippet: recordedSnippet, originalValue, newValue, htmlValue } = change
 
-	if (change.listItems) return applyListChange(content, change, change.listItems, isInlineFormatting)
+	if (change.listItems) return applyListChange(content, change, change.listItems, change.originalListItems ?? [], isInlineFormatting)
 	// An editor older than the site does not know the list is one element: its plain text would merge the items.
 	if (manifest.entries[change.cmsId]?.isList) {
 		return { success: false, error: 'This editor cannot save a list as a whole. Reload the page to get the current one' }

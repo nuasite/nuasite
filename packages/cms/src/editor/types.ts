@@ -170,7 +170,7 @@ export interface ColorEditorState {
 
 /** Where on a page an edit was made. */
 export interface EditPlace {
-	/** What the server rendered in the element: its tag, text, `src` and `href`. */
+	/** What the server rendered in the element: its tag, text, `src`, `href` and formatting. */
 	key: string
 	/** Which of the elements that render the same it is, and how many there are. */
 	nth: number
@@ -291,6 +291,8 @@ export interface ChangePayload {
 	childCmsIds?: string[]
 	/** The items of a list edited as a whole (the entry's `isList`), each as its inner HTML, in order */
 	listItems?: string[]
+	/** The items the list had when the edit began: the server writes only over those */
+	originalListItems?: string[]
 	/** Whether this change contains styled inline text */
 	hasStyledContent?: boolean
 	/** Image change details when replacing an image */

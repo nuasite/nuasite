@@ -492,6 +492,16 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(signals.totalDirtyCount.value).toBe(0)
 	})
 
+	test('an unsaved edit over formatting someone else added comes with a notice', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		page = withList(['<strong>Spade</strong>', 'Rake'], 'A')
+		updatePage()
+		await settle()
+		expect(toasts()).toEqual([STRINGS.editor.editedElsewhere])
+	})
+
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {
 		page = withList(['Spade', 'Rake'], 'A')
 		await open()

@@ -18,6 +18,8 @@ export interface PageElement {
 	content: { src: string; href: string; text: string }
 	/** Its kind and content. */
 	key: string
+	/** The elements in it with their text (see `formattingOf`): an edit can write them along with the text. */
+	formatting: string
 }
 
 /** What the server rendered in an element an edit is painted on, where it differs from what the element shows. */
@@ -32,6 +34,23 @@ export function textOfHtml(html: string): string {
 	const template = document.createElement('template')
 	template.innerHTML = html
 	return collapse(template.content.textContent)
+}
+
+/**
+ * The elements in some HTML, such as bold text or the items of a list, each with its class and text. Of a
+ * CMS element only that it is there: it has edits of its own.
+ */
+function formattingOf(html: string): string {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	return Array.from(template.content.querySelectorAll('*'), el => {
+		return el.closest(`[${CSS.ID_ATTRIBUTE}]`) ? el.tagName : `${el.tagName}.${el.className}:${collapse(el.textContent)}`
+	}).join('|')
+}
+
+/** Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements. */
+export function showsTheSame(html: string, other: string): boolean {
+	return textOfHtml(html) === textOfHtml(other) && formattingOf(html) === formattingOf(other)
 }
 
 function collapse(text: string | null): string {
@@ -62,7 +81,9 @@ export function listPageElements(rendered: (el: HTMLElement, id: string) => Rend
 		if (!id || byId.has(id)) continue
 		const kind = `${el.tagName}|${markedField(el)}`
 		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text: identifyingText(el, collapse(el.textContent)) }
-		byId.set(id, withContent({ id, el, kind, content: shown, key: '' }, rendered(el, id)))
+		const state = rendered(el, id)
+		const formatting = formattingOf(state.html ?? el.innerHTML)
+		byId.set(id, withContent({ id, el, kind, content: shown, key: '', formatting }, state))
 	}
 	return [...byId.values()]
 }

@@ -219,8 +219,8 @@ describe('a list in edit mode', () => {
 		expect(getListItems(await load(items))).toEqual(['Spade', 'Rake'])
 		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Spade\nHose' })
 
-		// The last one reads the same as a whole, and only its items are others.
-		for (const other of ['<li>Spade</li><li>Hose</li><li>Pot</li>', '<li>Spade Hose</li>']) {
+		// The last two read the same as a whole: others are only the items, and the formatting of one the edit left alone.
+		for (const other of ['<li>Spade</li><li>Hose</li><li>Pot</li>', '<li>Spade Hose</li>', '<li><strong>Spade</strong></li><li>Hose</li>']) {
 			edit(await load(items))
 			const list = await load(other)
 			expect(list.innerHTML).toBe(other)
@@ -258,6 +258,10 @@ describe('a list in edit mode', () => {
 
 		expect(await saveAllChanges(config)).toEqual({ success: true, updated: 1 })
 		expect(saved[0]!.changes).toHaveLength(1)
-		expect(saved[0]!.changes[0]).toMatchObject({ originalValue: 'Spade\nHose', listItems: ['Spade', 'Rake', 'Hose'] })
+		expect(saved[0]!.changes[0]).toMatchObject({
+			originalValue: 'Spade\nHose',
+			listItems: ['Spade', 'Rake', 'Hose'],
+			originalListItems: ['Spade', 'Hose'],
+		})
 	})
 })

@@ -6,7 +6,7 @@
 
 import type { ReadonlySignal } from '@preact/signals'
 import { STORAGE_KEYS } from './constants.ts'
-import { type PageElement, textOfHtml } from './page-update.ts'
+import { type PageElement, showsTheSame } from './page-update.ts'
 import * as signals from './signals.ts'
 import {
 	loadAttributeEditsFromStorage,
@@ -47,12 +47,13 @@ const KINDS: Record<Kind, { storageKey: string; tracked: ReadonlySignal<Readonly
 }
 const KIND_NAMES: readonly Kind[] = ['savedEdits', 'savedImageEdits', 'savedColorEdits', 'savedAttributeEdits', 'savedBgImageEdits']
 
-/** The place of each element of a page: what the server rendered in it, and which of the elements that render the same it is. */
+/** The place of each element of a page: what the server rendered in it, formatting included, and which of the elements that render the same it is. */
 export function placesOf(page: readonly PageElement[]): Map<string, EditPlace> {
+	const places = page.map(({ id, key, formatting }) => ({ id, key: `${key}|${formatting}` }))
 	const counts = new Map<string, number>()
-	for (const { key } of page) counts.set(key, (counts.get(key) ?? 0) + 1)
+	for (const { key } of places) counts.set(key, (counts.get(key) ?? 0) + 1)
 	const seen = new Map<string, number>()
-	return new Map(page.map(({ id, key }) => {
+	return new Map(places.map(({ id, key }) => {
 		const nth = seen.get(key) ?? 0
 		seen.set(key, nth + 1)
 		return [id, { key, nth, count: counts.get(key) ?? 1 }]
@@ -99,7 +100,7 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 		const isSame = isSamePlace(edit.place, places.get(id))
 		// What the element was edited from is gone from the page when the edit was written. While it is still
 		// there, an element with the edit's content is another one that got the ID.
-		const isReplaced = page.filter(({ key }) => key === edit.place?.key).length === (edit.place?.count ?? 0) - 1
+		const isReplaced = [...places.values()].filter(({ key }) => key === edit.place?.key).length === (edit.place?.count ?? 0) - 1
 		if ((isSame || isReplaced) && isInPage(stored, kind, id, elements.get(id))) return 'saved'
 		return isSame ? 'keep' : 'lost'
 	})
@@ -146,7 +147,7 @@ function drop(taken: TakenEdits, judge: (kind: Kind, id: string, edit: StoredFor
 function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement | undefined): boolean {
 	if (!el) return false
 	const text = kind === 'savedEdits' ? stored.savedEdits[id] : undefined
-	if (text) return outlineOf(el.innerHTML) === outlineOf(text.currentHTML)
+	if (text) return showsTheSame(el.innerHTML, text.currentHTML)
 	const image = kind === 'savedImageEdits' ? stored.savedImageEdits[id] : undefined
 	if (image) return el.getAttribute('src') === image.newSrc && (el.getAttribute('alt') ?? '') === image.newAlt
 	const bg = kind === 'savedBgImageEdits' ? stored.savedBgImageEdits[id] : undefined
@@ -161,12 +162,4 @@ function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement |
 		return pairs.every(([before, after]) => before === after || (!has(before) && (!after || has(after))))
 	}
 	return false
-}
-
-/** The text and the formatting of some HTML, without what only the editor or the renderer puts on its elements. */
-function outlineOf(html: string): string {
-	const template = document.createElement('template')
-	template.innerHTML = html
-	const elements = Array.from(template.content.querySelectorAll('*'), el => `${el.tagName}.${el.className}:${textOfHtml(el.innerHTML)}`)
-	return [textOfHtml(html), ...elements].join('|')
 }

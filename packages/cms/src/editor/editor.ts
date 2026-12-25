@@ -31,7 +31,7 @@ import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, t
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
-import { getListItems, getListText, insertLines, listTextOfHtml, setupListEditing } from './list-editing.ts'
+import { getListItems, getListText, insertLines, listItemsOfHtml, listTextOfHtml, setupListEditing } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -41,6 +41,7 @@ import {
 	rebaseAttributes,
 	renameNestedIds,
 	type RenderedState,
+	showsTheSame,
 	textOfHtml,
 	type TextSelection,
 	watchPageUpdates,
@@ -685,7 +686,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
 			if (!intact && !change.hasStyledContent && base.text === newText) continue
-			if (!intact && textOfHtml(base.html) !== textOfHtml(change.originalHTML)) noteOther(id)
+			if (!intact && !showsTheSame(base.html, change.originalHTML)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {
 				originalText: base.text,
@@ -1200,14 +1201,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 
 		const childCmsElements = getChildCmsElements(el)
-		let savedEdit: SavedEdits[string] | undefined = savedEdits[cmsId]
-		if (isList && savedEdit && savedEdit.originalText !== originalText) {
-			// The source has other items by now: restoring the edit would remove those it does not know.
-			savedEdit = undefined
-			el.innerHTML = originalHTML
-			removeStoredEdits(new Set([cmsId]))
-			signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
-		}
+		const savedEdit = savedEdits[cmsId]
 
 		let currentHTML = el.innerHTML
 		let newText = originalText
@@ -1723,6 +1717,7 @@ async function saveDirtyChanges(
 
 			if (entry?.isList) {
 				payload.listItems = getListItems(change.element)
+				payload.originalListItems = listItemsOfHtml(change.originalHTML)
 				return payload
 			}
 

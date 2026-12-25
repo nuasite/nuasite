@@ -114,6 +114,7 @@ describe('an unsaved edit after the page was loaded again', () => {
 		const changed: Page[] = [
 			paragraphs('About us', 'More'),
 			paragraphs('More'),
+			{ ...paragraphs('Welcome', 'More'), html: paragraphs('<strong>Welcome</strong>', 'More').html },
 			{ html: '<h1 data-cms-id="cms-0">Welcome</h1>', entries: { 'cms-0': { tag: 'h1', text: 'Welcome' } } },
 			{ ...paragraphs('Welcome', 'More'), entries: { 'cms-0': { text: 'Welcome', sourcePath: 'src/components/Hero.astro' } } },
 		]

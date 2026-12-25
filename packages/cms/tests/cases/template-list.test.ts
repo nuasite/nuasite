@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { listItemsOfHtml } from '../../src/editor/list-editing'
 import type { ChangePayload } from '../../src/editor/types'
 import { applyChanges } from '../../src/handlers/source-writer'
 import { processHtml, type ProcessHtmlOptions } from '../../src/html-processor'
@@ -17,6 +18,13 @@ async function render(ctx: TempDirContext, template: string, list: string, line:
 
 function listOf(entries: Record<string, ManifestEntry>): ManifestEntry | undefined {
 	return Object.values(entries).find(entry => entry.isList)
+}
+
+/** The items of a rendered list, as the editor sends them. */
+function itemsOf(rendered: string): string[] {
+	const list = document.createElement('div')
+	list.innerHTML = rendered
+	return listItemsOfHtml(list.firstElementChild!.innerHTML)
 }
 
 const TEMPLATE = `---
@@ -45,6 +53,7 @@ withTempDir('A list its template spells out', getCtx => {
 			sourceSnippet: entry.sourceSnippet!,
 			sourceFileHash: generateSourceHash(template),
 			listItems: items,
+			originalListItems: itemsOf(rendered),
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
 		const result = await applyChanges(template, [change], manifest, FILE, 'http://localhost/')
@@ -167,6 +176,7 @@ withTempDir('A list its template spells out', getCtx => {
 			sourceLine: 5,
 			sourceSnippet: entry.sourceSnippet!,
 			listItems: ['Spade'],
+			originalListItems: itemsOf(RENDERED),
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
 		const refused = async (template: string, sent: ChangePayload) => {
@@ -174,9 +184,17 @@ withTempDir('A list its template spells out', getCtx => {
 			expect(newContent).toBe(template)
 			expect(failedChanges).toHaveLength(1)
 		}
-		await refused(TEMPLATE, { ...change, originalValue: 'SpadeHose & reel' })
+		// The page was rendered before someone added the item, or the bold text, that the manifest already has.
+		await refused(TEMPLATE, { ...change, originalListItems: ['Spade', 'Hose &amp; reel'] })
+		await refused(TEMPLATE, { ...change, originalListItems: ['Spade', 'Sharp shears', 'Hose &amp; reel'] })
+		await refused(TEMPLATE, { ...change, originalListItems: undefined })
 		await refused(`<hr>\n${TEMPLATE}`, change)
 		await refused(TEMPLATE.replace('\t<li>Spade</li>', '\t<li>Rake</li>\n\t<li>Spade</li>'), change)
+	})
+
+	test('an item that ends with a line break does not refuse the save', async () => {
+		expect(await save('<ul><li>Spade<br /></li><li>Hose</li></ul>', '<ul><li>Spade<br></li><li>Hose</li></ul>', 1, ['Spade', 'Rake']))
+			.toContain('<li>Rake</li></ul>')
 	})
 
 	test('its items and its colour are saved together', async () => {
@@ -185,7 +203,13 @@ withTempDir('A list its template spells out', getCtx => {
 		const entry = listOf(entries)!
 		const place = { sourcePath: FILE, sourceLine: 1, sourceSnippet: entry.sourceSnippet! }
 		const common = { cmsId: entry.id, origin: { page: '/', tag: 'ul', text: entry.text }, ...place }
-		const items: ChangePayload = { ...common, newValue: 'Spade\nHose', originalValue: entry.text, listItems: ['Spade', 'Hose'] }
+		const items: ChangePayload = {
+			...common,
+			newValue: 'Spade\nHose',
+			originalValue: entry.text,
+			listItems: ['Spade', 'Hose'],
+			originalListItems: ['Spade'],
+		}
 		const color: ChangePayload = {
 			...common,
 			newValue: '',
