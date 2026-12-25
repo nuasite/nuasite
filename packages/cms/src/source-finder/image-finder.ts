@@ -7,7 +7,7 @@ import { getCachedParsedFile } from './ast-parser.ts'
 import { isSearchIndexInitialized } from './cache.ts'
 import { findInImageIndex, findOnlyImage, type OnlyImage } from './search-index.ts'
 import { extractImageSnippet } from './snippet-utils.ts'
-import type { ImageMatch, SourceLocation } from './types.ts'
+import type { ImageMatch, ImagesNearLine, SourceLocation } from './types.ts'
 
 // ============================================================================
 // Image Element Finding
@@ -70,34 +70,38 @@ export function findImageElement(
 	return visit(ast)
 }
 
+/** The source of an element's image when it is not a plain string: that of its `src`, or of a spread that can hold one. */
+function imageExpression({ attributes }: ElementNode | ComponentNode): string | undefined {
+	const src = attributes.find(({ name, kind }) => name === 'src' && kind !== 'spread')
+	if (!src) {
+		const spread = attributes.find(({ kind }) => kind === 'spread')
+		return spread && `{...${spread.name}}`
+	}
+	if (src.kind === 'quoted' || src.kind === 'empty') return undefined
+	if (src.kind === 'shorthand') return '{src}'
+	return src.kind === 'template-literal' ? `{\`${src.value}\`}` : `{${src.value}}`
+}
+
 /**
- * Walk the Astro AST to find img elements near a given source line.
- * Used as a fallback when the src value can't be matched (expression attributes).
- * Returns the img element on the expected line, or the file's only one: the closest of several may be another image.
+ * Walk the Astro AST to find the img elements an element annotated with a source line can be: those on
+ * that line, or else all of the file. With several, which one it is cannot be told.
  */
-export function findImageElementNearLine(
-	ast: AstroNode,
-	expectedLine: number,
-	lines: string[],
-): ImageMatch | null {
+export function findImagesNearLine(ast: AstroNode, expectedLine: number, lines: string[]): ImagesNearLine {
 	const onLine: ImageMatch[] = []
 	const all: ImageMatch[] = []
+	let isPassedOn = false
 
 	function visit(node: AstroNode): void {
-		if (node.type === 'element') {
-			const elemNode = node as ElementNode
-			if (elemNode.name.toLowerCase() === 'img') {
-				// Check if this img has a src attribute (any kind)
-				const srcAttr = elemNode.attributes.find(
-					attr => attr.type === 'attribute' && attr.name === 'src',
-				)
-				if (srcAttr) {
-					const imgLine = srcAttr.position?.start.line ?? elemNode.position?.start.line ?? 0
-					const match = { line: imgLine, src: srcAttr.value, snippet: extractImageSnippet(lines, imgLine - 1) }
-					all.push(match)
-					const from = elemNode.position?.start.line ?? imgLine
-					if (expectedLine >= from && expectedLine <= Math.max(imgLine, elemNode.position?.end?.line ?? imgLine)) onLine.push(match)
-				}
+		if (node.type === 'component') isPassedOn ||= imageExpression(node) !== undefined
+		if (node.type === 'element' && node.name.toLowerCase() === 'img') {
+			const expression = imageExpression(node)
+			const srcAttr = node.attributes.find(({ name, kind }) => name === 'src' && kind !== 'spread')
+			if (srcAttr || expression) {
+				const imgLine = srcAttr?.position?.start.line ?? node.position?.start.line ?? 0
+				const match = { line: imgLine, src: srcAttr?.value ?? '', snippet: extractImageSnippet(lines, imgLine - 1), expression }
+				all.push(match)
+				const from = node.position?.start.line ?? imgLine
+				if (expectedLine >= from && expectedLine <= Math.max(imgLine, node.position?.end?.line ?? imgLine)) onLine.push(match)
 			}
 		}
 
@@ -110,8 +114,8 @@ export function findImageElementNearLine(
 
 	visit(ast)
 
-	const candidates = onLine.length > 0 ? onLine : all
-	return candidates.length === 1 ? candidates[0] ?? null : null
+	const isOnLine = onLine.length > 0
+	return { images: isOnLine ? onLine : all, isOnLine, isMaybePassed: !isOnLine && isPassedOn }
 }
 
 // ============================================================================

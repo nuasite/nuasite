@@ -22,12 +22,13 @@ import {
 	equalValues,
 	expressionPlaces,
 	findAttributeSourceLocation,
+	namesIn,
 	passedLiteralPlaces,
 	Places,
 	textSearch,
 	type ValueSearch,
 } from './cross-file-tracker.ts'
-import { findImageElementNearLine, findImageSourceLocation, findOnlyImageSource } from './image-finder.ts'
+import { findImagesNearLine, findImageSourceLocation, findOnlyImageSource } from './image-finder.ts'
 import {
 	extractTranslationKeyFromSnippet,
 	findInTextIndex,
@@ -642,7 +643,15 @@ function hasAnySourcePath(bag: Record<string, { sourcePath?: string }>): boolean
  * not in ways that matter here — we only care about literal string arguments.
  */
 export function extractStringLiteralsFromExpressions(snippet: string): string[] {
-	const literals: string[] = []
+	const pattern = /'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"|`((?:[^`\\$]|\\.)+)`/g
+	return expressionCode(snippet).flatMap(code =>
+		Array.from(code.matchAll(pattern), ([, single, double, template]) => single ?? double ?? template ?? '')
+	)
+}
+
+/** What is inside each outermost `{…}` of a snippet. */
+function expressionCode(snippet: string): string[] {
+	const found: string[] = []
 	let depth = 0
 	let exprStart = -1
 	for (let i = 0; i < snippet.length; i++) {
@@ -653,18 +662,12 @@ export function extractStringLiteralsFromExpressions(snippet: string): string[] 
 		} else if (ch === '}') {
 			depth--
 			if (depth === 0 && exprStart >= 0) {
-				const expr = snippet.slice(exprStart, i)
-				const pattern = /'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"|`((?:[^`\\$]|\\.)+)`/g
-				let m: RegExpExecArray | null
-				while ((m = pattern.exec(expr)) !== null) {
-					const s = m[1] ?? m[2] ?? m[3]
-					if (s) literals.push(s)
-				}
+				found.push(snippet.slice(exprStart, i))
 				exprStart = -1
 			}
 		}
 	}
-	return literals
+	return found
 }
 
 /**
@@ -681,9 +684,25 @@ function translationPlaces(snippet: string, entryText: string): Places {
 	return found
 }
 
-/** The variables and paths a snippet renders, like `title` and `links[0].href` of `{title}` and `{links[0].href}`. */
+/**
+ * The variables and paths a snippet renders, like `title` and `links[0].href` of `{title}` and `{links[0].href}`.
+ * Without any, the code it has instead, like `title.trim()`.
+ */
 function expressionsIn(snippet: string): string[] {
-	return Array.from(snippet.matchAll(/\{\s*(\w+(?:\.\w+|\[\d+\])*)\s*\}/g), match => match[1]).filter(expression => expression !== undefined)
+	const paths = Array.from(snippet.matchAll(/\{\s*(\w+(?:\.\w+|\[\d+\])*)\s*\}/g), match => match[1] ?? '')
+	if (paths.length > 0) return paths
+	const code = expressionCode(snippet).join('\n')
+	return code.trim() ? [code] : []
+}
+
+/** Where the values the expressions show are written, followed from each variable they name. */
+async function followExpressions(filePath: string, expressions: readonly string[], search: ValueSearch): Promise<Places> {
+	const found = new Places()
+	for (const expression of expressions) {
+		const paths = /^[\w.[\]]+$/.test(expression) ? [expression] : namesIn(expression)
+		for (const path of paths) found.addAll(await expressionPlaces(filePath, path, search))
+	}
+	return found
 }
 
 /** Where the text of an element, which its source gets from an expression, is written. Several places: which one is not known. */
@@ -697,9 +716,7 @@ async function dynamicTextPlaces(
 ): Promise<Places> {
 	const expressions = expressionsIn(snippet)
 	const traced = await elementPlaces(filePath, tag, search, entry.sourceLine)
-	if (traced.size === 0) {
-		for (const expression of expressions) traced.addAll(await expressionPlaces(filePath, expression, search))
-	}
+	if (traced.size === 0) traced.addAll(await followExpressions(filePath, expressions, search))
 	if (traced.size > 0) return traced
 
 	// An explicit `{t(locale, 'key')}` is a stronger signal than an equal value.
@@ -713,10 +730,10 @@ async function dynamicTextPlaces(
 	return takesProps ? passedLiteralPlaces(search) : equal
 }
 
-/** Whether an image's `src` is an expression that was followed and led nowhere. An imported image is changed at its import. */
-function hasUnknownSource(snippet: string, { imports }: CachedParsedFile): boolean {
-	const expression = snippet.match(/(?<![\w:-])src\s*=\s*\{\s*(\w+)(?:\.\w+|\[\d+\])*\s*\}/)
-	return expression !== null && !imports.some(({ localName }) => localName === expression[1])
+/** Whether the expression of an image is an imported value, like `{hero.src}`: such an image is changed at its import. */
+function isImported(expression: string, { imports }: CachedParsedFile): boolean {
+	const name = expression.match(/^\{\s*(\w+)(?:\.\w+|\[\d+\])*\s*\}$/)?.[1]
+	return imports.some(({ localName }) => localName === name)
 }
 
 /** An entry whose source is not certain: without one it cannot be edited. */
@@ -930,10 +947,14 @@ export async function enhanceManifestWithSourceSnippets(
 				try {
 					const filePath = resolveSourcePath(entry.sourcePath)
 					const cached = await getCachedParsedFile(filePath)
-					const nearbyImg = cached && findImageElementNearLine(cached.ast, entry.sourceLine, cached.lines)
-					// An equal image in the same file is this one only when no expression gives the element its own.
-					const isWrittenHere = imageLocation?.file === ownFile && (!nearbyImg || !/^[^>]*?(?<![\w:-])src\s*=\s*\{/.test(nearbyImg.snippet))
-					if (nearbyImg && !isWrittenHere) {
+					const nearby = cached && findImagesNearLine(cached.ast, entry.sourceLine, cached.lines)
+					const nearbyImg = nearby?.images.length === 1 && !nearby.isMaybePassed ? nearby.images[0] : undefined
+					const isInOwnFile = imageLocation?.file === ownFile
+					// An equal image in the same file is this one only when no expression can give the element its own.
+					const isWrittenHere = isInOwnFile && !nearby?.isMaybePassed && !nearby?.images.some(({ expression }) => expression !== undefined)
+					const isUnclear = !nearbyImg && !isWrittenHere && (isInOwnFile || (nearby?.isOnLine && imageLocation))
+					if (behindPage && isUnclear) return [id, withoutSource(entry)] as const
+					if (cached && nearbyImg && !isWrittenHere) {
 						const resolvedEntry = await resolveImageExpression(
 							entry,
 							nearbyImg,
@@ -945,8 +966,9 @@ export async function enhanceManifestWithSourceSnippets(
 							behindPage?.templates,
 						)
 						if (resolvedEntry) return [id, resolvedEntry] as const
-						// An equal image in another template is not what the expression shows.
-						if (behindPage && held && hasUnknownSource(nearbyImg.snippet, cached)) return [id, withoutSource(entry)] as const
+						// An equal image elsewhere is not what the expression shows.
+						const { expression } = nearbyImg
+						if (behindPage && held && expression !== undefined && !isImported(expression, cached)) return [id, withoutSource(entry)] as const
 						throughExpression = {
 							...entry,
 							sourceLine: nearbyImg.line,
@@ -1516,10 +1538,11 @@ async function resolveImageExpression(
 
 	// Steps 1 and 2: follow the expressions to a variable, an import or the parent that passes the prop
 	const search = await textSearch(imgSrc, templates)
-	const expressions = expressionsIn(nearbyImg.snippet)
-	const traced = new Places()
-	for (const expression of expressions) traced.addAll(await expressionPlaces(filePath, expression, search))
-	const places = traced.size > 0 ? traced : equalValues(filePath, cached, expressions, search.holds)
+	const imageSource = nearbyImg.expression ?? ''
+	const expressions = expressionsIn(imageSource)
+	const traced = await followExpressions(filePath, expressions, search)
+	// An image without an expression has its address in the element.
+	const places = traced.size > 0 || expressions.length === 0 ? traced : equalValues(filePath, cached, expressions, search.holds)
 	const place = places.only
 	if (place) {
 		const snippet = place.snippet ?? imgSrc
@@ -1547,7 +1570,7 @@ async function resolveImageExpression(
 	// and look it up directly in the known collection entry's data file.
 	if (entry.collectionName && entry.collectionSlug && collectionDefinitions) {
 		const exprFieldPattern = /\{[\w]+(?:\.data)?\.(\w+)\}/
-		const fieldMatch = nearbyImg.snippet.match(exprFieldPattern)
+		const fieldMatch = imageSource.match(exprFieldPattern)
 		if (fieldMatch?.[1]) {
 			const fieldResult = await findFieldInCollectionEntry(
 				fieldMatch[1],

@@ -43,7 +43,9 @@ describe('text and images without a source annotation', () => {
 			expect(sourceOf(await entriesOf(files, `<main>${rendered}</main>`), 'Sow in spring')).toEqual([undefined])
 		}
 		// The page that does spell it out keeps its source.
-		expect(sourceOf(await entriesOf(files, `<main>${LIST}</main>`, '/literal'), 'Sow in spring')).toEqual(['src/pages/literal.astro'])
+		expect(sourceOf(await entriesOf(files, `<main>${LIST}</main>`, '/literal'), 'Sow in spring\nHarvest in autumn')).toEqual([
+			'src/pages/literal.astro',
+		])
 	})
 
 	test('rendered markdown is not attributed to equal text in a component of its own page', async () => {
@@ -243,6 +245,48 @@ test('loaded values shown in a loop or by destructuring, and an image from a var
 	expect(await first(image("'/garden.jpg'"), `<img ${at(4)} src="/garden.jpg">`)).toMatchObject({ sourceLine: 2, variableName: 'hero' })
 	expect((await first(image('await load()'), `<img ${at(4)} src="/garden.jpg">`))?.sourcePath).toBeUndefined()
 	expect((await first(image('await load()'), `<img ${at(6)} src="/garden.jpg">`))?.sourceLine).toBe(6)
+})
+
+describe('an image an expression shows is not given an equal one written in its file', () => {
+	const FILE = 'src/pages/index.astro'
+	const annotated = `<img data-astro-source-file="/project/${FILE}" data-astro-source-loc="4:1" src="/garden.jpg">`
+	/** The entry of the image on line 4, in a page whose line 5 has `below`. */
+	const shown = async (line: string, below = '<img src="/garden.jpg" />', hero = 'await load()') => {
+		const entries = await entriesOf({ [FILE]: `---\nconst hero = ${hero}\n---\n${line}\n${below}\n` }, annotated)
+		return entries.find(entry => entry.imageMetadata)
+	}
+
+	test.each([
+		['inside a parent on its line', '<p><img src={hero} /></p>'],
+		['inside a link to an equal address', '<a href="/garden.jpg"><img src={hero} /></a>'],
+		['in a loop', '{hero.map(post => <img src={post.image} />)}'],
+		['with another one on its line', '<img src={hero.a} /><img src={hero.b} />'],
+		['next to a written one', '<img src={hero} /><img src="/other.jpg" />'],
+		['from a spread', '<img {...hero} />'],
+		['from code', '<img src={hero?.image ?? pick(hero)} />'],
+		['from a template literal', '<img src={`/${hero}.jpg`} />'],
+		['in a component given an expression', '<p><Picture src={hero} /></p>'],
+	])('%s', async (_where, line) => {
+		expect((await shown(line))?.sourcePath).toBeUndefined()
+		expect((await shown(line.replace('/other', '/garden')))?.sourcePath).toBeUndefined()
+	})
+
+	test('while one written there, or a variable the code names, is still found', async () => {
+		expect(await shown('<p><img src="/garden.jpg" /></p>')).toMatchObject({ sourcePath: FILE, sourceLine: 4 })
+		expect(await shown('<img src="/garden.jpg" /><img src="/other.jpg" />', '')).toMatchObject({ sourcePath: FILE, sourceLine: 4 })
+		expect(await shown('<p><img src={hero ?? ""} /></p>', '<p>Text</p>', "'/garden.jpg'")).toMatchObject({ sourceLine: 2, variableName: 'hero' })
+	})
+})
+
+test('text an expression computes is not given an equal variable it does not name', async () => {
+	const shown = async (code: string, title: string) => {
+		const page = `---\nconst title = ${title}\nconst other = 'More'\n---\n<h2>{${code}}</h2>\n`
+		const heading = '<h2 data-astro-source-file="/project/src/pages/index.astro" data-astro-source-loc="5:1">More</h2>'
+		return (await entriesOf({ 'src/pages/index.astro': page }, heading))[0]
+	}
+	expect(await shown('title.trim()', 'await load()')).toMatchObject({ textResolved: false })
+	expect(await shown("title ?? 'other'", 'await load()')).toMatchObject({ textResolved: false })
+	expect(await shown('title.trim()', "'More'")).toMatchObject({ sourceLine: 2, variableName: 'title' })
 })
 
 describe('a save', () => {

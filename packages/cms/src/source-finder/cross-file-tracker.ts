@@ -119,6 +119,12 @@ function baseOf(exprPath: string): string | undefined {
 	return exprPath.trim().match(/^\w+/)?.[0]
 }
 
+/** The variables some code names, without those only written in a string. */
+export function namesIn(code: string): string[] {
+	const names = code.replace(/(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, "''").matchAll(/(?<!(?<!\.\.)\.|\w)[A-Za-z_$][\w$]*/g)
+	return [...new Set(Array.from(names, ([name]) => name))]
+}
+
 function definitionPlace(file: string, lines: string[], def: VariableDefinition): SourceLocation {
 	return {
 		file: path.relative(getProjectRoot(), file),
@@ -389,7 +395,7 @@ export function equalValues(
 ): Places {
 	const found = new Places()
 	if (expressions.some(expression => comesFromOutside(cached, expression))) return found
-	const sources = expressions.map(expression => sourceNames(cached, baseOf(expression) ?? ''))
+	const sources = expressions.map(expression => new Set(namesIn(expression).flatMap(name => [...sourceNames(cached, name)])))
 	for (const def of cached.variableDefinitions) {
 		if (holds(def.value) && sources.every(names => isNamedIn(names, def))) found.add(definitionPlace(filePath, cached.lines, def))
 	}

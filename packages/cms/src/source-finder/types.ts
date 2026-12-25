@@ -215,6 +215,17 @@ export interface ImageMatch {
 	line: number
 	src: string
 	snippet: string
+	/** The source of a `src` that is not a plain string, like `{hero.src}` or `{...image}`. */
+	expression?: string
+}
+
+/** The images of a file an element annotated with a line of it can be. */
+export interface ImagesNearLine {
+	images: ImageMatch[]
+	/** Whether they are on that line; otherwise they are all the images of the file. */
+	isOnLine: boolean
+	/** Whether none is on that line and a component of the file gets an image from an expression: it can be what shows the element. */
+	isMaybePassed: boolean
 }
 
 // ============================================================================
