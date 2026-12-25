@@ -6,8 +6,10 @@ import { scannedCollection } from './handlers/field-ops.ts'
 import { findTemplateLists, locateTemplateList, templateListKey, templateListText } from './handlers/template-list.ts'
 import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
+import type { MarkdownRegionLookup } from './source-finder/markdown-region.ts'
 import { projectRelativeSource } from './source-finder/source-files.ts'
 import { pageTemplates } from './source-finder/source-lookup.ts'
+import type { CollectionInfo } from './source-finder/types.ts'
 
 import { extractBackgroundImageClasses, extractColorClasses, extractTextStyleClasses } from './tailwind-colors.ts'
 import type {
@@ -115,6 +117,8 @@ export interface ProcessHtmlOptions {
 		/** Path to the markdown file (e.g., 'src/content/blog/my-post.md') */
 		contentPath?: string
 	}
+	/** Finds the entry whose body an element shows, for a page that is not the entry's own (no `collectionInfo`). */
+	findMarkdownRegion?: MarkdownRegionLookup
 	/** SEO tracking options */
 	seo?: SeoOptions
 	/** The page's own source file candidates, root-relative: the head's values are looked up in them first. */
@@ -352,6 +356,7 @@ export async function processHtml(
 		skipMarkdownContent = false,
 		skipInlineStyleTags = true,
 		collectionInfo,
+		findMarkdownRegion,
 		seo: seoOptions,
 		pageFiles,
 		collectionDefinitions,
@@ -783,11 +788,33 @@ export async function processHtml(
 		}
 	}
 
-	// On a page that is not an entry's own, the marker still says what is rendered markdown: the element it
-	// is on and what follows. No template is the source of that text, however equal one reads.
+	// A page that is not an entry's own (a homepage) can show entries' bodies too. The plugin marked where
+	// each starts; the element around it is one only when it holds nothing else.
+	const regionEntries = new Map<string, CollectionInfo>()
+	// Where that is not certain, the marker still says what is rendered markdown: the element it is on and
+	// what follows. No template is the source of that text, however equal one reads.
 	const unplacedMarkdown = new Set<HTMLNode>()
+	const markRegion = async (markerEl: HTMLNode, file: string | undefined): Promise<boolean> => {
+		const parent = markerEl.parentNode as HTMLNode | null
+		const ownId = parent?.getAttribute?.(attributeName)
+		if (!findMarkdownRegion || !parent?.tagName || (ownId && fieldTargets.has(ownId))) return false
+		const children = parent.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
+		if (children[0] !== markerEl || children.some(child => child.hasAttribute('data-astro-source-file'))) return false
+		const entry = await findMarkdownRegion({ file, text: parent.text })
+		if (!entry) return false
+		const id = ownId ?? getNextId()
+		parent.setAttribute(attributeName, id)
+		parent.setAttribute('data-cms-markdown', 'true')
+		markdownRegionPaths.set(id, entry.file)
+		regionEntries.set(id, entry)
+		markdownWrapperNodes.add(parent)
+		return true
+	}
 	if (!collectionInfo) {
 		for (const markerEl of root.querySelectorAll('[data-cms-markdown-content]')) {
+			const file = markerEl.getAttribute('data-cms-markdown-content') || undefined
+			markerEl.removeAttribute('data-cms-markdown-content')
+			if (await markRegion(markerEl, file)) continue
 			const siblings = markerEl.parentNode?.childNodes ?? []
 			for (const node of siblings.slice(siblings.indexOf(markerEl))) unplacedMarkdown.add(node as HTMLNode)
 		}
@@ -1198,8 +1225,8 @@ export async function processHtml(
 				variableName: undefined,
 				parentComponentId,
 				// Add collection info for the wrapper entry
-				collectionName: isCollectionWrapper ? collectionInfo?.name : undefined,
-				collectionSlug: isCollectionWrapper ? collectionInfo?.slug : undefined,
+				collectionName: isCollectionWrapper ? collectionInfo?.name : regionEntries.get(id)?.name,
+				collectionSlug: isCollectionWrapper ? collectionInfo?.slug : regionEntries.get(id)?.slug,
 				contentPath: markdownRegionPaths.get(id) ?? (isCollectionWrapper ? collectionInfo?.contentPath : undefined),
 				// Robustness fields
 				stableId,
