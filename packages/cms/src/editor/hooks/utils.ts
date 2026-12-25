@@ -32,9 +32,8 @@ export function isElementInCmsUI(target: HTMLElement | null): boolean {
 }
 
 /**
- * Hook for tracking an element's position on scroll and resize.
- * Returns a callback to get the latest rect, and automatically updates
- * when the element scrolls or the window resizes.
+ * Hook for tracking an element's position: reports its rect when it scrolls, or when it,
+ * the page or the window changes size.
  *
  * @param element - The element to track
  * @param onPositionChange - Callback when position changes
@@ -64,8 +63,13 @@ export function usePositionTracking(
 
 		window.addEventListener('scroll', updatePosition, true)
 		window.addEventListener('resize', updatePosition)
+		// Typing resizes the element with the pointer at rest; one growing above it resizes the page and moves it.
+		const resizes = new ResizeObserver(updatePosition)
+		resizes.observe(element)
+		resizes.observe(document.body)
 
 		return () => {
+			resizes.disconnect()
 			window.removeEventListener('scroll', updatePosition, true)
 			window.removeEventListener('resize', updatePosition)
 		}
