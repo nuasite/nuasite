@@ -293,7 +293,7 @@ export function findElementWithText(
  * Collect the joined text of every direct text child of an expression node.
  * Used to feed `resolveMapChain` with the surrounding `.map(...)` source.
  */
-function collectExpressionText(parentExpression: AstroNode): string[] {
+export function collectExpressionText(parentExpression: AstroNode): string[] {
 	const exprTexts: string[] = []
 	if ('children' in parentExpression && Array.isArray(parentExpression.children)) {
 		for (const child of parentExpression.children) {

@@ -365,7 +365,7 @@ function extractOpeningTagWithLine(
  * Used to index component props authored as `prop={\`literal text\`}` — the
  * Astro compiler exposes the raw expression source, not the resolved value.
  */
-function extractSimpleStringLiteral(exprText: string): string | null {
+export function extractSimpleStringLiteral(exprText: string): string | null {
 	const trimmed = exprText.trim()
 	if (trimmed.length < 2) return null
 	const quote = trimmed[0]
@@ -715,6 +715,7 @@ function indexExpressionImageSrc(
 	parentExpression: AstroNode,
 	cached: CachedParsedFile,
 	relFile: string,
+	isTemplateImg: boolean,
 ): void {
 	// Collect text content from the expression node (contains the .map() calls)
 	const exprTexts: string[] = []
@@ -747,6 +748,7 @@ function indexExpressionImageSrc(
 				line: def.line,
 				snippet,
 				src: def.value,
+				isTemplateImg,
 			})
 		}
 	}
@@ -822,16 +824,16 @@ export function indexFileImages(cached: CachedParsedFile, relFile: string): void
 							const importedAbs = importedAssetAbsPath.get(attr.value)
 							if (importedAbs) {
 								const snippet = extractImageSnippet(cached.lines, srcLine - 1)
-								addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: importedAbs })
+								addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: importedAbs, isTemplateImg: isImg })
 							}
 							if (currentExpr) {
 								// `.map()`-driven src={item.foo} — trace through to data source
-								indexExpressionImageSrc(attr.value, currentExpr, cached, relFile)
+								indexExpressionImageSrc(attr.value, currentExpr, cached, relFile, isImg)
 							}
 						} else {
 							// Static src="..." — index directly
 							const snippet = extractImageSnippet(cached.lines, srcLine - 1)
-							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value })
+							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value, isTemplateImg: isImg })
 						}
 					}
 				}
@@ -1106,81 +1108,46 @@ function unescapeJsonString(raw: string): string {
  * Used to recover the template source location for an element whose rendered
  * text came from a translation dictionary — class/attribute edits need to
  * point at the template even when text edits point at the JSON.
+ *
+ * Only `templates` (absolute) are read, and several such elements give none: which one was rendered is not known.
  */
 export async function findTemplateElementUsingStringLiteral(
 	stringLiteral: string,
 	tag: string,
+	templates: readonly string[],
 ): Promise<{ file: string; line: number; lines: string[] } | undefined> {
-	const srcDir = path.join(getProjectRoot(), 'src')
-	const searchDirs = [
-		path.join(srcDir, 'components'),
-		path.join(srcDir, 'layouts'),
-		path.join(srcDir, 'pages'),
-	]
-
-	for (const dir of searchDirs) {
-		const result = await searchDirForStringLiteral(dir, stringLiteral, tag)
-		if (result) return result
-	}
-	return undefined
-}
-
-async function searchDirForStringLiteral(
-	dir: string,
-	stringLiteral: string,
-	tag: string,
-): Promise<{ file: string; line: number; lines: string[] } | undefined> {
-	try {
-		const entries = await projectFiles().readdir(dir)
-		for (const entry of entries) {
-			const fullPath = path.join(dir, entry.name)
-			if (entry.isDirectory()) {
-				const result = await searchDirForStringLiteral(fullPath, stringLiteral, tag)
-				if (result) return result
-			} else if (entry.isFile() && entry.name.endsWith('.astro')) {
-				const cached = await getCachedParsedFile(fullPath)
-				if (!cached) continue
-				const line = findElementLineUsingStringLiteral(cached.ast, stringLiteral, tag)
-				if (line !== undefined) {
-					return {
-						file: path.relative(getProjectRoot(), fullPath),
-						line,
-						lines: cached.lines,
-					}
-				}
-			}
+	const found: Array<{ file: string; line: number; lines: string[] }> = []
+	for (const template of templates) {
+		const cached = await getCachedParsedFile(template)
+		if (!cached) continue
+		for (const line of elementLinesUsingStringLiteral(cached.ast, stringLiteral, tag)) {
+			found.push({ file: path.relative(getProjectRoot(), template), line, lines: cached.lines })
 		}
-	} catch {
-		// Directory doesn't exist
 	}
-	return undefined
+	return found.length === 1 ? found[0] : undefined
 }
 
-function findElementLineUsingStringLiteral(
+function elementLinesUsingStringLiteral(
 	ast: AstroNode,
 	stringLiteral: string,
 	tag: string,
-): number | undefined {
+): number[] {
 	const tagLower = tag.toLowerCase()
 	const quotedPatterns = [`'${stringLiteral}'`, `"${stringLiteral}"`, `\`${stringLiteral}\``]
 
-	let result: number | undefined
+	const result: number[] = []
 
 	function visit(node: AstroNode) {
-		if (result !== undefined) return
 		if ((node.type === 'element' || node.type === 'component') && node.name.toLowerCase() === tagLower) {
 			const elemNode = node as ElementNode | ComponentNode
 			const exprText = getExpressionText(elemNode)
 			if (exprText && quotedPatterns.some((p) => exprText.includes(p))) {
-				result = elemNode.position?.start.line
+				if (elemNode.position) result.push(elemNode.position.start.line)
 				return
 			}
 		}
 		if ('children' in node && Array.isArray(node.children)) {
-			for (const child of node.children) {
-				if (result !== undefined) break
-				visit(child)
-			}
+			for (const child of node.children) visit(child)
 		}
 	}
 
@@ -1312,19 +1279,12 @@ function rankAndStash(
 }
 
 /**
- * Look up an i18n dictionary entry by its literal key (e.g. `nav.prague4`),
- * preferring the match whose value equals `normalizedText` so the right locale
- * wins when multiple dictionaries share the same key.
+ * The i18n dictionary entries of a literal key (e.g. `nav.prague4`) whose value is the rendered text. An
+ * entry with another value belongs to another language, and several with the same value cannot be told apart.
  */
-export function findTranslationByKeyAndText(key: string, normalizedText: string): SourceLocation | undefined {
-	const entries = getTranslationKeyIndex().get(key)
-	if (!entries) return undefined
-	let fallback: SourceLocation | undefined
-	for (const entry of entries) {
-		if (entry.normalizedText === normalizedText) return textEntryToLocation(entry)
-		fallback ??= textEntryToLocation(entry)
-	}
-	return fallback
+export function translationsOf(key: string, normalizedText: string): SourceLocation[] {
+	const entries = getTranslationKeyIndex().get(key) ?? []
+	return entries.filter(entry => entry.normalizedText === normalizedText).map(textEntryToLocation)
 }
 
 /**
@@ -1374,16 +1334,21 @@ export function toProjectRelativePath(file: string): string {
  * else. Translation-tag (i18n dictionary) hits beat non-collection template
  * matches — a dictionary entry is an authoritative translatable signal
  * whereas a same-text template hit is often coincidental.
+ *
+ * With `within` (the files the page is built from), the priorities do not apply: an edit is written to
+ * what this returns, so it is the only place in those files that holds the text, or nothing.
  */
 export function findInTextIndex(
 	textContent: string,
 	tag: string,
 	pageFiles?: readonly string[],
 	renderedFiles?: readonly string[],
+	within?: ReadonlySet<string>,
 ): SourceLocation | undefined {
 	const normalizedSearch = normalizeText(textContent)
 	const tagLower = tag.toLowerCase()
 	const index = getTextSearchIndex()
+	if (within) return onlyTextIn(index, normalizedSearch, tagLower, within)
 	const matches: RankedMatches = {}
 	let translationHit: SourceLocation | undefined
 
@@ -1421,6 +1386,21 @@ export function findInTextIndex(
 	return bestMatch(matches)
 }
 
+/** Whether any of the files `within` holds the text, in one place or in several. */
+export function textIndexHolds(textContent: string, within: ReadonlySet<string>): boolean {
+	const text = normalizeText(textContent)
+	return getTextSearchIndex().some(entry => entry.normalizedText === text && within.has(entry.file))
+}
+
+/** The one place in the files `within` that holds the text: in an element of that tag or a dictionary, else in any. */
+function onlyTextIn(index: readonly SearchIndexEntry[], text: string, tag: string, within: ReadonlySet<string>): SourceLocation | undefined {
+	const holding = index.filter(entry => entry.normalizedText === text && within.has(entry.file))
+	const sameTag = holding.filter(entry => entry.tag === tag || entry.tag === TRANSLATION_TAG_MARKER)
+	const [first, ...others] = sameTag.length > 0 ? sameTag : holding
+	if (!first || others.some(entry => entry.file !== first.file || entry.line !== first.line)) return undefined
+	return textEntryToLocation(first)
+}
+
 /**
  * Extract the pathname from a src value (handles both absolute URLs and relative paths)
  */
@@ -1447,6 +1427,8 @@ function extractPathname(src: string): string {
  *      no evidence of which entry was rendered.
  *   4. Entries in `pageFiles` — disambiguates same image across multiple pages.
  *   5. Any other match.
+ *
+ * It answers with the likeliest place. For an edit use `findOnlyImage`, which knows the page.
  */
 export function findInImageIndex(
 	imageSrc: string,
@@ -1502,17 +1484,73 @@ export function findInImageIndex(
 	// Fallback: path suffix matching for CDN-transformed URLs
 	// e.g., rendered src "/cdn-cgi/image/.../assets/photo.webp" should match
 	// authored src "https://cdn.nuasite.com/assets/photo.webp"
-	const targetPath = extractPathname(imageSrc)
 	const suffixCollectionHits = new CollectionHits(readableEntryFiles)
 	for (const entry of index) {
-		const entryPath = extractPathname(entry.src)
-		if (entryPath.length <= 5) continue
-		if (!targetPath.endsWith(entryPath) && !entryPath.endsWith(targetPath)) continue
+		if (!isTransformedFrom(imageSrc, entry.src)) continue
 		if (suffixCollectionHits.take(entry)) continue
 		rankAndStash(entry.file, imageEntryToLocation(entry), pageFiles, matches)
 	}
 
 	return suffixCollectionHits.unique() ?? bestMatch(matches)
+}
+
+/** Whether a rendered URL can be a CDN's transformation of an authored one: one path ends with the other. */
+function isTransformedFrom(rendered: string, authored: string): boolean {
+	const renderedPath = extractPathname(rendered)
+	const authoredPath = extractPathname(authored)
+	return authoredPath.length > 5 && (renderedPath.endsWith(authoredPath) || authoredPath.endsWith(renderedPath))
+}
+
+/** What Astro says of an image's source. */
+export interface ImageAnnotation {
+	file?: string
+	line?: number
+	/** Only an element around the image is annotated, not the image. */
+	isInherited?: boolean
+}
+
+/** Where an image of a page is written. */
+export interface OnlyImage {
+	/** Its place, when it is certain. */
+	location?: SourceLocation
+	/** The image as that place writes it. */
+	src?: string
+	/** Some file of the page, or an entry it reads, holds the image. Without a `location` which one it is cannot be told. */
+	held: boolean
+}
+
+/**
+ * The one place an image of a page is written in, among the files the page is built from (`within`) and
+ * the entries it may show (`readableEntryFiles`). An annotated image is the one on its line, or the only
+ * one in its file; a file that does not hold it passes it on from elsewhere, where only a single place counts.
+ * With only an annotated ancestor (`isInherited`) it comes from a component or loaded HTML, never from an
+ * `<img>` of a template: when one shows an equal image, the source cannot be told.
+ */
+export function findOnlyImage(
+	imageSrc: string,
+	annotation: ImageAnnotation,
+	readableEntryFiles: ReadonlySet<string>,
+	within: ReadonlySet<string>,
+): OnlyImage {
+	const decoded = extractAstroImageOriginalUrl(imageSrc)
+	const inReach = getImageSearchIndex().filter(({ file }) => isCollectionFile(file) ? readableEntryFiles.has(file) : within.has(file))
+	const exact = inReach.filter(({ src }) => src === imageSrc || src === decoded)
+	const matching = exact.length > 0 ? exact : inReach.filter(({ src }) => isTransformedFrom(imageSrc, src))
+	if (matching.length === 0) return { held: false }
+	if (annotation.isInherited && matching.some(({ isTemplateImg }) => isTemplateImg)) return { held: true }
+
+	const annotatedFile = annotation.file ? toProjectRelativePath(annotation.file) : undefined
+	const inFile = matching.filter(({ file }) => file === annotatedFile)
+	const onLine = inFile.filter(({ line }) => line === annotation.line)
+	const candidates = onLine.length > 0 ? onLine : inFile.length > 0 ? inFile : matching
+	const [first, ...others] = candidates
+	const certain = first && others.every(({ file, line }) => file === first.file && line === first.line) && !holdsImageTwice(first)
+	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : {}) }
+}
+
+/** Whether the source an image was found in gives the same image to two elements: the line does not tell them apart. */
+function holdsImageTwice({ snippet, src }: ImageIndexEntry): boolean {
+	return snippet.split(/\bsrc\s*=/).slice(1).filter(attribute => attribute.replace(/^\s*\{?\s*["'`]/, '').startsWith(src)).length > 1
 }
 
 /** Image index matches in collection data files, kept apart from template matches. */

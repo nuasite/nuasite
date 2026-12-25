@@ -23,7 +23,7 @@ export { findAttributeSourceLocation } from './cross-file-tracker.ts'
 export { findImageSourceLocation } from './image-finder.ts'
 
 // Collections a page reads
-export { collectionsReadBy, collectionsReadByPage, entryFilesOf } from './collection-reach.ts'
+export { collectionsReadBy, collectionsReadByPage, entryFilesOf, filesBehindPage } from './collection-reach.ts'
 
 // Collection/markdown finding
 export {

@@ -851,7 +851,7 @@ const { title } = Astro.props;
 	// Note: Spread props from imported data is a current limitation.
 	// The cross-file tracker handles spread from local variables and props,
 	// but not from imported variables yet.
-	test('should handle spread props from imported data (falls back to prop search)', async () => {
+	test('should handle spread props from imported data', async () => {
 		const ctx = getCtx()
 		await setupAstroProjectStructure(ctx)
 		await ctx.mkdir('src/data')
@@ -883,9 +883,9 @@ const { title } = Astro.props;
 `,
 		)
 
-		// Spread from imports is not tracked yet - returns undefined
 		const result = await findSourceLocation('Imported Hero', 'h1')
-		expect(result).toBeUndefined()
+		expect(result?.file).toBe('src/data/hero.ts')
+		expect(result?.line).toBe(2)
 	})
 }, { setupAstro: false })
 

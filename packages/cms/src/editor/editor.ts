@@ -1080,8 +1080,11 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		return
 	}
 
-	// The manifest describes another element under this ID, so where an edit of this one belongs is not known.
-	if (!originOf(cmsId)) {
+	// Without an origin the manifest describes another element under this ID, so where an edit of this one belongs is
+	// not known. Without a source path the writer has nowhere to persist anything, an image included. Either way the
+	// element is locked and a click says why.
+	if (!originOf(cmsId) || !manifestEntry?.sourcePath) {
+		logDebug(config.debug, 'Skipping element without a certain source:', cmsId)
 		lockElement(el, session)
 		return
 	}
@@ -1101,14 +1104,6 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Background image element detected:', cmsId)
 		makeElementNonEditable(el)
 		setupBgImageTracking(config, el, cmsId, savedBgImageEdits[cmsId])
-		return
-	}
-
-	// Without a source path the writer has nowhere to persist anything — lock the
-	// element so it can't be typed into and the user gets told why on click.
-	if (!manifestEntry?.sourcePath) {
-		logDebug(config.debug, 'Skipping element without source path:', cmsId)
-		lockElement(el, session)
 		return
 	}
 

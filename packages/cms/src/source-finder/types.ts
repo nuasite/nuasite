@@ -8,6 +8,8 @@ export interface PageSources {
 	renderedFiles: readonly string[]
 	/** The component instances on the page. */
 	components: Record<string, ComponentInstance>
+	/** The file under `src/pages` that renders the page's URL, a dynamic route included. */
+	routeFile?: string
 }
 
 // ============================================================================
@@ -80,6 +82,8 @@ export interface ImageIndexEntry {
 	line: number
 	snippet: string
 	src: string
+	/** An `<img>` of an Astro template shows it. Astro annotates such an element with its own source. */
+	isTemplateImg?: boolean
 }
 
 // ============================================================================
@@ -213,6 +217,17 @@ export interface ImageMatch {
 	line: number
 	src: string
 	snippet: string
+	/** The source of a `src` that is not a plain string, like `{hero.src}` or `{...image}`. */
+	expression?: string
+}
+
+/** The images of a file an element annotated with a line of it can be. */
+export interface ImagesNearLine {
+	images: ImageMatch[]
+	/** Whether they are on that line; otherwise they are all the images of the file. */
+	isOnLine: boolean
+	/** Whether none is on that line and a component of the file gets an image from an expression: it can be what shows the element. */
+	isMaybePassed: boolean
 }
 
 // ============================================================================

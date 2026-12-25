@@ -35,19 +35,21 @@ function hasAncestorSourceFile(node: HTMLNode): boolean {
 	return false
 }
 
-/** Walk ancestors of `node` (inclusive) to find the nearest source file and line. */
-function findAncestorSourceLocation(node: HTMLNode): { sourceFile?: string; sourceLine?: number } {
+/**
+ * The source file and line `node` is annotated with. A node without an annotation of its own (from a framework
+ * component or `set:html`) gets the file of the nearest annotated element around it, and no line: that
+ * element's template is not known to write it. The same goes for a package's component, like `<Image>`: what
+ * it shows is written where the project uses it.
+ */
+function imageAnnotation(node: HTMLNode): { sourceFile?: string; sourceLine?: number } {
 	let current: HTMLNode | null = node
 	while (current) {
-		const file = current.getAttribute?.('data-astro-source-file')
-		if (file) {
-			const line = current.getAttribute?.('data-astro-source-loc') || current.getAttribute?.('data-astro-source-line')
-			let sourceLine: number | undefined
-			if (line) {
-				const parsed = parseInt(line.split(':')[0] ?? '1', 10)
-				if (!Number.isNaN(parsed)) sourceLine = parsed
-			}
-			return { sourceFile: file, sourceLine }
+		const sourceFile = current.getAttribute?.('data-astro-source-file')
+		if (sourceFile) {
+			const isOwn = current === node && !sourceFile.includes('/node_modules/')
+			const line = isOwn && (node.getAttribute('data-astro-source-loc') || node.getAttribute('data-astro-source-line'))
+			const sourceLine = line ? parseInt(line, 10) : Number.NaN
+			return { sourceFile, sourceLine: Number.isNaN(sourceLine) ? undefined : sourceLine }
 		}
 		current = current.parentNode as HTMLNode | null
 	}
@@ -781,6 +783,23 @@ export async function processHtml(
 		}
 	}
 
+	// On a page that is not an entry's own, the marker still says what is rendered markdown: the element it
+	// is on and what follows. No template is the source of that text, however equal one reads.
+	const unplacedMarkdown = new Set<HTMLNode>()
+	if (!collectionInfo) {
+		for (const markerEl of root.querySelectorAll('[data-cms-markdown-content]')) {
+			const siblings = markerEl.parentNode?.childNodes ?? []
+			for (const node of siblings.slice(siblings.indexOf(markerEl))) unplacedMarkdown.add(node as HTMLNode)
+		}
+	}
+	const isUnplacedMarkdown = (node: HTMLNode): boolean => {
+		if (unplacedMarkdown.size === 0) return false
+		for (let current: HTMLNode | null = node; current; current = current.parentNode as HTMLNode | null) {
+			if (unplacedMarkdown.has(current)) return true
+		}
+		return false
+	}
+
 	// Helper function to check if a node is inside the markdown wrapper
 	const isInsideMarkdownWrapper = (node: HTMLNode): boolean => {
 		if (!markdownWrapperNode && markdownWrapperNodes.size === 0) return false
@@ -826,7 +845,7 @@ export async function processHtml(
 		node.setAttribute(attributeName, id)
 		node.setAttribute('data-cms-img', 'true')
 
-		const { sourceFile, sourceLine } = findAncestorSourceLocation(node)
+		const { sourceFile, sourceLine } = imageAnnotation(node)
 
 		const occurrenceKey = `${sourceFile ?? ''}\0${src}`
 		const srcOccurrence = srcOccurrenceCounts.get(occurrenceKey) ?? 0
@@ -875,13 +894,9 @@ export async function processHtml(
 		node.setAttribute(attributeName, id)
 		node.setAttribute('data-cms-bg-img', 'true')
 
-		const { sourceFile, sourceLine } = findAncestorSourceLocation(node)
+		const { sourceFile, sourceLine } = imageAnnotation(node)
 
-		bgImageEntries.set(id, {
-			metadata: bgMeta,
-			sourceFile,
-			sourceLine,
-		})
+		bgImageEntries.set(id, { metadata: bgMeta, ...(sourceLine !== undefined && { sourceFile, sourceLine }) })
 	})
 
 	// List pass: a list its template spells out is one element, so its items can be added, removed and moved.
@@ -901,7 +916,8 @@ export async function processHtml(
 			return reachable
 		}
 		for (const node of root.querySelectorAll('ul, ol')) {
-			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node) || isInsideMarkdownWrapper(node)) continue
+			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node)) continue
+			if (isInsideMarkdownWrapper(node) || isUnplacedMarkdown(node)) continue
 			const list = await findTemplateList(node, attributeName, readSource, renderedFiles.size === 0 ? templates : null)
 			if (!list) continue
 			const id = getNextId()
@@ -1198,6 +1214,7 @@ export async function processHtml(
 			}
 
 			const field = fieldTargets.get(id)
+			if (!field && !entrySourcePath && isUnplacedMarkdown(node)) entries[id]!.textResolved = false
 			if (field) entries[id] = fieldEntry(entries[id]!, field, node, collectionDefinitions)
 		})
 	}

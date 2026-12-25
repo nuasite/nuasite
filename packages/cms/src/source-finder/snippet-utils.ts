@@ -16,20 +16,31 @@ import {
 	lookupCollectionText,
 	readableCollectionsHoldText,
 } from './collection-finder.ts'
-import { collectionsReadByPage, entryFilesOf } from './collection-reach.ts'
-import { findAttributeSourceLocation, searchForExpressionProp, searchForPropInParents } from './cross-file-tracker.ts'
-import { findImageElementNearLine, findImageSourceLocation } from './image-finder.ts'
+import { collectionsReadByPage, entryFilesOf, filesBehindPage } from './collection-reach.ts'
+import {
+	elementPlaces,
+	equalValues,
+	expressionPlaces,
+	findAttributeSourceLocation,
+	namesIn,
+	passedLiteralPlaces,
+	Places,
+	textSearch,
+	type ValueSearch,
+} from './cross-file-tracker.ts'
+import { findImagesNearLine, findImageSourceLocation, findOnlyImageSource } from './image-finder.ts'
 import {
 	extractTranslationKeyFromSnippet,
 	findInTextIndex,
 	findTemplateElementUsingStringLiteral,
-	findTranslationByKeyAndText,
 	findVariableHitInFile,
 	initializeSearchIndex,
 	isTranslationFilePath,
+	textIndexHolds,
 	toProjectRelativePath,
+	translationsOf,
 } from './search-index.ts'
-import { projectRelativeSource } from './source-files.ts'
+import { astroFilesUnder, projectTemplatesAmong, templateSearchDirs } from './source-files.ts'
 import type { CachedParsedFile, CollectionReferenceIndex, ImageMatch, PageSources, SourceLocation } from './types.ts'
 
 // ============================================================================
@@ -307,6 +318,7 @@ export function extractOpeningTagWithLine(
  * @param attributes - Existing attributes with resolved values (isStatic will be updated)
  * @param sourceFilePath - The source file path (used for static attrs and as starting point for dynamic attr tracing)
  * @param openingTagStartLine - 1-indexed line number where the opening tag starts in the source file
+ * @param templates - The templates of the page (absolute) a prop is followed in; every template of the project without it
  * @returns Updated attributes with sourcePath, sourceLine, and sourceSnippet
  */
 export async function updateAttributeSources(
@@ -315,6 +327,7 @@ export async function updateAttributeSources(
 	sourceFilePath?: string,
 	openingTagStartLine?: number,
 	sourceLines?: string[],
+	templates?: readonly string[],
 ): Promise<Record<string, Attribute>> {
 	const result: Record<string, Attribute> = {}
 
@@ -340,7 +353,7 @@ export async function updateAttributeSources(
 
 			// For dynamic attributes, search by VALUE to find the source definition
 			if (sourceFilePath) {
-				const sourceLocation = await findAttributeSourceLocation(cleanExpression, value, sourceFilePath)
+				const sourceLocation = await findAttributeSourceLocation(cleanExpression, value, sourceFilePath, templates)
 				if (sourceLocation) {
 					return [attrName, {
 						value,
@@ -554,6 +567,7 @@ async function applyTranslationSource(
 	indexHit: SourceLocation,
 	attributes: ManifestEntry['attributes'],
 	colorClasses: ManifestEntry['colorClasses'],
+	pageTemplates: readonly string[] | undefined,
 ): Promise<ManifestEntry> {
 	const hitSnippet = indexHit.snippet ?? ''
 	let resolvedAttributes = attributes
@@ -567,7 +581,8 @@ async function applyTranslationSource(
 	if (needsTemplateLookup && entry.tag) {
 		const translationKey = extractTranslationKeyFromSnippet(hitSnippet)
 		if (translationKey) {
-			const templateLoc = await findTemplateElementUsingStringLiteral(translationKey, entry.tag)
+			const templates = pageTemplates ?? await astroFilesUnder(templateSearchDirs())
+			const templateLoc = await findTemplateElementUsingStringLiteral(translationKey, entry.tag, templates)
 			if (templateLoc) {
 				const openingTagInfo = extractOpeningTagWithLine(templateLoc.lines, templateLoc.line - 1, entry.tag)
 				if (openingTagInfo) {
@@ -579,6 +594,7 @@ async function applyTranslationSource(
 							templateLoc.file,
 							openingStartLine,
 							templateLoc.lines,
+							templates,
 						)
 					}
 					if (colorClasses) {
@@ -627,7 +643,15 @@ function hasAnySourcePath(bag: Record<string, { sourcePath?: string }>): boolean
  * not in ways that matter here — we only care about literal string arguments.
  */
 export function extractStringLiteralsFromExpressions(snippet: string): string[] {
-	const literals: string[] = []
+	const pattern = /'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"|`((?:[^`\\$]|\\.)+)`/g
+	return expressionCode(snippet).flatMap(code =>
+		Array.from(code.matchAll(pattern), ([, single, double, template]) => single ?? double ?? template ?? '')
+	)
+}
+
+/** What is inside each outermost `{…}` of a snippet. */
+function expressionCode(snippet: string): string[] {
+	const found: string[] = []
 	let depth = 0
 	let exprStart = -1
 	for (let i = 0; i < snippet.length; i++) {
@@ -638,55 +662,93 @@ export function extractStringLiteralsFromExpressions(snippet: string): string[] 
 		} else if (ch === '}') {
 			depth--
 			if (depth === 0 && exprStart >= 0) {
-				const expr = snippet.slice(exprStart, i)
-				const pattern = /'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"|`((?:[^`\\$]|\\.)+)`/g
-				let m: RegExpExecArray | null
-				while ((m = pattern.exec(expr)) !== null) {
-					const s = m[1] ?? m[2] ?? m[3]
-					if (s) literals.push(s)
-				}
+				found.push(snippet.slice(exprStart, i))
 				exprStart = -1
 			}
 		}
 	}
-	return literals
+	return found
 }
 
 /**
  * When the template expression references a literal translation key (e.g.
  * `{t(locale, 'nav.prague4')}`), look the key up directly in the i18n index
- * and return the JSON location. Falls back to value-based heuristics only via
- * the caller's other branches — this path is only taken when the key match
- * is unambiguous, which is the authoritative signal from the template.
+ * and return its places in the dictionaries whose value is the rendered text.
  */
-function resolveTranslationKeyFromSnippet(
-	snippet: string,
-	entryText: string,
-): SourceLocation | undefined {
-	const literals = extractStringLiteralsFromExpressions(snippet)
-	if (literals.length === 0) return undefined
+function translationPlaces(snippet: string, entryText: string): Places {
+	const found = new Places()
 	const normalizedText = normalizeText(entryText)
-	for (const literal of literals) {
-		const hit = findTranslationByKeyAndText(literal, normalizedText)
-		if (hit) return hit
+	for (const literal of extractStringLiteralsFromExpressions(snippet)) {
+		for (const hit of translationsOf(literal, normalizedText)) found.add(hit)
 	}
-	return undefined
+	return found
 }
 
 /**
- * Files to search first for where text rendered in `sourcePath` comes from: the files that
- * invoke that component on this page, then every other file the page is rendered from. Another
- * component with the same text is then only a candidate when the page has none.
+ * The variables and paths a snippet renders, like `title` and `links[0].href` of `{title}` and `{links[0].href}`.
+ * Without any, the code it has instead, like `title.trim()`.
  */
-function preferredSourcesFor(sourcePath: string | undefined, page: PageSources | undefined): readonly string[] | undefined {
-	if (!page) return undefined
-	const own = sourcePath ? projectRelativeSource(sourcePath) : undefined
-	const invokers = Object.values(page.components).flatMap(component =>
-		component.invocationSourcePath && projectRelativeSource(component.sourcePath) === own
-			? [projectRelativeSource(component.invocationSourcePath)]
-			: []
-	)
-	return [...new Set([...invokers, ...page.renderedFiles])]
+function expressionsIn(snippet: string): string[] {
+	const paths = Array.from(snippet.matchAll(/\{\s*(\w+(?:\.\w+|\[\d+\])*)\s*\}/g), match => match[1] ?? '')
+	if (paths.length > 0) return paths
+	const code = expressionCode(snippet).join('\n')
+	return code.trim() ? [code] : []
+}
+
+/** Where the values the expressions show are written, followed from each variable they name. */
+async function followExpressions(filePath: string, expressions: readonly string[], search: ValueSearch): Promise<Places> {
+	const found = new Places()
+	for (const expression of expressions) {
+		const paths = /^[\w.[\]]+$/.test(expression) ? [expression] : namesIn(expression)
+		for (const path of paths) found.addAll(await expressionPlaces(filePath, path, search))
+	}
+	return found
+}
+
+/** Where the text of an element, which its source gets from an expression, is written. Several places: which one is not known. */
+async function dynamicTextPlaces(
+	entry: ManifestEntry,
+	tag: string,
+	filePath: string,
+	cached: CachedParsedFile,
+	snippet: string,
+	search: ValueSearch,
+): Promise<Places> {
+	const expressions = expressionsIn(snippet)
+	const traced = await elementPlaces(filePath, tag, search, entry.sourceLine)
+	if (traced.size === 0) traced.addAll(await followExpressions(filePath, expressions, search))
+	if (traced.size > 0) return traced
+
+	// An explicit `{t(locale, 'key')}` is a stronger signal than an equal value.
+	const translated = translationPlaces(snippet, entry.text ?? '')
+	if (translated.size > 0) return translated
+
+	const equal = equalValues(filePath, cached, expressions, search.holds)
+	// An expression that was followed and led nowhere has its value from elsewhere: an equal prop is not its source.
+	if (equal.size > 0 || expressions.length > 0) return equal
+	const takesProps = cached.propAliases.size > 0 || cached.content.includes('Astro.props')
+	return takesProps ? passedLiteralPlaces(search) : equal
+}
+
+/** Whether the expression of an image is an imported value, like `{hero.src}`: such an image is changed at its import. */
+function isImported(expression: string, { imports }: CachedParsedFile): boolean {
+	const name = expression.match(/^\{\s*(\w+)(?:\.\w+|\[\d+\])*\s*\}$/)?.[1]
+	return imports.some(({ localName }) => localName === name)
+}
+
+/** How often an Astro file uses an imported name: anywhere in its code, and in the expressions of its template. */
+function countUses(content: string, name: string): number {
+	const frontmatter = content.match(/^\s*---\r?\n[\s\S]*?\r?\n---/)?.[0] ?? ''
+	const code = frontmatter.replace(/^\s*import\b.*$/gm, '')
+	const inCode = code.match(new RegExp(`\\b${escapeRegex(name)}\\b`, 'g')) ?? []
+	const inTemplate = content.slice(frontmatter.length).match(new RegExp(`\\{[^{}"'\`]*\\b${escapeRegex(name)}\\b`, 'g')) ?? []
+	return inCode.length + inTemplate.length
+}
+
+/** An entry whose source is not certain: without one it cannot be edited. */
+function withoutSource(entry: ManifestEntry): ManifestEntry {
+	const { sourcePath: _path, sourceLine: _line, sourceSnippet: _snippet, ...rest } = entry
+	return rest
 }
 
 /**
@@ -773,6 +835,19 @@ export async function enhanceManifestWithSourceSnippets(
 		return readable
 	}
 
+	// The files the page is built from; without `page` the caller asks about the whole project.
+	let behind: Promise<{ files: ReadonlySet<string>; withEntries: ReadonlySet<string>; templates: string[] }> | undefined
+	const filesBehindThisPage = async () => {
+		if (!page) return undefined
+		const route = page.routeFile ? [page.routeFile] : []
+		behind ??= filesBehindPage(entries, [...(pageFiles ?? []), ...page.renderedFiles, ...route]).then(async files => ({
+			files,
+			withEntries: new Set([...files, ...entryFilesOf(await readableCollections(), collectionDefinitions ?? {})]),
+			templates: projectTemplatesAmong([...files]),
+		}))
+		return behind
+	}
+
 	// Shared file read cache — avoids redundant fs.readFile calls
 	// when many entries share the same source file
 	const fileContentCache = new Map<string, { content: string; lines: string[] }>()
@@ -784,6 +859,18 @@ export async function enhanceManifestWithSourceSnippets(
 		const result = { content, lines }
 		fileContentCache.set(filePath, result)
 		return result
+	}
+
+	/**
+	 * Whether nothing else in the `files` can show the image found at `location`. The image index does not know
+	 * every prop, so a second place that names the image, or its import, can be the one an element shows.
+	 */
+	const isOnlyUse = async (location: SourceLocation, src: string, files: ReadonlySet<string>): Promise<boolean> => {
+		const read = (file: string) => readFileWithCache(resolveSourcePath(file)).then(({ content }) => content, () => '')
+		const contents = await Promise.all([...files].map(read))
+		if (contents.reduce((count, content) => count + content.split(path.basename(src)).length - 1, 0) > 1) return false
+		const imported = location.snippet?.match(/\bsrc=\{\s*(\w+)/)?.[1]
+		return !imported || countUses(await read(location.file), imported) === 1
 	}
 
 	// Built lazily on first need — most entry sets don't have any astroImage <Image> tags
@@ -820,6 +907,8 @@ export async function enhanceManifestWithSourceSnippets(
 
 		// Handle image entries specially - find the line with src attribute
 		if (entry.imageMetadata?.src) {
+			// Rendered from a markdown body no entry is known for: no template is its source.
+			if (entry.textResolved === false) return [id, entry] as const
 			// Astro `image()` URLs (`/_image?href=/@fs/.../src/content/<collection>/<...>`)
 			// embed the source path. If we can match that path to a collection entry's
 			// directory, treat this image as belonging to that entry — even when no
@@ -851,25 +940,78 @@ export async function enhanceManifestWithSourceSnippets(
 			}
 
 			// ── Non-collection images: find via search index / AST ──
-			// Always pass preferredLocation when srcOccurrence is set, even if
-			// entry.sourcePath is missing — html-processor populates srcOccurrence
-			// independently of Astro's source attribution.
-			const preferredLocation = entry.sourcePath || entry.imageMetadata.srcOccurrence !== undefined
-				? {
-					file: entry.sourcePath,
-					line: entry.sourceLine,
-					srcOccurrence: entry.imageMetadata.srcOccurrence,
+			const behindPage = await filesBehindThisPage()
+			const readableEntryFiles = entryFilesOf(await readableCollections(), collectionDefinitions ?? {})
+			const { src, srcSet, srcOccurrence } = entry.imageMetadata
+			let imageLocation: SourceLocation | undefined
+			let held = false
+			if (behindPage) {
+				const hasOwnLine = entry.sourceLine !== undefined
+				// A file without a line is not where the image is written. See `imageAnnotation` in the marking.
+				const isInherited = !hasOwnLine && entry.sourcePath !== undefined
+				const annotation = isInherited ? { isInherited } : { file: entry.sourcePath, line: entry.sourceLine }
+				const only = findOnlyImageSource(src, srcSet, annotation, readableEntryFiles, behindPage.files)
+				imageLocation = only.location
+				held = only.held
+				if (!hasOwnLine) {
+					entry = withoutSource(entry)
+					if (only.location && only.src && !await isOnlyUse(only.location, only.src, behindPage.withEntries)) return [id, entry] as const
 				}
-				: undefined
-			const imageLocation = await findImageSourceLocation(
-				entry.imageMetadata.src,
-				entry.imageMetadata.srcSet,
-				pageFiles,
-				preferredLocation,
-				entryFilesOf(await readableCollections(), collectionDefinitions ?? {}),
-			)
+			} else {
+				// Always pass preferredLocation when srcOccurrence is set, even if
+				// entry.sourcePath is missing: html-processor populates srcOccurrence
+				// independently of Astro's source attribution.
+				const preferredLocation = entry.sourcePath || srcOccurrence !== undefined
+					? { file: entry.sourcePath, line: entry.sourceLine, srcOccurrence }
+					: undefined
+				imageLocation = await findImageSourceLocation(src, srcSet, pageFiles, preferredLocation, readableEntryFiles)
+			}
+
+			// The element Astro points at when the image is not written there but reaches it through an
+			// expression (src={variable}). What the expression leads to goes before an equal image elsewhere.
+			let throughExpression: ManifestEntry | undefined
+			const ownFile = entry.sourcePath ? toProjectRelativePath(entry.sourcePath) : undefined
+			if (entry.sourcePath && entry.sourceLine && (!imageLocation || behindPage)) {
+				try {
+					const filePath = resolveSourcePath(entry.sourcePath)
+					const cached = await getCachedParsedFile(filePath)
+					const nearby = cached && findImagesNearLine(cached.ast, entry.sourceLine, cached.lines)
+					const nearbyImg = nearby?.images.length === 1 && !nearby.isMaybePassed ? nearby.images[0] : undefined
+					const isInOwnFile = imageLocation?.file === ownFile
+					// An equal image in the same file is this one only when no expression can give the element its own.
+					const isWrittenHere = isInOwnFile && !nearby?.isMaybePassed && !nearby?.images.some(({ expression }) => expression !== undefined)
+					const isUnclear = !nearbyImg && !isWrittenHere && (isInOwnFile || (nearby?.isOnLine && imageLocation))
+					if (behindPage && isUnclear) return [id, withoutSource(entry)] as const
+					if (cached && nearbyImg && !isWrittenHere) {
+						const resolvedEntry = await resolveImageExpression(
+							entry,
+							nearbyImg,
+							cached,
+							filePath,
+							collectionDefinitions,
+							referenceIndex,
+							readableCollections,
+							behindPage?.templates,
+						)
+						if (resolvedEntry) return [id, resolvedEntry] as const
+						// An equal image elsewhere is not what the expression shows.
+						const { expression } = nearbyImg
+						if (behindPage && held && expression !== undefined && !isImported(expression, cached)) return [id, withoutSource(entry)] as const
+						throughExpression = {
+							...entry,
+							sourceLine: nearbyImg.line,
+							sourceSnippet: nearbyImg.snippet,
+							sourceHash: generateSourceHash(nearbyImg.snippet || src),
+						}
+					}
+				} catch {
+					// Without the file only the image's own places are left
+				}
+			}
+			if (held && !imageLocation) return [id, withoutSource(entry)] as const
+
 			if (imageLocation) {
-				const sourceHash = generateSourceHash(imageLocation.snippet || entry.imageMetadata.src)
+				const sourceHash = generateSourceHash(imageLocation.snippet || src)
 				const updated: ManifestEntry = {
 					...entry,
 					sourcePath: imageLocation.file,
@@ -893,6 +1035,7 @@ export async function enhanceManifestWithSourceSnippets(
 								imageLocation.file,
 								startLine,
 								lines,
+								behindPage?.templates,
 							)
 						}
 						if (updated.colorClasses) {
@@ -912,43 +1055,10 @@ export async function enhanceManifestWithSourceSnippets(
 				return [id, updated] as const
 			}
 
-			// Fallback for expression-based src attributes (src={variable})
-			if (entry.sourcePath && entry.sourceLine) {
-				try {
-					const filePath = resolveSourcePath(entry.sourcePath)
-					const cached = await getCachedParsedFile(filePath)
-					if (cached) {
-						const nearbyImg = findImageElementNearLine(cached.ast, entry.sourceLine, cached.lines)
-						if (nearbyImg) {
-							const resolvedEntry = await resolveImageExpression(
-								entry,
-								nearbyImg,
-								cached,
-								filePath,
-								collectionDefinitions,
-								referenceIndex,
-								readableCollections,
-							)
-							if (resolvedEntry) {
-								return [id, resolvedEntry] as const
-							}
-
-							const sourceHash = generateSourceHash(nearbyImg.snippet || entry.imageMetadata.src)
-							return [id, {
-								...entry,
-								sourceLine: nearbyImg.line,
-								sourceSnippet: nearbyImg.snippet,
-								sourceHash,
-							}] as const
-						}
-					}
-				} catch {
-					// Fallback search failed
-				}
-			}
+			if (throughExpression) return [id, throughExpression] as const
 
 			// Final fallback: the one entry of a collection the page reads that holds the image URL
-			const collectionResult = lookupCollectionImage(entry.imageMetadata.src, referenceIndex, await readableCollections())
+			const collectionResult = lookupCollectionImage(src, referenceIndex, await readableCollections())
 			if (collectionResult) {
 				return [id, applyCollectionSource(entry, collectionResult, referenceIndex)] as const
 			}
@@ -975,24 +1085,37 @@ export async function enhanceManifestWithSourceSnippets(
 		//     JSX template line — the real edit target is the variable definition.
 		const trimmedEntryText = entry.text?.trim()
 		const alreadyResolved = entry.sourceSnippet || entry.variableName
-		if (!alreadyResolved && trimmedEntryText && entry.tag) {
-			const sameFileHit = entry.sourcePath
+		if (!alreadyResolved && entry.textResolved !== false && trimmedEntryText && entry.tag) {
+			// With a line, the element itself says where its text comes from.
+			const sameFileHit = entry.sourcePath && !entry.sourceLine
 				? findVariableHitInFile(trimmedEntryText, entry.tag, entry.sourcePath)
 				: undefined
 			const noCoords = !entry.sourcePath || !entry.sourceLine
 			const readable = !sameFileHit && noCoords ? await readableCollections() : undefined
 			if (readable && readableCollectionsHoldText(trimmedEntryText, readable)) {
 				const collectionSource = lookupCollectionText(trimmedEntryText, referenceIndex, readable)
-				const indexHit = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles)
+				const within = (await filesBehindThisPage())?.files
+				const indexHit = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles, within)
 				// Without coordinates, equal text in a template and in collection data cannot be told apart.
-				if (!collectionSource || (indexHit && indexHit.file !== collectionSource.file)) return [id, entry] as const
+				const inTemplate = indexHit ? indexHit.file !== collectionSource?.file : within !== undefined && textIndexHolds(trimmedEntryText, within)
+				if (!collectionSource || inTemplate) return [id, entry] as const
 				return [id, applyCollectionSource(entry, collectionSource, referenceIndex, { allowStyling: false })] as const
 			}
-			const winner = sameFileHit ?? (noCoords ? findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles) : undefined)
+			let winner = sameFileHit
+			if (!winner && noCoords) {
+				const within = (await filesBehindThisPage())?.withEntries
+				winner = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles, within)
+			}
 
 			if (winner) {
 				if (isTranslationFilePath(winner.file)) {
-					const resolved = await applyTranslationSource(entry, winner, entry.attributes, entry.colorClasses)
+					const resolved = await applyTranslationSource(
+						entry,
+						winner,
+						entry.attributes,
+						entry.colorClasses,
+						(await filesBehindThisPage())?.templates,
+					)
 					return [id, resolved] as const
 				}
 				entry = {
@@ -1032,6 +1155,7 @@ export async function enhanceManifestWithSourceSnippets(
 					entry.sourcePath,
 					openingTagInfo.startLine + 1, // Convert to 1-indexed
 					lines,
+					(await filesBehindThisPage())?.templates,
 				)
 			}
 
@@ -1053,32 +1177,40 @@ export async function enhanceManifestWithSourceSnippets(
 
 				// Check if text is directly in the snippet (static content)
 				if (!textIsInSnippet) {
-					// Text from dynamic expression — resolve via variable definitions
+					// Text from a dynamic expression: follow it to where its value is written
 					const cached = await getCachedParsedFile(filePath)
+					const behindPage = await filesBehindThisPage()
 					if (cached) {
-						const normalizedSearch = normalizeText(entry.text!)
-						const matchingDef = cached.variableDefinitions.find(
-							def => normalizeText(def.value) === normalizedSearch,
-						)
-						if (matchingDef) {
-							const defSnippet = definitionSnippet(lines, matchingDef)
-							const sourceHash = generateSourceHash(defSnippet)
+						const search = await textSearch(trimmedText, behindPage?.templates)
+						const places = await dynamicTextPlaces(entry, entry.tag, filePath, cached, sourceSnippet, search)
+						const place = places.only
+						if (place && isTranslationFilePath(place.file)) {
+							const resolved = await applyTranslationSource(entry, place, attributes, colorClasses, behindPage?.templates)
+							return [id, resolved] as const
+						}
+						if (place) {
+							const placeSnippet = place.snippet ?? trimmedText
 							return [id, {
 								...entry,
-								sourceLine: matchingDef.line,
-								sourceSnippet: defSnippet,
-								variableName: buildDefinitionPath(matchingDef),
+								// Astro's own spelling of the path is kept for a value in the same file.
+								sourcePath: place.file === toProjectRelativePath(entry.sourcePath) ? entry.sourcePath : place.file,
+								sourceLine: place.line,
+								sourceSnippet: placeSnippet,
+								variableName: place.variableName,
 								allowStyling: false,
 								attributes,
 								colorClasses,
-								sourceHash,
+								sourceHash: generateSourceHash(placeSnippet),
 							}] as const
+						}
+						if (places.size > 0) {
+							const sourceHash = generateSourceHash(sourceSnippet)
+							return [id, { ...entry, sourceSnippet, attributes, colorClasses, sourceHash, textResolved: false }] as const
 						}
 					}
 
-					// Fallback: search for the literal text in file content
-					// This handles cases where AST-based lookup fails (e.g., concurrent parsing)
-					const foundLine = findTextDefinitionLine(content, lines, trimmedText)
+					// A file that could not be parsed is searched for the literal text.
+					const foundLine = cached ? undefined : findTextDefinitionLine(content, lines, trimmedText)
 					if (foundLine) {
 						const defSnippet = lines[foundLine - 1] || ''
 						const sourceHash = generateSourceHash(defSnippet)
@@ -1090,74 +1222,6 @@ export async function enhanceManifestWithSourceSnippets(
 							colorClasses,
 							sourceHash,
 						}] as const
-					}
-
-					// Cross-file search for prop-driven dynamic text
-					// When text comes from a prop (e.g., {title} where title = Astro.props.title),
-					// trace it to where the prop value is actually defined in a parent component
-					const preferredSources = preferredSourcesFor(entry.sourcePath, page)
-					if (cached) {
-						// Extract expression variables from the snippet to find props
-						const exprPattern = /\{(\w+(?:\.\w+|\[\d+\])*)\}/g
-						let exprMatch: RegExpExecArray | null
-						while ((exprMatch = exprPattern.exec(sourceSnippet)) !== null) {
-							const exprPath = exprMatch[1]!
-							const baseVar = exprPath.match(/^(\w+)/)?.[1]
-							if (baseVar && cached.propAliases.has(baseVar)) {
-								const propName = cached.propAliases.get(baseVar)!
-								const componentFileName = path.basename(filePath)
-								const result = await searchForExpressionProp(
-									componentFileName,
-									propName,
-									exprPath,
-									entry.text!,
-									0,
-									preferredSources,
-								)
-								if (result) {
-									const propSnippet = result.snippet ?? trimmedText
-									const propSourceHash = generateSourceHash(propSnippet)
-									return [id, {
-										...entry,
-										sourcePath: result.file,
-										sourceLine: result.line,
-										sourceSnippet: propSnippet,
-										variableName: result.variableName,
-										allowStyling: false,
-										attributes,
-										colorClasses,
-										sourceHash: propSourceHash,
-									}] as const
-								}
-							}
-						}
-
-						// Search for quoted prop values in parent components
-						// (handles <Component title="literal text" />)
-						const result = await searchForPropInParents(trimmedText, preferredSources)
-						if (result) {
-							const parentSnippet = result.snippet ?? trimmedText
-							const propSourceHash = generateSourceHash(parentSnippet)
-							return [id, {
-								...entry,
-								sourcePath: result.file,
-								sourceLine: result.line,
-								sourceSnippet: parentSnippet,
-								variableName: result.variableName,
-								allowStyling: false,
-								attributes,
-								colorClasses,
-								sourceHash: propSourceHash,
-							}] as const
-						}
-					}
-
-					// An explicit `{t(locale, 'key')}`-style reference is a stronger
-					// signal than value-based collection/text-index matches below.
-					const i18nKeySource = resolveTranslationKeyFromSnippet(sourceSnippet, trimmedText)
-					if (i18nKeySource) {
-						const resolved = await applyTranslationSource(entry, i18nKeySource, attributes, colorClasses)
-						return [id, resolved] as const
 					}
 
 					// Search collection frontmatter — text rendered on listing pages
@@ -1188,9 +1252,11 @@ export async function enhanceManifestWithSourceSnippets(
 					// text in another template is not where it was rendered from.
 					const indexHit = readableCollectionsHoldText(trimmedText, readable)
 						? undefined
-						: findInTextIndex(trimmedText, entry.tag, pageFiles, page?.renderedFiles)
-					if (indexHit && indexHit.file !== toProjectRelativePath(entry.sourcePath)) {
-						const resolved = await applyTranslationSource(entry, indexHit, attributes, colorClasses)
+						: findInTextIndex(trimmedText, entry.tag, pageFiles, page?.renderedFiles, behindPage?.withEntries)
+					// Past an expression that was followed only a dictionary counts: another template's equal text is its own.
+					const isPossible = indexHit && (!behindPage || isTranslationFilePath(indexHit.file) || expressionsIn(sourceSnippet).length === 0)
+					if (indexHit && isPossible && indexHit.file !== toProjectRelativePath(entry.sourcePath)) {
+						const resolved = await applyTranslationSource(entry, indexHit, attributes, colorClasses, behindPage?.templates)
 						return [id, resolved] as const
 					}
 				}
@@ -1493,57 +1559,31 @@ async function resolveImageExpression(
 	collectionDefinitions: Record<string, CollectionDefinition> | undefined,
 	referenceIndex: CollectionReferenceIndex,
 	readableCollections: () => Promise<ReadonlySet<string>>,
+	templates: readonly string[] | undefined,
 ): Promise<ManifestEntry | undefined> {
 	const imgSrc = entry.imageMetadata?.src
 	if (!imgSrc) return undefined
 
-	const normalizedSrc = normalizeText(imgSrc)
-
-	// Step 1: Try variable definitions — handles local variables (const image = "...")
-	const matchingDef = cached.variableDefinitions.find(
-		def => normalizeText(def.value) === normalizedSrc,
-	)
-	if (matchingDef) {
-		const defSnippet = definitionSnippet(cached.lines, matchingDef)
-		const sourceHash = generateSourceHash(defSnippet)
+	// Steps 1 and 2: follow the expressions to a variable, an import or the parent that passes the prop
+	const search = await textSearch(imgSrc, templates)
+	const imageSource = nearbyImg.expression ?? ''
+	const expressions = expressionsIn(imageSource)
+	const traced = await followExpressions(filePath, expressions, search)
+	// An image without an expression has its address in the element.
+	const places = traced.size > 0 || expressions.length === 0 ? traced : equalValues(filePath, cached, expressions, search.holds)
+	const place = places.only
+	if (place) {
+		const snippet = place.snippet ?? imgSrc
 		return {
 			...entry,
-			sourceLine: matchingDef.line,
-			sourceSnippet: defSnippet,
-			variableName: buildDefinitionPath(matchingDef),
-			sourceHash,
+			sourcePath: entry.sourcePath && place.file === toProjectRelativePath(entry.sourcePath) ? entry.sourcePath : place.file,
+			sourceLine: place.line,
+			sourceSnippet: snippet,
+			variableName: place.variableName,
+			sourceHash: generateSourceHash(snippet),
 		}
 	}
-
-	// Step 2: Try cross-file prop tracking — handles props from parent components
-	const exprPattern = /\{(\w+(?:\.\w+|\[\d+\])*)\}/g
-	let exprMatch: RegExpExecArray | null
-	while ((exprMatch = exprPattern.exec(nearbyImg.snippet)) !== null) {
-		const exprPath = exprMatch[1]!
-		const baseVar = exprPath.match(/^(\w+)/)?.[1]
-		if (baseVar && cached.propAliases.has(baseVar)) {
-			const propName = cached.propAliases.get(baseVar)!
-			const componentFileName = path.basename(filePath)
-			const result = await searchForExpressionProp(
-				componentFileName,
-				propName,
-				exprPath,
-				imgSrc,
-			)
-			if (result) {
-				const propSnippet = result.snippet ?? imgSrc
-				const sourceHash = generateSourceHash(propSnippet)
-				return {
-					...entry,
-					sourcePath: result.file,
-					sourceLine: result.line,
-					sourceSnippet: propSnippet,
-					variableName: result.variableName,
-					sourceHash,
-				}
-			}
-		}
-	}
+	if (places.size > 0) return withoutSource(entry)
 
 	// Step 3: Collection data — handles {article.data.image} patterns, also over a sorted or filtered
 	// list, where the image URL lives in the frontmatter of one entry of a collection the page reads
@@ -1558,7 +1598,7 @@ async function resolveImageExpression(
 	// and look it up directly in the known collection entry's data file.
 	if (entry.collectionName && entry.collectionSlug && collectionDefinitions) {
 		const exprFieldPattern = /\{[\w]+(?:\.data)?\.(\w+)\}/
-		const fieldMatch = nearbyImg.snippet.match(exprFieldPattern)
+		const fieldMatch = imageSource.match(exprFieldPattern)
 		if (fieldMatch?.[1]) {
 			const fieldResult = await findFieldInCollectionEntry(
 				fieldMatch[1],

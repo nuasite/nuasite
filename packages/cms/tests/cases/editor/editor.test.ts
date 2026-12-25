@@ -320,6 +320,16 @@ test('clicking a locked element shows a toast explaining why it is not editable'
 	expect(signals.toasts.value[0]!.message).toContain("can't be edited")
 })
 
+test('an image without a source is locked, and a click says why instead of opening the media library', async () => {
+	document.body.innerHTML = '<img data-cms-id="no-source-id" data-cms-img src="/garden.jpg" alt="Garden">'
+
+	await startEditMode(mockConfig, () => {})
+	document.querySelector('img')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+	expect(signals.isMediaLibraryOpen.value).toBe(false)
+	expect(signals.toasts.value).toHaveLength(1)
+})
+
 test('locked-element toast is throttled across rapid clicks', async () => {
 	document.body.innerHTML = `
     <div data-cms-id="no-source-id">No source path</div>
