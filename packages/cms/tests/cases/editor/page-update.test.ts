@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { handleAttributeChange, handleColorChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { canUndo, clearHistory, performUndo } from '../../../src/editor/history'
 import { listPageElements, matchPageElements, readTextSelection, renameNestedIds, writeTextSelection } from '../../../src/editor/page-update'
 import * as signals from '../../../src/editor/signals'
-import type { CmsConfig, CmsManifest } from '../../../src/editor/types'
+import { STRINGS } from '../../../src/editor/strings'
+import type { CmsConfig, CmsManifest, ManifestEntry } from '../../../src/editor/types'
 
 const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
 
@@ -29,6 +30,7 @@ interface Update {
 	newValue: string
 	originalValue: string
 	sourceSnippet: string
+	sourceLine: number
 }
 
 /** The server: the lines of one page, rendered with counted IDs, and the manifest of the last render. */
@@ -38,7 +40,15 @@ let manifestRequests = 0
 let sentUpdates: Update[][] = []
 let beforeSaveAnswer: () => Promise<void> | void = () => {}
 
+/** A page other than the lines: its body, and what its manifest says besides IDs. */
+let page: { html: string; entries: Record<string, Partial<ManifestEntry>> } | null = null
+let isPageManifestDown = false
+/** Elements whose every change the server refuses. */
+let refuse: string[] = []
+let beforeManifestAnswer: (url: string) => Promise<void> | void = () => {}
+
 function renderLines(): string {
+	if (page) return page.html
 	return lines.map((line, i) => `<p data-cms-id="cms-${i}">${line}</p>`).join('') + '<a href="/next">Next</a>'
 }
 
@@ -61,6 +71,10 @@ function type(id: string, text: string): void {
 	el(id).dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function toasts(): string[] {
+	return signals.toasts.value.map(toast => toast.message)
+}
+
 async function settle(): Promise<void> {
 	for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0))
 }
@@ -70,10 +84,12 @@ beforeEach(async () => {
 	manifestRequests = 0
 	sentUpdates = []
 	beforeSaveAnswer = () => {}
+	page = null
+	isPageManifestDown = false
+	refuse = []
+	beforeManifestAnswer = () => {}
 	sessionStorage.clear()
-	signals.resetAllState()
 	signals.toasts.value = []
-	clearHistory()
 	Object.defineProperty(window, 'location', { value: { pathname: '/', href: 'http://localhost/' }, writable: true })
 	const respond = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = input instanceof Request ? input.url : input.toString()
@@ -81,22 +97,41 @@ beforeEach(async () => {
 			const { changes }: { changes: Update[] } = JSON.parse(String(init?.body))
 			sentUpdates.push(changes)
 			// As the source writer does: an edit is placed by the source the manifest named.
-			for (const { cmsId, sourceSnippet, newValue } of changes) {
+			for (const { cmsId, sourceSnippet, newValue } of page ? [] : changes) {
 				const at = lines.indexOf(sourceSnippet)
 				if (at === -1) return Response.json({ updated: 0, errors: [{ cmsId, error: `No "${sourceSnippet}" in the source` }] })
 				lines[at] = newValue
 			}
 			await beforeSaveAnswer()
+			if (refuse.length > 0) return Response.json({ updated: 0, errors: refuse.map(cmsId => ({ cmsId, error: 'Refused' })) })
 			return Response.json({ updated: changes.length })
 		}
-		if (url.includes('/index.json')) manifestRequests++
+		if (url.includes('/index.json')) {
+			manifestRequests++
+			await beforeManifestAnswer(url)
+			if (isPageManifestDown) return new Response('Down', { status: 503 })
+		}
 		const entries: CmsManifest['entries'] = {}
+		if (page) {
+			for (const [id, entry] of Object.entries(page.entries)) {
+				entries[id] = { id, tag: 'p', text: '', sourcePath: 'src/pages/index.astro', sourceLine: 1, ...entry }
+			}
+			return Response.json({ entries, components: {}, componentDefinitions: {} })
+		}
 		lines.forEach((text, i) => {
 			entries[`cms-${i}`] = { id: `cms-${i}`, tag: 'p', text, sourcePath: 'src/pages/index.astro', sourceLine: i + 1, sourceSnippet: text }
 		})
 		return Response.json({ entries, components: {}, componentDefinitions: {} })
 	}
 	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
+	await open()
+})
+
+/** Load the page anew and start edit mode on it. */
+async function open(): Promise<void> {
+	stopEditMode()
+	signals.resetAllState()
+	clearHistory()
 	document.body.innerHTML = renderLines()
 	// happy-dom holds an observer's callback in a WeakRef and nowhere else, so a garbage collection ends it.
 	const RealWeakRef = globalThis.WeakRef
@@ -110,7 +145,7 @@ beforeEach(async () => {
 	})
 	await startEditMode(config)
 	globalThis.WeakRef = RealWeakRef
-})
+}
 
 afterEach(() => {
 	globalThis.fetch = realFetch
@@ -225,8 +260,216 @@ describe('the dev server patches the page in edit mode', () => {
 		await settle()
 		expect(el('cms-1').textContent).toBe('Mine')
 		expect(signals.dirtyChangesCount.value).toBe(1)
+		// The user is told that the text under theirs is another one before saving over it.
+		expect(toasts()).toEqual([STRINGS.editor.editedElsewhere])
 		expect((await saveAllChanges(config)).success).toBe(true)
 		expect(lines[1]).toBe('Mine')
+	})
+
+	test("a marked element's edit never moves to another entry's field", async () => {
+		const field = (id: string, address: string, text: string) => `<p data-cms-id="${id}" data-nua-field="${address}">${text}</p>`
+		page = {
+			html: field('cms-0', 'posts/x#title', 'X') + field('cms-1', 'posts/z#title', 'Z'),
+			entries: { 'cms-0': { fieldAddress: 'posts/x#title' }, 'cms-1': { fieldAddress: 'posts/z#title' } },
+		}
+		await open()
+		type('cms-0', 'X, longer')
+		page = {
+			html: field('cms-0', 'posts/y#title', 'Y') + field('cms-1', 'posts/z#title', 'Z'),
+			entries: { 'cms-0': { fieldAddress: 'posts/y#title' }, 'cms-1': { fieldAddress: 'posts/z#title' } },
+		}
+		updatePage()
+		await settle()
+		expect(el('cms-0').textContent).toBe('Y')
+		expect(signals.totalDirtyCount.value).toBe(0)
+		expect(toasts()).toEqual([STRINGS.editor.editLostToUpdate])
+	})
+
+	test('an edit matched only by its place is dropped when the place has another source', async () => {
+		const titles = (first: string, file: string) => ({
+			html: `<p data-cms-id="cms-0">${first}</p><p data-cms-id="cms-1">Z</p>`,
+			entries: { 'cms-0': { text: first, sourcePath: file }, 'cms-1': { text: 'Z' } },
+		})
+		page = titles('X', 'src/content/posts/x.md')
+		await open()
+		type('cms-0', 'X, longer')
+		page = titles('Y', 'src/content/posts/y.md')
+		updatePage()
+		await settle()
+		expect(el('cms-0').textContent).toBe('Y')
+		expect(signals.totalDirtyCount.value).toBe(0)
+		expect(toasts()).toContain(STRINGS.editor.editLostToUpdate)
+	})
+
+	test('unsaved edits and their stored copy outlive a page manifest that does not load', async () => {
+		type('cms-1', 'Second, longer')
+		lines = ['New line', 'First', 'Second', 'Third']
+		isPageManifestDown = true
+		updatePage()
+		await settle()
+		expect(el('cms-2').textContent).toBe('Second, longer')
+		expect(sessionStorage.getItem('cms-pending-edits')).toContain('Second, longer')
+		expect(saveAllChanges(config)).rejects.toThrow(STRINGS.editor.manifestNotLoaded)
+		await settle()
+		expect(sentUpdates).toHaveLength(0)
+		expect(signals.isSaving.value).toBe(false)
+
+		isPageManifestDown = false
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(lines).toEqual(['New line', 'First', 'Second, longer', 'Third'])
+	})
+
+	test('an element located on demand stays editable, with its edit', async () => {
+		let located = false
+		const pageWith = (first: string) => ({
+			html: `<p data-cms-id="cms-0">${first}</p><p data-cms-id="cms-1">Hidden</p>`,
+			entries: { 'cms-0': { text: first }, 'cms-1': { text: 'Hidden', sourcePath: located ? 'src/data/hidden.ts' : undefined } },
+		})
+		page = pageWith('A')
+		beforeManifestAnswer = url => {
+			if (url.includes('locate=cms-1')) located = true
+			page!.entries = pageWith('A').entries
+		}
+		await open()
+		el('cms-1').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+		await settle()
+		expect(el('cms-1').contentEditable).toBe('true')
+		type('cms-1', 'Hidden, longer')
+
+		// A new render's manifest does not know the place again until asked for it.
+		located = false
+		page = pageWith('B')
+		updatePage()
+		await settle()
+		expect(el('cms-1').contentEditable).toBe('true')
+		expect(el('cms-1').textContent).toBe('Hidden, longer')
+		expect(signals.dirtyChangesCount.value).toBe(1)
+	})
+
+	test('a colour and an attribute edit are saved to where the new render has them', async () => {
+		const linkAt = (line: number, before = '') => {
+			const source = { sourcePath: 'src/pages/index.astro', sourceLine: line, sourceSnippet: `line ${line}` }
+			return {
+				html: `${before}<a data-cms-id="cms-0" class="text-red-500" href="/old">Link</a>`,
+				entries: {
+					'cms-0': {
+						tag: 'a',
+						text: 'Link',
+						sourceLine: line,
+						attributes: { href: { value: '/old', ...source } },
+						colorClasses: { text: { value: 'text-red-500', ...source } },
+					},
+				},
+			}
+		}
+		page = linkAt(4)
+		await open()
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		handleAttributeChange(config, 'cms-0', 'href', '/new')
+		page = linkAt(9, '<hr>')
+		updatePage()
+		await settle()
+		expect(el('cms-0').className).toBe('text-blue-500')
+		expect(el('cms-0').getAttribute('href')).toBe('/new')
+		await saveAllChanges(config)
+		expect(sentUpdates[0]).toHaveLength(2)
+		expect(sentUpdates[0]!.map(change => [change.sourceLine, change.sourceSnippet])).toEqual([[9, 'line 9'], [9, 'line 9']])
+	})
+
+	test('a refused colour change stays unsaved', async () => {
+		page = {
+			html: '<p data-cms-id="cms-0" class="text-red-500">A</p>',
+			entries: { 'cms-0': { text: 'A', colorClasses: { text: { value: 'text-red-500' } } } },
+		}
+		await open()
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		refuse = ['cms-0']
+		expect((await saveAllChanges(config)).success).toBe(false)
+		expect(signals.dirtyColorChanges.value).toHaveLength(1)
+		updatePage()
+		await settle()
+		expect(el('cms-0').className).toBe('text-blue-500')
+		expect(signals.dirtyColorChanges.value).toHaveLength(1)
+	})
+
+	test('a save waits for an update that comes while it waits for another', async () => {
+		type('cms-2', 'Mine')
+		let release = () => {}
+		const held = new Promise<void>(resolve => {
+			release = resolve
+		})
+		beforeManifestAnswer = () => held
+		lines = ['New', ...lines]
+		updatePage()
+		await Promise.resolve()
+		await Promise.resolve()
+		const save = saveAllChanges(config)
+		lines = ['Newer', ...lines]
+		updatePage()
+		await settle()
+		expect(sentUpdates).toHaveLength(0)
+		release()
+		expect((await save).success).toBe(true)
+		expect(lines).toEqual(['Newer', 'New', 'First', 'Second', 'Mine'])
+		expect(sentUpdates[0]![0]!.cmsId).toBe('cms-4')
+	})
+
+	test('what was saved is marked as saved under the IDs an update gave meanwhile', async () => {
+		type('cms-1', 'Saved')
+		beforeSaveAnswer = async () => {
+			lines = ['New', ...lines]
+			updatePage()
+			await settle()
+		}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(signals.totalDirtyCount.value).toBe(0)
+		expect(signals.getPendingChange('cms-1')!.originalText).toBe('First')
+		expect(signals.getPendingChange('cms-2')!.originalText).toBe('Saved')
+		expect(toasts()).toEqual([])
+	})
+
+	test('edits of an element and of one inside it both stay, with the caret and the undo step', async () => {
+		const nested = (other: string) => ({
+			html: `<p data-cms-id="cms-0">Read <a data-cms-id="cms-1" href="/a">more</a></p><p data-cms-id="cms-2">${other}</p>`,
+			entries: { 'cms-0': { text: 'Read {{cms:cms-1}}' }, 'cms-1': { tag: 'a', text: 'more' }, 'cms-2': { text: other } },
+		})
+		page = nested('A')
+		await open()
+		signals.setCurrentEditingId('cms-0')
+		el('cms-0').firstChild!.nodeValue = 'Now read '
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		type('cms-1', 'much more')
+		writeTextSelection(el('cms-1'), { start: 4, end: 4 })
+		document.dispatchEvent(new Event('selectionchange'))
+
+		page = nested('B')
+		updatePage()
+		await settle()
+		expect(el('cms-0').textContent).toBe('Now read much more')
+		expect(signals.dirtyChangesCount.value).toBe(2)
+		expect(document.activeElement).toBe(el('cms-1'))
+		expect(readTextSelection(el('cms-1'))).toEqual({ start: 4, end: 4 })
+		performUndo()
+		expect(el('cms-1').textContent).toBe('more')
+	})
+
+	test('a replaced image is followed through updates, one that shifts it included', async () => {
+		const withImage = (before: string[]) => ({
+			html: before.map((text, i) => `<p data-cms-id="cms-${i}">${text}</p>`).join('')
+				+ `<img data-cms-id="cms-${before.length}" data-cms-img="true" src="/old.png" alt="Old">`,
+			entries: Object.fromEntries([...before, 'Old'].map((text, i) => [`cms-${i}`, { text }])),
+		})
+		page = withImage(['A'])
+		await open()
+		signals.updatePendingImageChange('cms-1', change => ({ ...change, newSrc: '/new.png', isDirty: true }))
+		el('cms-1').setAttribute('src', '/new.png')
+		for (const before of [['B'], ['New', 'B']]) {
+			page = withImage(before)
+			updatePage()
+			await settle()
+			expect(document.querySelector('img')!.getAttribute('src')).toBe('/new.png')
+		}
+		expect(signals.dirtyImageChanges.value.map(([id, change]) => [id, change.originalSrc])).toEqual([['cms-2', '/old.png']])
 	})
 
 	test('links stay disabled', async () => {
@@ -263,11 +506,11 @@ describe('the dev server patches the page in edit mode', () => {
 describe('matchPageElements', () => {
 	const page = (html: string) => {
 		document.body.innerHTML = html
-		return listPageElements(() => undefined)
+		return listPageElements(() => ({}))
 	}
 	const ids = (before: string, after: string) => {
 		const old = page(before)
-		return Object.fromEntries([...matchPageElements(old, page(after))].map(([id, next]) => [id, next.id]))
+		return Object.fromEntries([...matchPageElements(old, page(after)).matched].map(([id, next]) => [id, next.id]))
 	}
 	const list = (...texts: string[]) => texts.map((text, i) => `<p data-cms-id="cms-${i}">${text}</p>`).join('')
 
@@ -289,8 +532,22 @@ describe('matchPageElements', () => {
 		expect(ids(list('A', 'B', 'C'), list('A', 'C'))).toEqual({ 'cms-0': 'cms-0', 'cms-2': 'cms-1' })
 	})
 
+	test('tells links with the same text apart by where they lead', () => {
+		const links = (...hrefs: string[]) => hrefs.map((href, i) => `<a data-cms-id="cms-${i}" href="${href}">More</a>`).join('')
+		expect(ids(links('/a', '/b'), links('/a', '/new', '/b'))).toEqual({ 'cms-0': 'cms-0', 'cms-1': 'cms-2' })
+	})
+
+	test('follows a field by its address, and an item of a list inside its entry', () => {
+		const fields = (...marked: Array<[string, string]>) =>
+			marked.map(([address, text], i) => `<p data-cms-id="cms-${i}" data-nua-field="${address}">${text}</p>`).join('')
+		expect(ids(
+			fields(['a/x#title', 'X'], ['a/x#tags.0', 'One'], ['a/x#tags.1', 'Two']),
+			fields(['a/y#title', 'X'], ['a/x#tags.0', 'New'], ['a/x#tags.1', 'One'], ['a/x#title', 'X changed'], ['a/x#tags.2', 'Two']),
+		)).toEqual({ 'cms-0': 'cms-3', 'cms-1': 'cms-2', 'cms-2': 'cms-4' })
+	})
+
 	test('renames the IDs nested in edited content', () => {
-		const matched = matchPageElements(page(list('A', 'B')), page(list('New', 'A', 'B')))
+		const { matched } =matchPageElements(page(list('A', 'B')), page(list('New', 'A', 'B')))
 		expect(renameNestedIds('{{cms:cms-0}} and <a data-cms-id="cms-1">B</a>', matched)).toBe('{{cms:cms-1}} and <a data-cms-id="cms-2">B</a>')
 	})
 })

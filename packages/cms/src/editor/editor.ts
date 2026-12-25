@@ -1,5 +1,14 @@
 import type { CmsOpenEntryMessage } from '../types.ts'
-import { fetchManifest, type FieldEdit, fieldEntryKey, getMarkdownContent, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
+import {
+	fetchManifest,
+	fetchPageManifest,
+	type FieldEdit,
+	fieldEntryKey,
+	getMarkdownContent,
+	readFieldHash,
+	saveBatchChanges,
+	saveFieldEdits,
+} from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
@@ -27,9 +36,13 @@ import {
 	matchPageElements,
 	type PageElement,
 	readTextSelection,
+	rebaseAttributes,
 	renameNestedIds,
+	type RenderedState,
+	textOfHtml,
 	type TextSelection,
 	watchPageUpdates,
+	withSavedContent,
 	writeTextSelection,
 } from './page-update.ts'
 import { postToParent } from './post-message.ts'
@@ -58,6 +71,11 @@ import type {
 	CmsConfig,
 	CmsManifest,
 	ManifestEntry,
+	PendingAttributeChange,
+	PendingBackgroundImageChange,
+	PendingChange,
+	PendingColorChange,
+	PendingImageChange,
 	SavedAttributeEdit,
 	SavedAttributeEdits,
 	SavedBackgroundImageEdits,
@@ -169,18 +187,19 @@ function handleLockedClick(event: Event, session: EditSession): void {
 async function locateLockedEntry(id: string, session: EditSession): Promise<void> {
 	// Phase 2 may have placed it since the session fetched its manifest; search only when it has not.
 	if (!signals.manifest.value.entries[id]?.sourcePath) {
-		const fresh = await fetchManifest(id)
+		const fresh = await fetchPageManifest(id)
 		if (session.signal.aborted) return
 		signals.setManifest(fresh)
 	}
-	const manifest = signals.manifest.value
-	if (session.signal.aborted || !manifest.entries[id]?.sourcePath) return
+	// The session goes on with it: the next page update starts from what the session knows.
+	session.manifest = signals.manifest.value
+	if (session.signal.aborted || !session.manifest.entries[id]?.sourcePath) return
 
 	// Looked up again: an HMR update may have replaced the element while the search ran.
 	const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${id}"]`)
 	if (!(el instanceof HTMLElement) || !el.hasAttribute(CSS.LOCKED_ATTRIBUTE)) return
 	el.removeAttribute(CSS.LOCKED_ATTRIBUTE)
-	wireElement(el, { ...session, manifest })
+	wireElement(el, session)
 	el.focus()
 }
 
@@ -266,6 +285,10 @@ export async function startEditMode(
 	editModeAbortController?.abort()
 	editModeAbortController = new AbortController()
 	const editModeSignal = editModeAbortController.signal
+	// A session still running ends here: its watcher would otherwise set the page up again for it while this one loads.
+	stopWatchingPage?.()
+	stopWatchingPage = null
+	editSession = null
 
 	const savedEdits = loadEditsFromStorage()
 	const savedImageEdits = loadImageEditsFromStorage()
@@ -316,8 +339,9 @@ export async function startEditMode(
 		handedOver: new Set<string>(),
 		page: [],
 		wired: new Map(),
+		guessed: new Set(),
+		isManifestOld: false,
 	})
-	stopWatchingPage?.()
 	stopWatchingPage = watchPageUpdates(() => editSession?.wired ?? new Map(), handlePageUpdate)
 	document.addEventListener('selectionchange', trackCaret)
 
@@ -344,13 +368,22 @@ function wirePage(session: EditSession): void {
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
 		if (id) session.wired.set(el, id)
 	})
-	session.page = listPageElements((el, id) => {
-		const change = signals.getPendingChange(id)
-		return change?.element === el ? change.originalHTML : undefined
-	})
+	session.page = listPageElements(renderedState)
 	if (session.handedOver.size > 0) {
 		removeStoredEdits(session.handedOver)
 		forgetHistory(session.handedOver)
+	}
+}
+
+/** What the server rendered in an element, where an unsaved edit is painted over it. */
+function renderedState(el: HTMLElement, id: string): RenderedState {
+	const text = signals.getPendingChange(id)
+	const image = signals.getPendingImageChange(id)
+	const attribute = signals.getPendingAttributeChange(id)
+	return {
+		html: text?.element === el ? text.originalHTML : undefined,
+		src: image?.element === el ? image.originalSrc : undefined,
+		href: attribute?.element === el && attribute.isDirty ? attribute.originalAttributes.href?.value : undefined,
 	}
 }
 
@@ -363,6 +396,13 @@ let caret: { el: HTMLElement; selection: TextSelection } | null = null
 let pageUpdate: Promise<void> | null = null
 /** Settles, never rejecting, when the running save ends. */
 let runningSave: Promise<void> | null = null
+/** An element the running save sent an edit of: its ID now, and what the server renders in it once it is written. */
+interface SentEdit {
+	id: string
+	content: RenderedState
+}
+/** The edits of the running save by the CMS ID each was sent under; an element an update removed is not in it. */
+let sentEdits: Map<string, SentEdit> | null = null
 
 function trackCaret(): void {
 	const el = document.activeElement
@@ -381,21 +421,42 @@ function handlePageUpdate(): void {
 	if (!session) return
 	signals.setShowingOriginal(false)
 	restorePage(session, null)
+	if (editSession) loadUpdatedManifest(editSession)
+}
 
-	const current = editSession
-	const update = fetchManifest()
+/** Load the manifest of the new render. When that fails the edits stay as they are, and the next save tries again. */
+function loadUpdatedManifest(session: EditSession): void {
+	const update = fetchUpdatedManifest(session)
 		.then((manifest) => {
 			// Stopped, or updated again: that update loads its own.
-			if (editSession !== current || !current) return
-			restorePage(current, manifest)
+			if (editSession !== session) return
+			restorePage(session, manifest)
 			// A running save keeps the hashes it writes; read them anew after it.
-			fieldBaseHashesLoading = (runningSave ?? Promise.resolve()).then(() => loadFieldBaseHashes(current.config.apiBase, manifest))
+			fieldBaseHashesLoading = (runningSave ?? Promise.resolve()).then(() => loadFieldBaseHashes(session.config.apiBase, manifest))
 		})
 		.catch((err: unknown) => console.error('[CMS] Failed to load manifest after a page update:', err))
 		.finally(() => {
 			if (pageUpdate === update) pageUpdate = null
 		})
 	pageUpdate = update
+}
+
+async function fetchUpdatedManifest(session: EditSession): Promise<CmsManifest> {
+	let manifest = await fetchPageManifest()
+	// An element located on demand (see `handleLockedClick`) has to be located in the new render as well, or its edit has nowhere to go.
+	const edited = new Set(signals.dirtyChanges.value.map(([id]) => id))
+	if (signals.currentEditingId.value) edited.add(signals.currentEditingId.value)
+	for (const id of edited) {
+		if (editSession !== session) break
+		if (session.manifest.entries[id]?.sourcePath && !manifest.entries[id]?.sourcePath) manifest = await fetchPageManifest(id)
+	}
+	return manifest
+}
+
+/** Whether two manifest entries can be of the same element: their values come from the same file and collection entry. */
+function isSameSource(before: ManifestEntry | undefined, after: ManifestEntry | undefined): boolean {
+	if (!before?.sourcePath || !after?.sourcePath) return true
+	return before.sourcePath === after.sourcePath && before.collectionName === after.collectionName && before.collectionSlug === after.collectionSlug
 }
 
 /**
@@ -405,77 +466,197 @@ function handlePageUpdate(): void {
 function restorePage(session: EditSession, freshManifest: CmsManifest | null): void {
 	// Elements still set up (when only the manifest is new) show the edits, not what the server sent.
 	const isIntact = (el: HTMLElement, id: string) => session.wired.get(el) === id && el.hasAttribute('contenteditable')
-	const after = listPageElements((el, id) => {
-		const change = signals.getPendingChange(id)
-		return change?.element === el && isIntact(el, id) ? change.originalHTML : undefined
-	})
-	const elementById = new Map(after.map(({ id, el }) => [id, el]))
-	const matched = matchPageElements(session.page, after)
+	const after = listPageElements((el, id) => isIntact(el, id) ? renderedState(el, id) : {})
+	const savedContent = new Map([...sentEdits?.values() ?? []].map(({ id, content }) => [id, content]))
+	const { matched, guessed } = matchPageElements(withSavedContent(session.page, after, savedContent), after)
 	const renumbered = [...matched].some(([id, next]) => next.id !== id)
+	if (sentEdits) {
+		sentEdits = new Map([...sentEdits].flatMap(([sentId, sent]): Array<[string, SentEdit]> => {
+			const next = matched.get(sent.id)
+			return next ? [[sentId, { ...sent, id: next.id }]] : []
+		}))
+	}
+	const beingSaved = new Set([...sentEdits?.values() ?? []].map(sent => sent.id))
+	/** Whether an unsaved edit lies over a value that someone else changed. What the running save writes is the user's own. */
+	let isOverOther = false
+	const noteOther = (id: string) => {
+		isOverOther ||= !beingSaved.has(id)
+	}
 
 	editModeAbortController?.abort()
 	editModeAbortController = new AbortController()
 	disableAllInteractiveElements()
 
 	let lost = 0
-	/** The unsaved changes of one kind under the new IDs, in the shape they are restored from storage. */
-	const carry = <C extends { isDirty: boolean }>(changes: ReadonlyMap<string, C>): Record<string, C> => {
-		const carried: Record<string, C> = {}
+	/** The unsaved changes of one kind, each with the element it belongs to now. One that belongs to none is taken off the page. */
+	type Carried<C> = Array<[id: string, element: PageElement, change: C]>
+	const carry = <C extends { isDirty: boolean; element: HTMLElement }>(
+		changes: ReadonlyMap<string, C>,
+		showOriginal: (change: C) => void,
+	): Carried<C> => {
+		const carried: Carried<C> = []
 		for (const [id, change] of changes) {
 			if (!change.isDirty) continue
 			const next = matched.get(id)
-			if (next) carried[next.id] = change
-			else lost++
+			const isOther = next && freshManifest && (guessed.has(id) || session.guessed.has(id))
+				&& !isSameSource(session.manifest.entries[id], freshManifest.entries[next.id])
+			if (next && !isOther) {
+				carried.push([next.id, next, change])
+				continue
+			}
+			lost++
+			if (isIntact(change.element, id)) showOriginal(change)
 		}
 		return carried
 	}
 
 	signals.batch(() => {
+		// The first element is read, and painted, before those inside it.
+		const texts = carry(signals.pendingChanges.value, showOriginalText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
+		const images = carry(signals.pendingImageChanges.value, showOriginalImage)
+		const colors = carry(signals.pendingColorChanges.value, showOriginalColors)
+		const bgImages = carry(signals.pendingBgImageChanges.value, showOriginalBgImage)
+		const attributes = carry(signals.pendingAttributeChanges.value, showOriginalAttributes)
+
 		const savedEdits: SavedEdits = {}
 		const rendered: EditSession['preEagerPaintDomState'] = new Map()
 		let baseChanged = false
-		for (const [id, change] of Object.entries(carry(signals.pendingChanges.value))) {
-			const el = elementById.get(id)
-			if (!el) continue
+		for (const [id, { el }, change] of texts) {
+			// An element that still shows its edit holds the newest content: what is nested in it may have been edited since.
 			const intact = change.element === el && isIntact(el, id)
 			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }
+			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
+			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
+			if (!intact && !change.hasStyledContent && base.text === newText) continue
+			if (!intact && textOfHtml(base.html) !== textOfHtml(change.originalHTML)) noteOther(id)
 			rendered.set(id, base)
-			const currentHTML = renumbered ? renameNestedIds(change.currentHTML, matched) : change.currentHTML
 			savedEdits[id] = {
 				originalText: base.text,
-				newText: renumbered ? renameNestedIds(change.newText, matched) : change.newText,
-				currentHTML,
+				newText,
+				currentHTML: intact ? el.innerHTML : renumbered ? renameNestedIds(change.currentHTML, matched) : change.currentHTML,
 				hasStyledContent: change.hasStyledContent,
 			}
-			if (el.innerHTML !== currentHTML) el.innerHTML = currentHTML
 		}
+		// Painting an element replaces those nested in it, so each is looked up again.
+		const refresh = (element: PageElement) => {
+			if (!element.el.isConnected) element.el = document.querySelector<HTMLElement>(`[${CSS.ID_ATTRIBUTE}="${element.id}"]`) ?? element.el
+			return element.el
+		}
+		const painted = texts.filter(([id]) => savedEdits[id])
+		for (const [id, element] of painted) {
+			const el = refresh(element)
+			if (el.innerHTML !== savedEdits[id]!.currentHTML) el.innerHTML = savedEdits[id]!.currentHTML
+		}
+		for (const [id, element] of painted) savedEdits[id]!.currentHTML = refresh(element).innerHTML
+		after.forEach(refresh)
+
+		const savedImageEdits: SavedImageEdits = {}
+		for (const [id, { el }, change] of images) {
+			const { newSrc, newAlt } = change
+			const src = el.getAttribute('src') ?? ''
+			const alt = el.getAttribute('alt') ?? ''
+			if (isIntact(el, id)) savedImageEdits[id] = change
+			else if (src !== newSrc || alt !== newAlt) {
+				if (src !== change.originalSrc) noteOther(id)
+				savedImageEdits[id] = { originalSrc: src, newSrc, originalAlt: alt, newAlt, originalSrcSet: el.getAttribute('srcset') ?? '' }
+			}
+		}
+
+		// Where a class or an attribute is written comes from the manifest, so these are put on the new one once it is here.
+		const rebase = (
+			id: string,
+			original: Record<string, Attribute>,
+			edited: Record<string, Attribute>,
+			fresh: Record<string, Attribute> | undefined,
+		) => {
+			if (!fresh) return { original, edited, isDirty: true }
+			const rebased = rebaseAttributes(original, edited, fresh)
+			if (rebased.overwrites) noteOther(id)
+			return rebased
+		}
+		const savedColorEdits: SavedColorEdits = {}
+		for (const [id, , change] of colors) {
+			const { original, edited, isDirty } = rebase(id, change.originalClasses, change.newClasses, freshManifest?.entries[id]?.colorClasses)
+			if (isDirty) savedColorEdits[id] = { originalClasses: original, newClasses: edited }
+		}
+		const savedAttributeEdits: SavedAttributeEdits = {}
+		for (const [id, , change] of attributes) {
+			const { original, edited, isDirty } = rebase(id, change.originalAttributes, change.newAttributes, freshManifest?.entries[id]?.attributes)
+			if (isDirty) savedAttributeEdits[id] = { originalAttributes: original, newAttributes: edited }
+		}
+		const savedBgImageEdits: SavedBackgroundImageEdits = {}
+		for (const [id, , change] of bgImages) {
+			const bg = freshManifest?.entries[id]?.backgroundImage
+			const classes = (image: string, size = '', position = '', repeat = '') => ({
+				image: { value: image },
+				size: { value: size },
+				position: { value: position },
+				repeat: { value: repeat },
+			})
+			const { original, edited, isDirty } = rebase(
+				id,
+				classes(change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat),
+				classes(change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat),
+				bg && classes(bg.bgImageClass, bg.bgSize, bg.bgPosition, bg.bgRepeat),
+			)
+			if (!isDirty) continue
+			savedBgImageEdits[id] = {
+				originalBgImageClass: original.image?.value ?? '',
+				newBgImageClass: edited.image?.value ?? '',
+				originalBgSize: original.size?.value ?? '',
+				newBgSize: edited.size?.value ?? '',
+				originalBgPosition: original.position?.value ?? '',
+				newBgPosition: edited.position?.value ?? '',
+				originalBgRepeat: original.repeat?.value ?? '',
+				newBgRepeat: edited.repeat?.value ?? '',
+			}
+		}
+
 		const next: EditSession = {
 			...session,
 			manifest: freshManifest ?? renumberManifest(session.manifest, matched),
 			signal: editModeAbortController!.signal,
 			savedEdits,
-			savedImageEdits: carry(signals.pendingImageChanges.value),
-			savedColorEdits: carry(signals.pendingColorChanges.value),
-			savedBgImageEdits: carry(signals.pendingBgImageChanges.value),
-			savedAttributeEdits: carry(signals.pendingAttributeChanges.value),
+			savedImageEdits,
+			savedColorEdits,
+			savedBgImageEdits,
+			savedAttributeEdits,
 			preEagerPaintDomState: rendered,
 			handedOver: new Set(),
 			page: [],
 			wired: new Map(),
+			guessed: freshManifest ? new Set() : new Set([...session.guessed, ...guessed].flatMap(id => matched.get(id)?.id ?? [])),
+			isManifestOld: !freshManifest,
 		}
-		const { text, image, color, bgImage, attribute } = signals.changeRegistry
-		for (const { mapSignal } of [text, image, color, bgImage, attribute]) mapSignal.value = new Map()
+		const kinds = signals.changeRegistry
+		for (const { mapSignal } of [kinds.text, kinds.image, kinds.color, kinds.bgImage, kinds.attribute]) mapSignal.value = new Map()
 		signals.setManifest(next.manifest)
 		wirePage(next)
 
-		// The new render may not let an edited text be edited any more (its source is gone).
-		for (const [id, base] of rendered) {
-			if (signals.getPendingChange(id) || next.handedOver.has(id)) continue
-			const el = elementById.get(id)
-			if (el) el.innerHTML = base.html
-			lost++
+		// The new render may not let an edited element be edited any more (its source is gone).
+		const dropUnwired = <C>(
+			carried: Carried<C>,
+			saved: Record<string, unknown>,
+			tracked: ReadonlyMap<string, unknown>,
+			showOriginal: (change: C) => void,
+		) => {
+			for (const [id, { el }, change] of carried) {
+				if (!saved[id] || tracked.has(id) || next.handedOver.has(id)) continue
+				showOriginal({ ...change, element: el })
+				lost++
+			}
 		}
+		dropUnwired(
+			texts.map(([id, element, change]) => [id, element, { ...change, originalHTML: rendered.get(id)?.html ?? change.originalHTML }]),
+			savedEdits,
+			signals.pendingChanges.value,
+			showOriginalText,
+		)
+		dropUnwired(images, savedImageEdits, signals.pendingImageChanges.value, showOriginalImage)
+		dropUnwired(colors, savedColorEdits, signals.pendingColorChanges.value, showOriginalColors)
+		dropUnwired(bgImages, savedBgImageEdits, signals.pendingBgImageChanges.value, showOriginalBgImage)
+		dropUnwired(attributes, savedAttributeEdits, signals.pendingAttributeChanges.value, showOriginalAttributes)
 		if (renumbered || baseChanged) clearHistory()
 		else moveHistory(id => matched.get(id)?.el)
 
@@ -489,6 +670,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 	saveUnsavedEditsToStorage()
 	if (lost > 0) signals.showToast(STRINGS.editor.editLostToUpdate, 'error')
+	else if (isOverOther) signals.showToast(STRINGS.editor.editedElsewhere, 'info')
 
 	restoreCaret(session, matched)
 	session.onStateChange?.()
@@ -656,6 +838,10 @@ interface EditSession {
 	page: PageElement[]
 	/** The elements set up for the session, with the ID each had. */
 	wired: Map<HTMLElement, string>
+	/** Elements found again after an update only by their place, until the new manifest says whether they are the same. */
+	guessed: Set<string>
+	/** Whether the page was updated and the manifest of that render has not loaded. */
+	isManifestOld: boolean
 }
 
 /** Make one CMS element editable the way its manifest entry allows, for the session. */
@@ -1168,86 +1354,59 @@ export function toggleShowOriginal(
 	onStateChange?.()
 }
 
+function showOriginalText({ element, originalHTML }: PendingChange): void {
+	element.innerHTML = originalHTML
+}
+
+function showOriginalImage({ element, originalSrc, originalAlt, originalSrcSet }: PendingImageChange): void {
+	element.src = originalSrc
+	element.alt = originalAlt
+	if (originalSrcSet) element.setAttribute('srcset', originalSrcSet)
+}
+
+function showOriginalColors({ element, originalClasses, newClasses }: PendingColorChange): void {
+	swapClasses(element, Object.values(newClasses).map(a => a.value), Object.values(originalClasses).map(a => a.value))
+	element.style.backgroundColor = ''
+	element.style.color = ''
+}
+
+function showOriginalAttributes({ element, originalAttributes }: PendingAttributeChange): void {
+	applyAttributesToElement(element, originalAttributes)
+}
+
+function showOriginalBgImage(change: PendingBackgroundImageChange): void {
+	const { element } = change
+	swapClasses(
+		element,
+		[change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat],
+		[change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat],
+	)
+	element.style.backgroundImage = ''
+	element.style.backgroundSize = ''
+	element.style.backgroundPosition = ''
+	element.style.backgroundRepeat = ''
+}
+
+/** Take the classes `from` off an element and put `to` on it. One in both stays as the element has it. */
+function swapClasses(element: HTMLElement, from: string[], to: string[]): void {
+	const classes = element.className.split(/\s+/).filter(c => c && (!from.includes(c) || to.includes(c)))
+	for (const c of to) if (c && !from.includes(c) && !classes.includes(c)) classes.push(c)
+	element.className = classes.join(' ')
+}
+
 /**
  * Discard all pending changes and restore original content.
  * Note: Confirmation is handled by the caller (e.g., toolbar).
  */
 export function discardAllChanges(onStateChange?: () => void): void {
 	signals.pendingChanges.value.forEach((change) => {
-		change.element.innerHTML = change.originalHTML
+		showOriginalText(change)
 		makeElementNonEditable(change.element)
 	})
-
-	// Restore original image sources
-	signals.pendingImageChanges.value.forEach((change) => {
-		change.element.src = change.originalSrc
-		change.element.alt = change.originalAlt
-		// Restore original srcset
-		if (change.originalSrcSet) {
-			change.element.setAttribute('srcset', change.originalSrcSet)
-		}
-	})
-
-	// Restore original color classes
-	signals.pendingColorChanges.value.forEach((change) => {
-		const { element, originalClasses, newClasses } = change
-		// Remove new color classes and add back original ones
-		const classes = element.className.split(/\s+/).filter(Boolean)
-		const newClassValues = new Set(Object.values(newClasses).map(a => a.value).filter(Boolean))
-		const originalClassValues = new Set(Object.values(originalClasses).map(a => a.value).filter(Boolean))
-
-		// Filter out new classes
-		const filtered = classes.filter(c => !newClassValues.has(c))
-		// Add back original classes
-		originalClassValues.forEach(c => {
-			if (!filtered.includes(c)) {
-				filtered.push(c)
-			}
-		})
-		element.className = filtered.join(' ')
-
-		// Clear inline color styles
-		element.style.backgroundColor = ''
-		element.style.color = ''
-	})
-
-	// Restore original attributes
-	signals.pendingAttributeChanges.value.forEach((change) => {
-		const { element, originalAttributes } = change
-		applyAttributesToElement(element, originalAttributes)
-	})
-
-	// Restore original background image classes
-	signals.pendingBgImageChanges.value.forEach((change) => {
-		const {
-			element,
-			originalBgImageClass,
-			newBgImageClass,
-			originalBgSize,
-			newBgSize,
-			originalBgPosition,
-			newBgPosition,
-			originalBgRepeat,
-			newBgRepeat,
-		} = change
-		const classes = element.className.split(/\s+/).filter(Boolean)
-		const newClassValues = new Set([newBgImageClass, newBgSize, newBgPosition, newBgRepeat].filter(Boolean))
-		const originalClassValues = [originalBgImageClass, originalBgSize, originalBgPosition, originalBgRepeat].filter(Boolean)
-
-		const filtered = classes.filter(c => !newClassValues.has(c))
-		for (const c of originalClassValues) {
-			if (!filtered.includes(c)) {
-				filtered.push(c)
-			}
-		}
-		element.className = filtered.join(' ')
-
-		// Clear inline bg style overrides
-		element.style.backgroundImage = ''
-		element.style.backgroundSize = ''
-		element.style.backgroundPosition = ''
-		element.style.backgroundRepeat = ''
-	})
+	signals.pendingImageChanges.value.forEach(showOriginalImage)
+	signals.pendingColorChanges.value.forEach(showOriginalColors)
+	signals.pendingAttributeChanges.value.forEach(showOriginalAttributes)
+	signals.pendingBgImageChanges.value.forEach(showOriginalBgImage)
 
 	cleanupHighlightSystem()
 	for (const entry of Object.values(signals.changeRegistry)) {
@@ -1291,6 +1450,11 @@ function isSameEdit(sent: unknown, now: unknown): boolean {
 	return JSON.stringify(sent) === JSON.stringify(now)
 }
 
+/** The values a save wrote, each with the place in the source known now: an update during the save can have moved it. */
+function savedAttributes(sent: Record<string, Attribute>, now: Record<string, Attribute>): Record<string, Attribute> {
+	return Object.fromEntries(Object.entries(sent).map(([name, attribute]) => [name, { ...attribute, ...now[name], value: attribute.value }]))
+}
+
 function saveUnsavedEditsToStorage(): void {
 	saveEditsToStorage(signals.pendingChanges.value)
 	saveImageEditsToStorage(signals.pendingImageChanges.value)
@@ -1306,16 +1470,22 @@ export async function saveAllChanges(
 	config: CmsConfig,
 	onStateChange?: () => void,
 ): Promise<{ success: boolean; updated: number; errors?: Array<{ cmsId: string; error: string }> }> {
+	// The old manifest names lines and texts the source no longer has. An update can come while another one loads.
+	if (editSession?.isManifestOld && !pageUpdate) loadUpdatedManifest(editSession)
 	if (pageUpdate) {
 		signals.isSaving.value = true
-		await pageUpdate
+		// oxlint-disable-next-line no-unmodified-loop-condition -- another update sets it while this one is awaited
+		while (pageUpdate) await pageUpdate
 		signals.isSaving.value = false
 	}
+	if (editSession?.isManifestOld) throw new Error(STRINGS.editor.manifestNotLoaded)
 	const save = saveDirtyChanges(config, onStateChange)
 	const settled = save.then(() => {}, () => {})
 	runningSave = settled
 	void settled.then(() => {
-		if (runningSave === settled) runningSave = null
+		if (runningSave !== settled) return
+		runningSave = null
+		sentEdits = null
 	})
 	return save
 }
@@ -1339,6 +1509,15 @@ async function saveDirtyChanges(
 	}
 
 	signals.isSaving.value = true
+	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
+	sentEdits = new Map(sent.map(id => [id, {
+		id,
+		content: {
+			html: dirtyChanges.find(([textId]) => textId === id)?.[1].currentHTML,
+			src: dirtyImageChanges.find(([imageId]) => imageId === id)?.[1].newSrc,
+			href: dirtyAttributeChanges.find(([linkId]) => linkId === id)?.[1].newAttributes.href?.value,
+		},
+	}]))
 	try {
 		const manifest = signals.manifest.value
 		console.log('[CMS] Manifest entries keys:', Object.keys(manifest.entries).slice(0, 10))
@@ -1549,11 +1728,15 @@ async function saveDirtyChanges(
 		const result = { updated: fieldResult.updated + batchResult.updated, ...(errors.length > 0 ? { errors } : {}) }
 
 		// Mark what was sent as saved. An edit made while the save ran was not sent, so it stays dirty, and
-		// so does a text or image the server refused: the next page update would replace it otherwise.
+		// so does a change the server refused: the next page update would replace it otherwise. The answer names
+		// elements, not kinds of change, so with one refused all of the element's stay; the next update tells
+		// which of them the page has. An update during the save can have given the elements other IDs.
 		const refused = new Set(errors.map(error => error.cmsId))
+		const savedAs = (sentId: string) => refused.has(sentId) ? undefined : sentEdits?.get(sentId)?.id
 		signals.batch(() => {
-			dirtyChanges.forEach(([cmsId, sent]) => {
-				if (refused.has(cmsId)) return
+			dirtyChanges.forEach(([sentId, sent]) => {
+				const cmsId = savedAs(sentId)
+				if (cmsId === undefined) return
 				signals.updatePendingChange(cmsId, (c) => {
 					const isSaved = isSameEdit(sent.newText, c.newText)
 					return {
@@ -1566,8 +1749,9 @@ async function saveDirtyChanges(
 				})
 			})
 
-			dirtyImageChanges.forEach(([cmsId, sent]) => {
-				if (refused.has(cmsId)) return
+			dirtyImageChanges.forEach(([sentId, sent]) => {
+				const cmsId = savedAs(sentId)
+				if (cmsId === undefined) return
 				signals.updatePendingImageChange(cmsId, (c) => ({
 					...c,
 					originalSrc: sent.newSrc,
@@ -1576,15 +1760,19 @@ async function saveDirtyChanges(
 				}))
 			})
 
-			dirtyColorChanges.forEach(([cmsId, sent]) => {
+			dirtyColorChanges.forEach(([sentId, sent]) => {
+				const cmsId = savedAs(sentId)
+				if (cmsId === undefined) return
 				signals.updatePendingColorChange(cmsId, (c) => ({
 					...c,
-					originalClasses: { ...sent.newClasses },
-					isDirty: !isSameEdit(sent.newClasses, c.newClasses),
+					originalClasses: savedAttributes(sent.newClasses, c.originalClasses),
+					isDirty: checkAttributesDirty(sent.newClasses, c.newClasses),
 				}))
 			})
 
-			dirtyBgImageChanges.forEach(([cmsId, sent]) => {
+			dirtyBgImageChanges.forEach(([sentId, sent]) => {
+				const cmsId = savedAs(sentId)
+				if (cmsId === undefined) return
 				signals.updatePendingBgImageChange(cmsId, (c) => ({
 					...c,
 					originalBgImageClass: sent.newBgImageClass,
@@ -1598,11 +1786,13 @@ async function saveDirtyChanges(
 				}))
 			})
 
-			dirtyAttributeChanges.forEach(([cmsId, sent]) => {
+			dirtyAttributeChanges.forEach(([sentId, sent]) => {
+				const cmsId = savedAs(sentId)
+				if (cmsId === undefined) return
 				signals.updatePendingAttributeChange(cmsId, (c) => ({
 					...c,
-					originalAttributes: { ...sent.newAttributes },
-					isDirty: !isSameEdit(sent.newAttributes, c.newAttributes),
+					originalAttributes: savedAttributes(sent.newAttributes, c.originalAttributes),
+					isDirty: checkAttributesDirty(sent.newAttributes, c.newAttributes),
 				}))
 			})
 
@@ -1913,18 +2103,7 @@ function setupColorTracking(
 		// Restore saved edit if present
 		if (savedEdit) {
 			// Apply saved color classes to the element
-			const classes = el.className.split(/\s+/).filter(Boolean)
-			const originalClassValues = new Set(Object.values(savedEdit.originalClasses).map(a => a.value).filter(Boolean))
-			const newClassValues = new Set(Object.values(savedEdit.newClasses).map(a => a.value).filter(Boolean))
-
-			// Remove original classes and add new ones
-			const filtered = classes.filter(c => !originalClassValues.has(c))
-			newClassValues.forEach(c => {
-				if (!filtered.includes(c)) {
-					filtered.push(c)
-				}
-			})
-			el.className = filtered.join(' ')
+			swapClasses(el, Object.values(savedEdit.originalClasses).map(a => a.value), Object.values(savedEdit.newClasses).map(a => a.value))
 
 			signals.setPendingColorChange(cmsId, {
 				element: el,
@@ -1969,19 +2148,11 @@ function setupBgImageTracking(
 	if (!signals.pendingBgImageChanges.value.has(cmsId)) {
 		if (savedEdit) {
 			// Restore saved bg image classes on the element
-			const classes = el.className.split(/\s+/).filter(Boolean)
-			const originals = [savedEdit.originalBgImageClass, savedEdit.originalBgSize, savedEdit.originalBgPosition, savedEdit.originalBgRepeat].filter(
-				Boolean,
+			swapClasses(
+				el,
+				[savedEdit.originalBgImageClass, savedEdit.originalBgSize, savedEdit.originalBgPosition, savedEdit.originalBgRepeat],
+				[savedEdit.newBgImageClass, savedEdit.newBgSize, savedEdit.newBgPosition, savedEdit.newBgRepeat],
 			)
-			const news = [savedEdit.newBgImageClass, savedEdit.newBgSize, savedEdit.newBgPosition, savedEdit.newBgRepeat].filter(Boolean)
-
-			const filtered = classes.filter(c => !originals.includes(c))
-			for (const c of news) {
-				if (!filtered.includes(c)) {
-					filtered.push(c)
-				}
-			}
-			el.className = filtered.join(' ')
 
 			signals.setPendingBgImageChange(cmsId, {
 				element: el,

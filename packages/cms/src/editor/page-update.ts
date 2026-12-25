@@ -1,3 +1,4 @@
+import type { Attribute } from '../types.ts'
 import { CSS } from './constants.ts'
 
 /**
@@ -7,42 +8,94 @@ import { CSS } from './constants.ts'
  * notice it and tell which element of the new render is which of the old one.
  */
 
-/** A CMS element of one render: `key` is its tag and content as the server rendered them. */
+/** A CMS element of one render. */
 export interface PageElement {
 	id: string
 	el: HTMLElement
+	/** Its tag and, when the page marks it with a field address, that field: one never becomes an element with another. */
+	kind: string
+	/** What the server rendered in it. */
+	content: { src: string; href: string; text: string }
+	/** Its kind and content. */
 	key: string
 }
 
-function contentKey(el: HTMLElement, html?: string): string {
-	const src = el.getAttribute('src')
-	let text = el.textContent
-	if (html !== undefined) {
-		const template = document.createElement('template')
-		template.innerHTML = html
-		text = template.content.textContent
-	}
-	return `${el.tagName}|${src ?? ''}|${(text ?? '').replace(/\s+/g, ' ').trim()}`
+/** What the server rendered in an element an edit is painted on, where it differs from what the element shows. */
+export interface RenderedState {
+	html?: string
+	src?: string
+	href?: string
 }
 
-/** The page's CMS elements in order, one per ID. `renderedHtml` gives the server's content of an element an edit is painted on. */
-export function listPageElements(renderedHtml: (el: HTMLElement, id: string) => string | undefined): PageElement[] {
+/** The text HTML renders, with whitespace collapsed. */
+export function textOfHtml(html: string): string {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	return collapse(template.content.textContent)
+}
+
+function collapse(text: string | null): string {
+	return (text ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** The field an element is marked with. An index in its path is left open: an item keeps its text, not its index, when the list changes. */
+function markedField(el: HTMLElement): string {
+	const address = el.getAttribute('data-nua-field') ?? ''
+	const hash = address.indexOf('#') + 1
+	return address.slice(0, hash) + address.slice(hash).split('.').map(part => /^\d+$/.test(part) ? '*' : part).join('.')
+}
+
+/** The page's CMS elements in order, one per ID. */
+export function listPageElements(rendered: (el: HTMLElement, id: string) => RenderedState): PageElement[] {
 	const byId = new Map<string, PageElement>()
 	for (const el of document.querySelectorAll<HTMLElement>(`[${CSS.ID_ATTRIBUTE}]`)) {
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
-		if (id && !byId.has(id)) byId.set(id, { id, el, key: contentKey(el, renderedHtml(el, id)) })
+		if (!id || byId.has(id)) continue
+		const kind = `${el.tagName}|${markedField(el)}`
+		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text: collapse(el.textContent) }
+		byId.set(id, withContent({ id, el, kind, content: shown, key: '' }, rendered(el, id)))
 	}
 	return [...byId.values()]
 }
 
+/** The element as it is when the server renders this in it. */
+function withContent(element: PageElement, { html, src, href }: RenderedState): PageElement {
+	const content = {
+		src: src ?? element.content.src,
+		href: href ?? element.content.href,
+		text: html === undefined ? element.content.text : textOfHtml(html),
+	}
+	return { ...element, content, key: [element.kind, content.src, content.href, content.text].join('|') }
+}
+
+/** The elements of the old render, those whose saved content the new render already shows with that content. */
+export function withSavedContent(before: PageElement[], after: PageElement[], savedContent: ReadonlyMap<string, RenderedState>): PageElement[] {
+	const count = (elements: PageElement[], key: string) => elements.filter(el => el.key === key).length
+	return before.map((old) => {
+		const content = savedContent.get(old.id)
+		if (!content) return old
+		const saved = withContent(old, content)
+		return count(after, saved.key) > count(before, saved.key) ? saved : old
+	})
+}
+
+export interface PageMatch {
+	/** The element of the new render each one of the old render became, by old ID. */
+	matched: Map<string, PageElement>
+	/** The old IDs matched by nothing but their place, so possibly another element. */
+	guessed: Set<string>
+}
+
 /**
- * Which element of the new render each one of the old render became, by old ID. An update changes one
- * place of a page as a rule, so what is the same from the start and from the end is matched first, which
- * keeps repeated texts apart. Between them an element is found by content nothing else there has, or by
- * its place when as many elements came out as went in. One found neither way is missing from the map.
+ * Match the elements of two renders. An update changes one place of a page as a rule, so what is the same
+ * from the start and from the end is matched first, which keeps repeated texts apart. Between them an
+ * element is found by content nothing else there has, by its field, or by its place when as many elements
+ * came out as went in. One found in no way is missing. Two elements that render the same in the same
+ * place cannot be told apart: the first one is taken.
  */
-export function matchPageElements(before: PageElement[], after: PageElement[]): Map<string, PageElement> {
+export function matchPageElements(before: PageElement[], after: PageElement[]): PageMatch {
 	const matched = new Map<string, PageElement>()
+	const guessed = new Set<string>()
 	let start = 0
 	while (start < before.length && start < after.length && before[start]!.key === after[start]!.key) {
 		matched.set(before[start]!.id, after[start]!)
@@ -57,19 +110,50 @@ export function matchPageElements(before: PageElement[], after: PageElement[]): 
 	const oldRest = before.slice(start, endBefore)
 	const newRest = after.slice(start, endAfter)
 	const taken = new Set<PageElement>()
-	for (const old of oldRest) {
-		const same = newRest.filter(el => el.key === old.key)
-		if (same.length !== 1 || oldRest.filter(el => el.key === old.key).length !== 1) continue
-		matched.set(old.id, same[0]!)
-		taken.add(same[0]!)
+	const matchUnique = (by: 'key' | 'kind', candidates: PageElement[]) => {
+		for (const old of candidates) {
+			const same = newRest.filter(el => el[by] === old[by])
+			if (matched.has(old.id) || same.length !== 1 || taken.has(same[0]!) || oldRest.filter(el => el[by] === old[by]).length !== 1) continue
+			matched.set(old.id, same[0]!)
+			taken.add(same[0]!)
+		}
 	}
+	matchUnique('key', oldRest)
+	const isMarked = (el: PageElement) => !el.kind.endsWith('|')
+	matchUnique('kind', oldRest.filter(el => isMarked(el) && !el.kind.includes('*')))
 	if (oldRest.length === newRest.length) {
 		oldRest.forEach((old, i) => {
 			const next = newRest[i]!
-			if (!matched.has(old.id) && !taken.has(next) && next.el.tagName === old.key.slice(0, old.key.indexOf('|'))) matched.set(old.id, next)
+			if (matched.has(old.id) || taken.has(next) || next.kind !== old.kind) return
+			matched.set(old.id, next)
+			if (!isMarked(old)) guessed.add(old.id)
 		})
 	}
-	return matched
+	return { matched, guessed }
+}
+
+/**
+ * Put an edit of an element's attributes or classes on what the new render has: the values the user did
+ * not change, and where each is written in the source, are the new ones. `overwrites` is true when a
+ * value the user did change was changed to something else in the page too.
+ */
+export function rebaseAttributes(
+	original: Record<string, Attribute>,
+	edited: Record<string, Attribute>,
+	fresh: Record<string, Attribute>,
+): { original: Record<string, Attribute>; edited: Record<string, Attribute>; isDirty: boolean; overwrites: boolean } {
+	const copy = () => Object.fromEntries(Object.entries(fresh).map(([name, attribute]) => [name, { ...attribute }]))
+	const rebased = { original: copy(), edited: copy(), isDirty: false, overwrites: false }
+	for (const name of new Set([...Object.keys(original), ...Object.keys(edited)])) {
+		const value = edited[name]?.value
+		if (value === original[name]?.value) continue
+		if (value === undefined) delete rebased.edited[name]
+		else rebased.edited[name] = { ...fresh[name], value }
+		if (value === fresh[name]?.value) continue
+		rebased.isDirty = true
+		if (fresh[name]?.value !== original[name]?.value) rebased.overwrites = true
+	}
+	return rebased
 }
 
 /** Edited content with the IDs of the CMS elements nested in it replaced by those of the new render. */

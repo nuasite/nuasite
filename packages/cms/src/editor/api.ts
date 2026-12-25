@@ -45,7 +45,7 @@ export function getPageManifestUrl(pathname: string): string {
  * 1. Per-page manifest (/{page}.json) - contains entries, components for this page
  * 2. Global manifest (/cms-manifest.json) - contains componentDefinitions, availableColors
  */
-export async function fetchManifest(locateEntryId?: string): Promise<CmsManifest> {
+export async function fetchManifest(locateEntryId?: string, requirePage = false): Promise<CmsManifest> {
 	const pathname = window.location.pathname
 	const pageManifestUrl = getPageManifestUrl(pathname)
 	const globalManifestUrl = '/cms-manifest.json'
@@ -70,6 +70,7 @@ export async function fetchManifest(locateEntryId?: string): Promise<CmsManifest
 	if (!pageManifest && !globalManifest) {
 		throw new Error('Failed to load manifest from all sources')
 	}
+	if (requirePage && !pageManifest) throw new Error('Failed to load the manifest of the page')
 
 	// Get text styles from global manifest
 	const availableTextStyles = globalManifest?.availableTextStyles ?? pageManifest?.availableTextStyles
@@ -101,6 +102,11 @@ export async function fetchManifest(locateEntryId?: string): Promise<CmsManifest
 		// MDX component allowlist from global manifest
 		mdxComponents: globalManifest?.mdxComponents,
 	} as CmsManifest
+}
+
+/** Like `fetchManifest`, for a page being edited: without the page's own manifest it fails instead of listing no entries. */
+export async function fetchPageManifest(locateEntryId?: string): Promise<CmsManifest> {
+	return fetchManifest(locateEntryId, true)
 }
 
 export async function saveBatchChanges(
