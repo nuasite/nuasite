@@ -560,7 +560,9 @@ export interface CmsConfig {
  * Which elements of a page the inline editor offers.
  * - `'auto'`: every text and image it can trace back to a source, found by matching (the default).
  * - `'mixed'`: the same, and elements marked with `data-nua-field` are edited through their field address.
- * - `'explicit'`: only elements marked with `data-nua-field` (and components) are editable.
+ * - `'explicit'`: only elements marked with `data-nua-field` or `data-nua-prop` (and components) are editable.
+ *
+ * An element marked with `data-nua-prop` is edited through its component's prop in each of them.
  */
 export type EditingMode = 'auto' | 'mixed' | 'explicit'
 
@@ -862,6 +864,16 @@ export interface AvailableTextStyles {
 	fontStyle: TextStyleValue[]
 }
 
+/**
+ * Why an element marked as showing a prop of its component cannot be edited in place:
+ * - `expression`: the component is given a value the code works out, or one from the data of a loop
+ * - `spread`: the prop can come in with a spread (`{...props}`)
+ * - `default`: the prop is not given, so the component shows a default of its own
+ * - `other-text`: the element shows something else than the value as it is given
+ * - `place`: it is not certain which tag of the component rendered it
+ */
+export type PropLock = 'expression' | 'spread' | 'default' | 'other-text' | 'place'
+
 export interface ManifestEntry {
 	id: string
 	tag: string
@@ -890,6 +902,15 @@ export interface ManifestEntry {
 	fieldPath?: string
 	/** The element's full field address, `<collection>/<id>#<path>`, as rendered in `data-nua-field`. */
 	fieldAddress?: string
+	/**
+	 * For an element a component marks with `data-nua-prop`: that value, `<component file>#<prop>`. `text` is the
+	 * element's own text without its child elements, `sourceSnippet` the opening tag that uses the component.
+	 */
+	propAddress?: string
+	/** ID of the instance the marked element belongs to, when one on the page is known. */
+	propOwnerId?: string
+	/** Why the prop cannot be edited here; the entry then has no source. */
+	propLock?: PropLock
 	/** Path to the markdown content file (e.g., 'src/content/blog/my-post.md') */
 	contentPath?: string
 
@@ -1057,3 +1078,4 @@ export {
 	type LocalizedData,
 	parseFieldAddress,
 } from './field-refs.ts'
+export { isPropRef, parsePropAddress, type PropRef, type PropRefs, propsOf } from './prop-refs.ts'

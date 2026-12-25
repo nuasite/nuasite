@@ -1,9 +1,9 @@
-import type { FieldRef } from '@nuasite/cms-types'
+import type { FieldRef, PropRef } from '@nuasite/cms-types'
 
 /** Props for `Text`: the field to show, the tag to show it in, and that tag's own attributes. */
 export type TextProps = astroHTML.JSX.HTMLAttributes & {
-	/** The field, from `fieldsOf(entry)`: `f.title`. */
-	field: FieldRef
+	/** The field, from `fieldsOf(entry)`: `f.title`. Or a prop of the component this is used in, from `propsOf(Astro)`. */
+	field: FieldRef | PropRef
 	/** Tag to render, `span` by default. */
 	as?: string
 }
