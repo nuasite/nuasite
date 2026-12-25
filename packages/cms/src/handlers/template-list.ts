@@ -80,15 +80,34 @@ export function locateTemplateList(
 ): LocatedTemplateList | null {
 	const from = lineStart(content, line)
 	if (from < 0) return null
-	const rendered = renderedItems.map(itemKey)
-	for (const element of findElements(content, from, lineEnd(content, from), tag)) {
+	return listsRendering(content, from, lineEnd(content, from), tag, renderedItems, isInline)[0] ?? null
+}
+
+/** Every plain list in the markup of `content` that renders exactly `renderedItems`, for a page that does not say where its elements come from. */
+export function findTemplateLists(content: string, tag: string, renderedItems: string[], isInline: IsInlineFormatting): LocatedTemplateList[] {
+	const markup = content.match(/^\s*---[\s\S]*?\n---/)?.[0].length ?? 0
+	return listsRendering(content, markup, content.length, tag, renderedItems, isInline)
+}
+
+function listsRendering(
+	content: string,
+	from: number,
+	to: number,
+	tag: string,
+	renderedItems: string[],
+	isInline: IsInlineFormatting,
+): LocatedTemplateList[] {
+	const rendered = templateListKey(renderedItems)
+	return findElements(content, from, to, tag).flatMap((element) => {
 		const source = content.slice(element.start, element.end)
 		const items = parseTemplateList(source, isInline)?.items
-		if (items?.length === rendered.length && items.every((item, i) => itemKey(item.inner) === rendered[i])) {
-			return { line: lineOf(content, element.start), source }
-		}
-	}
-	return null
+		return items && templateListKey(items.map(item => item.inner)) === rendered ? [{ line: lineOf(content, element.start), source }] : []
+	})
+}
+
+/** What a list says, item by item (see `itemKey`): equal for lists that read and look the same. */
+export function templateListKey(itemHtml: string[]): string {
+	return itemHtml.map(itemKey).join('\u0004')
 }
 
 /** The text of each item, one per line. */

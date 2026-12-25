@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import type { ChangePayload } from '../../src/editor/types'
 import { applyChanges } from '../../src/handlers/source-writer'
 import { processHtml, type ProcessHtmlOptions } from '../../src/html-processor'
@@ -73,6 +73,31 @@ withTempDir('A list its template spells out', getCtx => {
 		const { entries } = await render(getCtx(), template, rendered, 1)
 		expect(listOf(entries)).toBeUndefined()
 		expect(Object.values(entries).some(entry => entry.tag !== 'ul')).toBe(true)
+	})
+
+	describe('on a server that does not say where elements come from', () => {
+		const COMPONENT = 'src/components/Tools.astro'
+		const process = (html: string) =>
+			processHtml(html, '/', createOptions({ generateManifest: true, plainLists: true, pageFiles: [FILE] }), sharedGenerator.getNextId)
+
+		test('is found by what it says, in the page or in a component it imports', async () => {
+			await getCtx().writeFile(FILE, TEMPLATE)
+			expect(listOf((await process(RENDERED)).entries)).toMatchObject({ sourcePath: FILE, sourceLine: 5 })
+
+			await getCtx().writeFile(COMPONENT, `---\nconst sample = '<ul><li>Rake</li></ul>'\n---\n<ul>\n\t<li>Rake</li>\n</ul>\n`)
+			await getCtx().writeFile('src/pages/other.astro', `---\nimport Tools from '../components/Tools.astro'\n---\n<Tools />\n`)
+			const options = createOptions({ generateManifest: true, plainLists: true, pageFiles: ['src/pages/other.astro'] })
+			const { entries } = await processHtml('<ul><li>Rake</li></ul>', '/other', options, sharedGenerator.getNextId)
+			expect(listOf(entries)).toMatchObject({ sourcePath: COMPONENT, sourceLine: 4 })
+		})
+
+		test('keeps its items as separate elements when two lists say the same', async () => {
+			await getCtx().writeFile(FILE, `${TEMPLATE}${TEMPLATE.slice(TEMPLATE.indexOf('<ul'))}`)
+			expect(listOf((await process(RENDERED)).entries)).toBeUndefined()
+			await getCtx().writeFile(FILE, TEMPLATE)
+			expect(listOf((await process(RENDERED + RENDERED)).entries)).toBeUndefined()
+			expect(listOf((await process('<ul><li>Not in the template</li></ul>')).entries)).toBeUndefined()
+		})
 	})
 
 	test('stays as it was where matching is off or the caller does not ask for lists', async () => {

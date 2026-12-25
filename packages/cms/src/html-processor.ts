@@ -3,9 +3,11 @@ import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
-import { locateTemplateList, templateListText } from './handlers/template-list.ts'
+import { findTemplateLists, locateTemplateList, templateListKey, templateListText } from './handlers/template-list.ts'
 import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
+import { projectRelativeSource } from './source-finder/source-files.ts'
+import { pageTemplates } from './source-finder/source-lookup.ts'
 
 import { extractBackgroundImageClasses, extractColorClasses, extractTextStyleClasses } from './tailwind-colors.ts'
 import type {
@@ -266,11 +268,20 @@ export function isInlineFormatting(tag: string, className: string): boolean {
 	return INLINE_STYLE_TAGS.some(inline => inline === tag)
 }
 
-/** A list the page shows, when its template spells it out as a plain one (see `handlers/template-list.ts`). */
-async function findTemplateList(node: HTMLNode, attributeName: string, readSource: (file: string) => Promise<string | null>) {
-	const { 'data-astro-source-file': file, 'data-astro-source-loc': loc, 'data-astro-source-line': sourceLine } = node.attributes
+/**
+ * A list the page shows, when its template spells it out as a plain one (see `handlers/template-list.ts`).
+ * `templates` are the files to look for it in when the server does not annotate where elements come from,
+ * `null` when it does. There the list is taken only if the page shows it once and one template has it once.
+ */
+async function findTemplateList(
+	node: HTMLNode,
+	attributeName: string,
+	readSource: (file: string) => Promise<string | null>,
+	templates: (() => Promise<string[]>) | null,
+) {
+	const { 'data-astro-source-file': annotatedFile, 'data-astro-source-loc': loc, 'data-astro-source-line': sourceLine } = node.attributes
 	const line = parseInt((loc || sourceLine || '').split(':')[0]!, 10)
-	if (!file?.endsWith('.astro') || Number.isNaN(line)) return null
+	if (!templates && (!annotatedFile?.endsWith('.astro') || Number.isNaN(line))) return null
 
 	const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
 	if (items.length === 0 || items.some(item => item.tagName.toLowerCase() !== 'li')) return null
@@ -279,11 +290,28 @@ async function findTemplateList(node: HTMLNode, attributeName: string, readSourc
 	// Something else already claims a part of it (an image, a component, a field address).
 	if ([node, ...node.querySelectorAll('*')].some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
 
-	const content = await readSource(file)
-	if (content === null) return null
+	const tag = node.tagName.toLowerCase()
 	const itemHtml = items.map(item => item.innerHTML)
-	const located = locateTemplateList(content, line, node.tagName.toLowerCase(), itemHtml, isInlineFormatting)
-	return located && { ...located, file, text: templateListText(itemHtml) }
+	const text = templateListText(itemHtml)
+	if (!templates) {
+		const content = await readSource(annotatedFile!)
+		const located = content === null ? null : locateTemplateList(content, line, tag, itemHtml, isInlineFormatting)
+		return located && { ...located, file: annotatedFile!, text }
+	}
+
+	let page: HTMLNode = node
+	while (page.parentNode) page = page.parentNode as HTMLNode
+	const key = templateListKey(itemHtml)
+	const alike = page.querySelectorAll(tag).filter(list =>
+		templateListKey(list.childNodes.flatMap(child => child.nodeType === 1 ? [(child as HTMLNode).innerHTML] : [])) === key
+	)
+	if (alike.length !== 1) return null
+	const found = await Promise.all((await templates()).map(async (file) => {
+		const content = await readSource(file)
+		return content === null ? [] : findTemplateLists(content, tag, itemHtml, isInlineFormatting).map(list => ({ ...list, file, text }))
+	}))
+	const [list, ...others] = found.flat()
+	return list && others.length === 0 ? list : null
 }
 
 /**
@@ -854,9 +882,14 @@ export async function processHtml(
 			if (!source) sources.set(file, source = projectFiles().readFile(resolveSourcePath(file)).catch(() => null))
 			return source
 		}
+		let reachable: Promise<string[]> | undefined
+		const templates = () => {
+			reachable ??= pageTemplates(pageFiles ?? []).then(files => files.map(projectRelativeSource))
+			return reachable
+		}
 		for (const node of root.querySelectorAll('ul, ol')) {
 			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node) || isInsideMarkdownWrapper(node)) continue
-			const list = await findTemplateList(node, attributeName, readSource)
+			const list = await findTemplateList(node, attributeName, readSource, renderedFiles.size === 0 ? templates : null)
 			if (!list) continue
 			const id = getNextId()
 			node.setAttribute(attributeName, id)
