@@ -1,9 +1,12 @@
+import { parse } from '@astrojs/compiler'
+import { createEditorHost } from '@nuasite/cms/editor-host'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 // Importing the editor starts it, as on a page: the widget renders into the document.
 import '../../../src/editor/index'
 import {
+	blockEditorState,
 	closeRedirectsManager,
 	closeSeoEditor,
 	createPageState,
@@ -22,7 +25,9 @@ import {
 	settings,
 	toasts,
 } from '../../../src/editor/signals'
+import { nodeCompileAstro } from '../../../src/project/default-node.ts'
 import type { CmsEditorState, CmsManifest, CmsPostMessage } from '../../../src/types'
+import { createMemoryFileSystem } from '../../utils/memory-fs'
 
 // What the host reads as the user's selection: `cms-element-selected` for the element picked with
 // Select Element, `cms-element-deselected` once it is let go. Hovering is not a selection.
@@ -117,6 +122,12 @@ const hover = async (el: HTMLElement) => {
 		document.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 10, bubbles: true }))
 	})
 }
+
+/** Let the widget work until `done`, for at most two seconds; what is expected is checked after it. */
+const waitFor = (done: () => boolean) =>
+	act(async () => {
+		for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(10)
+	})
 
 // The widget started before this file framed it, so it has no host until one speaks from a listed origin.
 const toolbar = () => document.getElementById('cms-app-host')?.shadowRoot?.querySelector('.fixed.bottom-4')
@@ -483,6 +494,64 @@ test("a host's save waits while a page operation from its forms writes files", a
 		expect(pageReplies).toEqual([true])
 	} finally {
 		release()
+		globalThis.fetch = originalFetch
+	}
+})
+
+test('a text that is an outermost element of its component is edited under a host and saved into its template', async () => {
+	const template = '<h2>How it works</h2>\n<p>First we look at the garden.</p>\n<p>Then we draw.</p>\n'
+	const page = "---\nimport Steps from '../components/Steps.astro'\n---\n<main>\n\t<Steps />\n</main>\n"
+	const fs = createMemoryFileSystem({ 'src/components/Steps.astro': template, 'src/pages/index.astro': page })
+	const host = await createEditorHost({ root: '/project', fs, parseAstro: parse, compileAstro: nodeCompileAstro })
+	const at = (file: string, loc: string) => `data-astro-source-file="/project/src/${file}" data-astro-source-loc="${loc}"`
+	const steps = (loc: string) => at('components/Steps.astro', loc)
+	const marked = await host.processPage(
+		'/',
+		`<html><head></head><body><main ${at('pages/index.astro', '4:1')}><h2 ${steps('1:1')}>How it works</h2><p ${
+			steps('2:1')
+		}>First we look at the garden.</p><p ${steps('3:1')}>Then we draw.</p></main></body></html>`,
+	)
+	const originalFetch = globalThis.fetch
+	const answer = async (input: RequestInfo | URL, init?: RequestInit) =>
+		await host.fetch(new Request(new URL(String(input), 'http://localhost'), init)) ?? new Response('Not found', { status: 404 })
+	globalThis.fetch = Object.assign(answer, { preconnect: () => {} })
+	saveReplies = []
+	setPageUrl('http://localhost/')
+	try {
+		document.querySelectorAll('[data-cms-id]').forEach(el => el.remove())
+		document.body.insertAdjacentHTML('beforeend', marked.slice(marked.indexOf('<main'), marked.indexOf('</main>') + 7))
+		// An earlier test left the widget on another page.
+		await act(() => {
+			isSelectMode.value = false
+			document.dispatchEvent(new Event('astro:after-swap'))
+		})
+		await sendFromHost({ type: 'cms-set-features', features: { toolbar: false, openEntriesInParent: true } })
+		await sendFromHost({ type: 'cms-set-editing', editing: true })
+		const text = document.querySelector<HTMLElement>('main p')!
+		await waitFor(() => text.contentEditable === 'true')
+		expect(text.contentEditable).toBe('true')
+		expect(lastState?.isEditing).toBe(true)
+
+		await hover(text)
+		await act(() => {
+			text.dispatchEvent(new MouseEvent('click', { clientX: 10, clientY: 10, detail: 1, bubbles: true, cancelable: true }))
+		})
+		expect(blockEditorState.value.isOpen).toBe(false)
+
+		await act(() => {
+			text.textContent = 'First we visit you.'
+			text.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		expect(lastState?.hasChanges).toBe(true)
+		await sendFromHost({ type: 'cms-save' })
+		await waitFor(() => saveReplies.length > 0)
+		expect(saveReplies).toEqual([true])
+		expect(await fs.readFile('src/components/Steps.astro')).toBe(template.replace('First we look at the garden.', 'First we visit you.'))
+		expect(await fs.readFile('src/pages/index.astro')).toBe(page)
+	} finally {
+		await sendFromHost({ type: 'cms-set-editing', editing: false })
+		await sendFromHost({ type: 'cms-set-features', features: { toolbar: true, openEntriesInParent: false } })
+		document.querySelector('main')?.remove()
 		globalThis.fetch = originalFetch
 	}
 })

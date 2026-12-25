@@ -1,17 +1,10 @@
 import { parse as parseBabel } from '@babel/parser'
-import { getProjectRoot } from '../config.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { projectFiles } from '../project/context.ts'
-import type { CmsManifest, ComponentInstance } from '../types.ts'
+import type { CmsManifest } from '../types.ts'
 import { acquireFileLock, escapeRegex, normalizePagePath, resolveAndValidatePath } from '../utils.ts'
-import {
-	findComponentInvocationFile,
-	findComponentInvocationLine,
-	findFrontmatterEnd,
-	getComponentOccurrenceIndex,
-	getIndentation,
-	normalizeFilePath,
-} from './component-ops.ts'
+import { findFrontmatterEnd, getIndentation, uncertainPlace } from './component-ops.ts'
+import { placeComponent, type SeenComponent } from './component-placement.ts'
 
 /**
  * Parse an inline array component name like `__array:varName` or `__array:varName#1`.
@@ -47,7 +40,7 @@ export function buildMapPattern(varName?: string): string {
 	return `\\{${prefix}${name}\\??\\.map\\s*\\(`
 }
 
-export interface AddArrayItemRequest {
+export interface AddArrayItemRequest extends SeenComponent {
 	referenceComponentId: string
 	position: 'before' | 'after'
 	props: Record<string, unknown>
@@ -61,7 +54,7 @@ export interface AddArrayItemResponse {
 	error?: string
 }
 
-export interface RemoveArrayItemRequest {
+export interface RemoveArrayItemRequest extends SeenComponent {
 	componentId: string
 	meta?: { source: string; url: string }
 }
@@ -97,7 +90,7 @@ export function detectArrayPattern(
 	return null
 }
 
-interface ArrayElementBounds {
+export interface ArrayElementBounds {
 	startLine: number
 	endLine: number
 }
@@ -278,153 +271,38 @@ function extractAstValue(node: any, source: string): any {
 }
 
 /**
- * Resolve the file, lines, invocation index, and array info for a component.
+ * The items of the array `name` that the frontmatter of `content` spells out, when the array the page
+ * maps is that very list: nothing spread into it, no gap, nothing else in the frontmatter changing it.
+ * Items are added and removed as whole lines, so none may share a line with another or with a bracket.
  */
-async function resolveArrayContext(
-	component: ComponentInstance,
-	manifest: CmsManifest,
-	pageUrl: string,
-) {
-	const projectRoot = getProjectRoot()
-
-	// Inline array components (__array:varName or __array:varName#N) — find .map() line directly
-	const parsed = parseInlineArrayName(component.componentName)
-	if (parsed) {
-		const { arrayVarName, mapOccurrence } = parsed
-		const filePath = normalizeFilePath(component.invocationSourcePath ?? component.sourcePath)
-		const fullPath = resolveAndValidatePath(filePath)
-		const content = await projectFiles().readFile(fullPath)
-		const lines = content.split('\n')
-
-		// Find the Nth .map() line by searching the template section
-		const fmEnd = findFrontmatterEnd(lines)
-		if (fmEnd === 0) return null
-
-		let mapLineIndex = -1
-		let occurrencesSeen = 0
-		const mapPattern = new RegExp(buildMapPattern(arrayVarName))
-		for (let i = fmEnd; i < lines.length; i++) {
-			if (mapPattern.test(lines[i]!)) {
-				if (occurrencesSeen === mapOccurrence) {
-					mapLineIndex = i
-					break
-				}
-				occurrencesSeen++
-			}
-		}
-		if (mapLineIndex < 0) return null
-
-		const frontmatterStartLine = 1
-		const frontmatterContent = lines.slice(1, fmEnd - 1).join('\n')
-
-		const elementBounds = findArrayDeclaration(
-			frontmatterContent,
-			frontmatterStartLine,
-			arrayVarName,
-		)
-		if (!elementBounds || elementBounds.length === 0) return null
-
-		// Get array index from same-source components (sorted by invocationIndex for reliable ordering)
-		const sameSourceComponents = Object.values(manifest.components)
-			.filter(c =>
-				c.componentName === component.componentName
-				&& c.invocationSourcePath === component.invocationSourcePath
-			)
-			.sort((a, b) => (a.invocationIndex ?? 0) - (b.invocationIndex ?? 0))
-		const arrayIndex = sameSourceComponents.findIndex(c => c.id === component.id)
-		if (arrayIndex < 0 || arrayIndex >= elementBounds.length) return null
-
-		return {
-			filePath,
-			fullPath,
-			lines,
-			content,
-			elementBounds,
-			arrayIndex,
-			frontmatterContent,
-			frontmatterStartLine,
-			arrayVarName,
-		}
-	}
-
-	const invocation = await findComponentInvocationFile(
-		projectRoot,
-		pageUrl,
-		manifest,
-		component,
-	)
-
-	const filePath = invocation?.filePath
-		?? normalizeFilePath(component.invocationSourcePath ?? component.sourcePath)
-
-	const fullPath = resolveAndValidatePath(filePath)
-	const content = await projectFiles().readFile(fullPath)
+export function findPlainArray(content: string, name: string): ArrayElementBounds[] | null {
 	const lines = content.split('\n')
-
-	let refLineIndex: number
-	if (invocation) {
-		refLineIndex = invocation.lineIndex
-	} else {
-		const occurrenceIndex = getComponentOccurrenceIndex(manifest, component)
-		refLineIndex = findComponentInvocationLine(lines, component.componentName, occurrenceIndex)
-	}
-
-	if (refLineIndex < 0 || refLineIndex >= lines.length) {
-		return null
-	}
-
-	const pattern = detectArrayPattern(lines, refLineIndex)
-	if (!pattern) {
-		return null
-	}
-
-	// Extract frontmatter content
-	const fmEnd = findFrontmatterEnd(lines)
-	if (fmEnd === 0) return null // No frontmatter
-
-	// frontmatterStartLine is the line after the opening ---
-	const frontmatterStartLine = 1 // Line 0 is `---`, line 1 is first content line
-	const frontmatterContent = lines.slice(1, fmEnd - 1).join('\n')
-
-	const elementBounds = findArrayDeclaration(
-		frontmatterContent,
-		frontmatterStartLine,
-		pattern.arrayVarName,
+	const end = findFrontmatterEnd(lines)
+	if (end === 0) return null
+	const frontmatter = lines.slice(1, end - 1).join('\n')
+	const word = `(?<![\\w$.])${escapeRegex(name)}`
+	const isChanged = new RegExp(
+		`${word}\\s*(?:\\??\\.\\s*(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin|length\\s*=[^=])\\b|=[^=>]|\\[[^\\]]*\\]\\s*=[^=])`,
 	)
+	const declaration = new RegExp(`\\b(?:const|let|var)\\s+${escapeRegex(name)}\\b[^=]*=`)
+	if (isChanged.test(frontmatter.replace(declaration, ''))) return null
 
-	if (!elementBounds || elementBounds.length === 0) {
+	let array
+	try {
+		const ast = parseBabel(frontmatter, { sourceType: 'module', plugins: ['typescript'], errorRecovery: true })
+		array = ast.program.body.map(node => findArrayExpression(node, name)).find(Boolean)
+	} catch {
 		return null
 	}
-
-	// Determine which array element this component corresponds to.
-	// The invocationIndex tells us the Nth occurrence of this component in the template,
-	// which maps directly to the Nth array element.
-	const occurrenceIndex = getComponentOccurrenceIndex(manifest, component)
-	// Count only components with the same name AND same invocationSourcePath to get array index
-	// Sort by invocationIndex for reliable ordering (don't rely on Object.values insertion order)
-	const sameSourceComponents = Object.values(manifest.components)
-		.filter(c =>
-			c.componentName === component.componentName
-			&& c.invocationSourcePath === component.invocationSourcePath
-		)
-		.sort((a, b) => (a.invocationIndex ?? 0) - (b.invocationIndex ?? 0))
-	const arrayIndex = sameSourceComponents.findIndex(c => c.id === component.id)
-
-	if (arrayIndex < 0 || arrayIndex >= elementBounds.length) {
-		return null
+	if (!array || array.elements.length === 0 || array.elements.some((el: any) => !el || el.type === 'SpreadElement')) return null
+	const items = extractElementBounds(array.elements, 1)
+	// The line of `[` before the first item, and of `]` after the last (Babel's lines are 1-based, the frontmatter starts on the second line).
+	let before = array.loc.start.line
+	for (const item of items) {
+		if (item.startLine <= before) return null
+		before = item.endLine
 	}
-
-	return {
-		filePath,
-		fullPath,
-		lines,
-		content,
-		elementBounds,
-		arrayIndex,
-		frontmatterContent,
-		frontmatterStartLine,
-		arrayVarName: pattern.arrayVarName,
-	}
+	return array.loc.end.line > before ? items : null
 }
 
 export async function handleRemoveArrayItem(
@@ -455,41 +333,21 @@ export async function handleRemoveArrayItem(
 	}
 
 	try {
-		const ctx = await resolveArrayContext(component, manifest, meta.url)
-		if (!ctx) {
-			return { success: false, error: 'Could not detect array pattern for this component' }
-		}
+		const place = await placeComponent(manifest.components, componentId, pagePath, request)
+		if (place?.kind !== 'array-item') return { success: false, error: uncertainPlace(component) }
 
-		const { fullPath, arrayIndex } = ctx
+		const arrayIndex = place.index
+		const fullPath = resolveAndValidatePath(place.file)
 
 		const release = await acquireFileLock(fullPath)
 		try {
-			// Re-read the file and recompute bounds to avoid stale data
 			const freshContent = await projectFiles().readFile(fullPath)
+			if (freshContent !== place.content) return { success: false, error: uncertainPlace(component) }
 			const freshLines = freshContent.split('\n')
 
-			const freshFmEnd = findFrontmatterEnd(freshLines)
-			if (freshFmEnd === 0) {
-				return { success: false, error: 'Could not find frontmatter in source file' }
-			}
-			const freshFmContent = freshLines.slice(1, freshFmEnd - 1).join('\n')
-			const freshBounds = findArrayDeclaration(freshFmContent, 1, ctx.arrayVarName)
-			if (!freshBounds || arrayIndex >= freshBounds.length) {
-				return { success: false, error: 'Array declaration not found or index out of bounds after re-read' }
-			}
-
-			const bounds = freshBounds[arrayIndex]!
+			const bounds = place.items[arrayIndex]!
 			const removeStart = bounds.startLine
 			let removeEnd = bounds.endLine
-
-			// Clean up trailing comma on the line after the element, or leading comma
-			// Check if there's a trailing comma after the element's end line
-			const afterEndLine = freshLines[removeEnd]
-			if (afterEndLine !== undefined) {
-				// If the element's end line has a trailing comma, it'll be removed with the element
-				// But we also need to handle the case where the PREVIOUS element's trailing comma
-				// now becomes the last element (remove its trailing comma)
-			}
 
 			// Check line after removeEnd for a blank separator line (only between elements, not at start)
 			if (removeStart > 0 && removeEnd + 1 < freshLines.length && freshLines[removeEnd + 1]!.trim() === '') {
@@ -514,7 +372,7 @@ export async function handleRemoveArrayItem(
 			return {
 				success: true,
 				message: `Successfully removed array item (${component.componentName} at index ${arrayIndex})`,
-				sourceFile: ctx.filePath,
+				sourceFile: place.file,
 			}
 		} finally {
 			release()
@@ -553,28 +411,18 @@ export async function handleAddArrayItem(
 	}
 
 	try {
-		const ctx = await resolveArrayContext(referenceComponent, manifest, meta.url)
-		if (!ctx) {
-			return { success: false, error: 'Could not detect array pattern for this component' }
-		}
+		const place = await placeComponent(manifest.components, referenceComponentId, pagePath, request)
+		if (place?.kind !== 'array-item') return { success: false, error: uncertainPlace(referenceComponent) }
 
-		const { fullPath, arrayIndex } = ctx
+		const arrayIndex = place.index
+		const fullPath = resolveAndValidatePath(place.file)
 
 		const release = await acquireFileLock(fullPath)
 		try {
-			// Re-read the file and recompute bounds to avoid stale data
 			const freshContent = await projectFiles().readFile(fullPath)
+			if (freshContent !== place.content) return { success: false, error: uncertainPlace(referenceComponent) }
 			const freshLines = freshContent.split('\n')
-
-			const freshFmEnd = findFrontmatterEnd(freshLines)
-			if (freshFmEnd === 0) {
-				return { success: false, error: 'Could not find frontmatter in source file' }
-			}
-			const freshFmContent = freshLines.slice(1, freshFmEnd - 1).join('\n')
-			const freshBounds = findArrayDeclaration(freshFmContent, 1, ctx.arrayVarName)
-			if (!freshBounds || arrayIndex >= freshBounds.length) {
-				return { success: false, error: 'Array declaration not found or index out of bounds after re-read' }
-			}
+			const freshBounds = place.items
 
 			const refBounds = freshBounds[arrayIndex]!
 
@@ -630,7 +478,7 @@ export async function handleAddArrayItem(
 			return {
 				success: true,
 				message: `Successfully added array item ${position} index ${arrayIndex}`,
-				sourceFile: ctx.filePath,
+				sourceFile: place.file,
 			}
 		} finally {
 			release()

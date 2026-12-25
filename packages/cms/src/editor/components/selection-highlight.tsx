@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'preact/hooks'
+import { measureComponentOf } from '../component-elements.ts'
 import { Z_INDEX } from '../constants.ts'
 import { usePositionTracking } from '../hooks/utils.ts'
 import { getComponentInstance } from '../manifest.ts'
@@ -161,7 +162,8 @@ export function SelectionHighlight() {
 		}
 	}, [])
 
-	usePositionTracking(element, handlePositionChange, visible)
+	const measure = hasSelectModeSelection ? undefined : measureComponentOf
+	usePositionTracking(element, handlePositionChange, visible, measure)
 
 	// Update content and initial position when selection changes
 	useEffect(() => {
@@ -191,9 +193,8 @@ export function SelectionHighlight() {
 		labelRef.current.appendChild(deselectBtn)
 
 		// Set initial position
-		const rect = element.getBoundingClientRect()
-		handlePositionChange(rect)
-	}, [visible, element, label, handleDeselect, handlePositionChange])
+		handlePositionChange(measure ? measure(element) : element.getBoundingClientRect())
+	}, [visible, element, label, handleDeselect, handlePositionChange, measure])
 
 	return (
 		<div

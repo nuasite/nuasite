@@ -44,16 +44,19 @@ export function usePositionTracking(
 	element: HTMLElement | null,
 	onPositionChange: (rect: DOMRect | null) => void,
 	enabled: boolean = true,
+	measure: (element: HTMLElement) => DOMRect | null = el => el.getBoundingClientRect(),
 ): void {
 	const elementRef = useRef(element)
 	elementRef.current = element
+	const measureRef = useRef(measure)
+	measureRef.current = measure
 
 	useEffect(() => {
 		if (!enabled || !element) return
 
 		const updatePosition = () => {
 			if (elementRef.current && document.contains(elementRef.current)) {
-				onPositionChange(elementRef.current.getBoundingClientRect())
+				onPositionChange(measureRef.current(elementRef.current))
 			} else {
 				onPositionChange(null)
 			}

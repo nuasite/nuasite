@@ -11,6 +11,7 @@ import {
 	getPageFileCandidates,
 	normalizeFilePath,
 } from './handlers/component-ops.ts'
+import { placeComponents } from './handlers/component-placement.ts'
 import { processHtml } from './html-processor.ts'
 import type { ManifestWriter } from './manifest-writer.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
@@ -44,7 +45,7 @@ import type {
 	ManifestEntry,
 	PageSeoData,
 } from './types.ts'
-import { firstNonEmptyLine } from './utils.ts'
+import { firstNonEmptyLine, generateSourceHash } from './utils.ts'
 
 /**
  * The visual editor's server side, independent of how pages are served: it marks rendered HTML
@@ -339,6 +340,7 @@ async function markHtml(
 			collectionDefinitions: manifestWriter.getCollectionDefinitions(),
 			editing: manifestWriter.getEditingMode(),
 			plainLists: true,
+			markRender: true,
 		},
 		idGenerator,
 	)
@@ -491,6 +493,15 @@ export async function enhanceManifestInBackground(
 		const pageFiles = getPageFileCandidates(pagePath)
 		const page = { ...pageSources(pageFiles, components), routeFile: await pageRouteFile(pagePath) }
 		const enhanced = await withSourceFileHashes(await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page))
+
+		const placements = await placeComponents(components, pagePath)
+		for (const comp of Object.values(components)) {
+			const placement = placements.get(comp.id)
+			if (!placement) continue
+			comp.placement = placement.kind
+			comp.placementHash = generateSourceHash(placement.content)
+			if (placement.parentId !== undefined) comp.parentId = placement.parentId
+		}
 
 		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
 		const recorded = manifestWriter.getPageManifest(pagePath)

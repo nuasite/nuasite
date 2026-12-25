@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { getComponentElements, getComponentRect } from '../component-elements.ts'
 import { LAYOUT, Z_INDEX } from '../constants.ts'
-import { getComponentDefinition, getComponentDefinitions, getComponentInstance, getComponentInstances } from '../manifest.ts'
+import { usePositionTracking } from '../hooks/utils.ts'
+import { getComponentDefinition, getComponentDefinitions, getComponentInstance } from '../manifest.ts'
 import { manifest } from '../signals.ts'
 import type { InsertPosition } from '../types.ts'
 import { ComponentCard, getDefaultProps } from './component-card.tsx'
@@ -38,28 +40,17 @@ export function BlockEditor({
 	const [propValues, setPropValues] = useState<Record<string, any>>({})
 	const containerRef = useRef<HTMLDivElement>(null)
 	const mockPreviewRef = useRef<HTMLElement | null>(null)
-	const removeOverlayRef = useRef<HTMLElement | null>(null)
+	const [removeRect, setRemoveRect] = useState<DOMRect | null>(null)
 	const [editorPosition, setEditorPosition] = useState<{ top: number; left: number; maxHeight: number }>({ top: 0, left: 0, maxHeight: 0 })
 	const componentDefinitions = getComponentDefinitions(manifest.value)
 	const currentInstance = componentId ? getComponentInstance(manifest.value, componentId) : null
 	const currentDefinition = currentInstance ? getComponentDefinition(manifest.value, currentInstance.componentName) : null
 
-	// Detect if this component is rendered from a data array (.map pattern)
-	const isArrayItem = useMemo(() => {
-		if (!currentInstance) return false
-		const instances = getComponentInstances(manifest.value)
-		let count = 0
-		for (const c of Object.values(instances)) {
-			if (
-				c.componentName === currentInstance.componentName
-				&& c.invocationSourcePath === currentInstance.invocationSourcePath
-			) {
-				count++
-				if (count > 1) return true
-			}
-		}
-		return false
-	}, [currentInstance])
+	// Rendered from a data array (.map pattern): what is added or removed is an item of the array
+	const isArrayItem = currentInstance?.placement === 'array-item'
+	// Without a certain place in the source nothing can be added next to it, nor it removed
+	const isPlaced = currentInstance?.placement !== undefined
+	const hasProps = !!currentDefinition && currentDefinition.props.length > 0
 
 	// Reset internal state when modal opens or a different component is selected
 	useEffect(() => {
@@ -147,7 +138,7 @@ export function BlockEditor({
 		if (!def?.previewUrl) return
 
 		// Find the reference component element in the page
-		const refEl = document.querySelector(`[data-cms-component-id="${componentId}"]`)
+		const refEl = getComponentElements(componentId).at(insertPosition === 'before' ? 0 : -1)
 		if (!refEl) return
 
 		// Create the mock wrapper
@@ -201,43 +192,13 @@ export function BlockEditor({
 	}, [propValues, mode])
 
 	// Show red overlay on the component when in confirm-remove mode
+	const removeTarget = visible && mode === 'confirm-remove' && componentId ? getComponentElements(componentId)[0] ?? null : null
+	const measureRemoved = () => componentId ? getComponentRect(componentId) : null
+	usePositionTracking(removeTarget, setRemoveRect, removeTarget !== null, measureRemoved)
 	useEffect(() => {
-		if (mode !== 'confirm-remove' || !componentId) {
-			if (removeOverlayRef.current) {
-				removeOverlayRef.current.remove()
-				removeOverlayRef.current = null
-			}
-			return
-		}
-
-		const targetEl = document.querySelector(`[data-cms-component-id="${componentId}"]`) as HTMLElement | null
-		if (!targetEl) return
-
-		// Create overlay positioned on top of the component
-		const overlay = document.createElement('div')
-		overlay.setAttribute('data-cms-remove-overlay', 'true')
-		overlay.style.cssText =
-			'position: absolute; inset: 0; background: rgba(239, 68, 68, 0.15); outline: 2px dashed rgba(239, 68, 68, 0.7); outline-offset: -2px; pointer-events: none; z-index: 9999; transition: opacity 0.2s;'
-
-		// Ensure the target is positioned so the overlay can cover it
-		const originalPosition = targetEl.style.position
-		if (getComputedStyle(targetEl).position === 'static') {
-			targetEl.style.position = 'relative'
-		}
-		targetEl.appendChild(overlay)
-		removeOverlayRef.current = overlay
-
-		targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-
-		return () => {
-			overlay.remove()
-			removeOverlayRef.current = null
-			// Restore original position if we changed it
-			if (originalPosition !== undefined) {
-				targetEl.style.position = originalPosition
-			}
-		}
-	}, [mode, componentId])
+		setRemoveRect(removeTarget && measureRemoved())
+		removeTarget?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+	}, [removeTarget])
 
 	const handlePropChange = (propName: string, value: string) => {
 		setPropValues(prev => ({ ...prev, [propName]: value }))
@@ -303,6 +264,21 @@ export function BlockEditor({
 				class="fixed inset-0"
 			/>
 
+			{removeTarget && removeRect && (
+				<div
+					data-cms-ui
+					data-cms-remove-overlay
+					class="fixed pointer-events-none bg-red-500/15 outline-2 -outline-offset-2 outline-dashed outline-red-500/70"
+					style={{
+						top: `${removeRect.top}px`,
+						left: `${removeRect.left}px`,
+						width: `${removeRect.width}px`,
+						height: `${removeRect.height}px`,
+						zIndex: Z_INDEX.SELECTION,
+					}}
+				/>
+			)}
+
 			{/* Editor panel */}
 			<div
 				ref={containerRef}
@@ -354,57 +330,65 @@ export function BlockEditor({
 						? (
 							<>
 								{/* Scrollable body */}
-								<div class="p-5 overflow-y-auto flex-1">
-									{/* Props editor */}
-									<div class="text-xs font-medium text-white/50 tracking-wide mb-3 uppercase">
-										Properties
+								{hasProps && (
+									<div class="p-5 overflow-y-auto flex-1 border-b border-white/10">
+										{/* Props editor */}
+										<div class="text-xs font-medium text-white/50 tracking-wide mb-3 uppercase">
+											Properties
+										</div>
+										{currentDefinition.props.map((prop) => (
+											<PropEditor
+												key={prop.name}
+												prop={prop}
+												value={propValues[prop.name] || ''}
+												onChange={(value) => handlePropChange(prop.name, value)}
+											/>
+										))}
 									</div>
-									{currentDefinition.props.map((prop) => (
-										<PropEditor
-											key={prop.name}
-											prop={prop}
-											value={propValues[prop.name] || ''}
-											onChange={(value) => handlePropChange(prop.name, value)}
-										/>
-									))}
-								</div>
+								)}
 
 								{/* Insert buttons + Actions — outside scroll area */}
-								<div class="px-5 py-4 border-t border-white/10 flex flex-col gap-3">
-									<div class="flex gap-2">
-										<button
-											onClick={() => handleStartInsert('before')}
-											class="flex-1 py-2.5 px-3 bg-white/10 text-white/80 rounded-cms-sm cursor-pointer text-[13px] font-medium flex items-center justify-center gap-1.5 hover:bg-white/20 hover:text-white transition-colors"
-										>
-											<span class="text-base">↑</span> {isArrayItem ? 'Add item before' : 'Insert before'}
-										</button>
-										<button
-											onClick={() => handleStartInsert('after')}
-											class="flex-1 py-2.5 px-3 bg-white/10 text-white/80 rounded-cms-sm cursor-pointer text-[13px] font-medium flex items-center justify-center gap-1.5 hover:bg-white/20 hover:text-white transition-colors"
-										>
-											<span class="text-base">↓</span> {isArrayItem ? 'Add item after' : 'Insert after'}
-										</button>
-									</div>
-									<div class="flex gap-2 justify-between">
-										<button
-											onClick={() => setMode('confirm-remove')}
-											class="px-5 py-2.5 bg-cms-error text-white rounded-cms-pill cursor-pointer hover:bg-red-600 transition-colors font-medium"
-										>
-											{isArrayItem ? 'Remove item' : 'Remove'}
-										</button>
+								<div class="px-5 py-4 flex flex-col gap-3">
+									{isPlaced && (
 										<div class="flex gap-2">
+											<button
+												onClick={() => handleStartInsert('before')}
+												class="flex-1 py-2.5 px-3 bg-white/10 text-white/80 rounded-cms-sm cursor-pointer text-[13px] font-medium flex items-center justify-center gap-1.5 hover:bg-white/20 hover:text-white transition-colors"
+											>
+												<span class="text-base">↑</span> {isArrayItem ? 'Add item before' : 'Insert before'}
+											</button>
+											<button
+												onClick={() => handleStartInsert('after')}
+												class="flex-1 py-2.5 px-3 bg-white/10 text-white/80 rounded-cms-sm cursor-pointer text-[13px] font-medium flex items-center justify-center gap-1.5 hover:bg-white/20 hover:text-white transition-colors"
+											>
+												<span class="text-base">↓</span> {isArrayItem ? 'Add item after' : 'Insert after'}
+											</button>
+										</div>
+									)}
+									<div class="flex gap-2 justify-between">
+										{isPlaced && (
+											<button
+												onClick={() => setMode('confirm-remove')}
+												class="px-5 py-2.5 bg-cms-error text-white rounded-cms-pill cursor-pointer hover:bg-red-600 transition-colors font-medium"
+											>
+												{isArrayItem ? 'Remove item' : 'Remove'}
+											</button>
+										)}
+										<div class="flex gap-2 ml-auto">
 											<button
 												onClick={onClose}
 												class="px-5 py-2.5 bg-white/10 text-white/80 rounded-cms-pill cursor-pointer hover:bg-white/20 hover:text-white transition-colors font-medium"
 											>
 												Cancel
 											</button>
-											<button
-												onClick={handleSave}
-												class="px-5 py-2.5 bg-cms-primary text-cms-primary-text rounded-cms-pill cursor-pointer hover:bg-cms-primary-hover transition-all font-medium"
-											>
-												Save
-											</button>
+											{hasProps && (
+												<button
+													onClick={handleSave}
+													class="px-5 py-2.5 bg-cms-primary text-cms-primary-text rounded-cms-pill cursor-pointer hover:bg-cms-primary-hover transition-all font-medium"
+												>
+													Save
+												</button>
+											)}
 										</div>
 									</div>
 								</div>
