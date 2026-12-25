@@ -30,6 +30,7 @@ import {
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
+import { getListItems, getListText, insertLines, setupListEditing } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -63,7 +64,6 @@ import {
 	saveEditsToStorage,
 	saveImageEditsToStorage,
 } from './storage.ts'
-import { getListItems, getListText, insertLines, setupListEditing } from './list-editing.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
