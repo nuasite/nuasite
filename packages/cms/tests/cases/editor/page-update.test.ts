@@ -999,7 +999,7 @@ describe('while a save runs, on a page the server does not update', () => {
 		await saveAllChanges(config)
 		await new Promise(resolve => setTimeout(resolve, 60))
 		expect(signals.isMarkdownEditorOpen.value).toBe(false)
-		expect(toasts()).toEqual([STRINGS.editor.markdownPageUpdated])
+		expect(toasts()).toEqual(['The page has just been updated. Click the content once more to edit it'])
 
 		el('cms-3').click()
 		await new Promise(resolve => setTimeout(resolve, 60))
