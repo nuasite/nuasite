@@ -39,6 +39,7 @@ export const STRINGS = {
 		formattingBlocked: "Formatting isn't available — this text is used as a plain value",
 		unsupportedPaste: "Only text can be pasted here — images and files aren't supported",
 		lockedElement: "This text can't be edited here — no source file is linked to it",
+		editLostToUpdate: 'The page changed and an unsaved edit no longer has a place on it',
 		markdownNotInManifest: 'Markdown element not found in manifest',
 		noMarkdownPath: 'No markdown file path configured for this element',
 		markdownContentMissing: 'Markdown content not found',

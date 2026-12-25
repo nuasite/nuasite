@@ -539,7 +539,8 @@ export function enableAllLinks(): void {
  */
 function preventInteraction(event: Event): void {
 	const el = event.currentTarget as Element
-	if (!el.hasAttribute(DISABLED_ATTRIBUTE)) return
+	// Not by the attribute: a page update takes it off while the element is still disabled.
+	if (!disabledElements.has(el)) return
 	event.preventDefault()
 	// The editor's own click on the disabled element or inside it must reach that element, which stops the
 	// click itself. One around the disabled element does not count: it took the click in the capture phase
