@@ -38,7 +38,7 @@ export const STRINGS = {
 	editor: {
 		formattingBlocked: "Formatting isn't available — this text is used as a plain value",
 		unsupportedPaste: "Only text can be pasted here — images and files aren't supported",
-		lockedElement: "This text can't be edited here — no source file is linked to it",
+		lockedElement: "This text can't be edited here: it isn't certain which place in the source it comes from",
 		editLostToUpdate: 'The page changed and an unsaved edit no longer has a place on it',
 		editedElsewhere: 'Something you are editing was also changed elsewhere. Saving will replace that change with yours',
 		manifestNotLoaded: 'The page changed and could not be loaded again. Your edits are kept, try saving once more',
