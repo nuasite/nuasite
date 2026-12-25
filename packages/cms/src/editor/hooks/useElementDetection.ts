@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
-import { CSS, LAYOUT, TIMING } from '../constants.ts'
-import { getCmsElementAtPosition, getComponentAtPosition, isNearElementEdge } from '../dom.ts'
-import { getComponentInstance } from '../manifest.ts'
+import { getComponentAtPosition, getComponentRect, measureComponentOf } from '../component-elements.ts'
+import { CSS, TIMING } from '../constants.ts'
+import { getCmsElementAtPosition } from '../dom.ts'
+import { getComponentInstance, offersBlockEditor } from '../manifest.ts'
 import * as signals from '../signals.ts'
 import type { SelectedElement } from '../signals.ts'
+import type { CmsManifest } from '../types.ts'
 import { isEventOnCmsUI, usePositionTracking } from './utils.ts'
 
 export interface OutlineState {
@@ -27,21 +29,18 @@ const INITIAL_STATE: OutlineState = {
 	cmsId: null,
 }
 
-/**
- * Build a component-style outline state for a given component element.
- */
-function buildComponentOutline(componentEl: HTMLElement, manifest: any): OutlineState {
-	const componentId = componentEl.getAttribute(CSS.COMPONENT_ID_ATTRIBUTE)
-	const instance = componentId ? getComponentInstance(manifest, componentId) : null
-	return {
-		visible: true,
-		rect: componentEl.getBoundingClientRect(),
-		isComponent: true,
-		componentName: instance?.componentName,
-		tagName: componentEl.tagName.toLowerCase(),
-		element: componentEl,
-		cmsId: null,
-	}
+/** The component a click here opens the block editor for; one it has nothing to offer for is passed over. */
+function componentUnder(ev: MouseEvent, manifest: CmsManifest): { id: string; element: HTMLElement } | null {
+	return getComponentAtPosition(ev.clientX, ev.clientY, manifest.entries, {
+		alt: ev.altKey,
+		isOffered: id => offersBlockEditor(manifest, id),
+	})
+}
+
+/** Whether a click on this text selects its component instead: with Alt, when the text is an outermost element of it. */
+function selectsComponentOf(el: HTMLElement, ev: MouseEvent, manifest: CmsManifest): boolean {
+	const componentId = el.getAttribute(CSS.COMPONENT_ID_ATTRIBUTE)
+	return ev.altKey && !!componentId && offersBlockEditor(manifest, componentId)
 }
 
 /**
@@ -161,6 +160,8 @@ export function useElementDetection(): OutlineState {
 		outlineState.element,
 		handlePositionChange,
 		outlineState.visible,
+		// Select mode outlines the element it would pick, a component only its own elements together
+		outlineState.isComponent && !signals.isSelectMode.value ? measureComponentOf : undefined,
 	)
 
 	// Hide hover outline immediately when a component is selected
@@ -248,7 +249,7 @@ export function useElementDetection(): OutlineState {
 			// Use the improved elementsFromPoint-based detection
 			const cmsEl = getCmsElementAtPosition(ev.clientX, ev.clientY, entries)
 
-			if (cmsEl && !cmsEl.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) {
+			if (cmsEl && !selectsComponentOf(cmsEl, ev, manifest)) {
 				// Hide hover outline if this element is inside the selected component
 				const selectedId = signals.currentComponentId.value
 				if (selectedId && cmsEl.closest(`[${CSS.COMPONENT_ID_ATTRIBUTE}="${selectedId}"]`)) {
@@ -276,36 +277,29 @@ export function useElementDetection(): OutlineState {
 			}
 
 			// Check for component at position
-			const componentEl = getComponentAtPosition(ev.clientX, ev.clientY)
-			if (componentEl) {
+			const component = componentUnder(ev, manifest)
+			if (component) {
 				// Hide hover outline if this component is already selected
-				const componentId = componentEl.getAttribute(CSS.COMPONENT_ID_ATTRIBUTE)
-				if (componentId && componentId === signals.currentComponentId.value) {
+				if (component.id === signals.currentComponentId.value) {
 					setOutlineState(INITIAL_STATE)
 					return
 				}
 
-				const rect = componentEl.getBoundingClientRect()
-
-				if (ev.altKey || isNearElementEdge(ev.clientX, ev.clientY, rect, LAYOUT.COMPONENT_EDGE_THRESHOLD)) {
-					// Cancel any pending hide
-					if (hideTimeoutRef.current) {
-						clearTimeout(hideTimeoutRef.current)
-						hideTimeoutRef.current = null
-					}
-					const instance = componentId ? getComponentInstance(manifest, componentId) : null
-
-					setOutlineState({
-						visible: true,
-						rect,
-						isComponent: true,
-						componentName: instance?.componentName,
-						tagName: componentEl.tagName.toLowerCase(),
-						element: componentEl,
-						cmsId: null,
-					})
-					return
+				// Cancel any pending hide
+				if (hideTimeoutRef.current) {
+					clearTimeout(hideTimeoutRef.current)
+					hideTimeoutRef.current = null
 				}
+				setOutlineState({
+					visible: true,
+					rect: getComponentRect(component.id),
+					isComponent: true,
+					componentName: getComponentInstance(manifest, component.id)?.componentName,
+					tagName: component.element.tagName.toLowerCase(),
+					element: component.element,
+					cmsId: null,
+				})
+				return
 			}
 
 			// Check if current outline has color swatches or attribute button - if so, delay hide
@@ -389,7 +383,7 @@ export function useComponentClickHandler({
 
 			// Check for text element first
 			const textEl = getCmsElementAtPosition(ev.clientX, ev.clientY, entries)
-			if (textEl && !textEl.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) {
+			if (textEl && !selectsComponentOf(textEl, ev, manifest)) {
 				// In edit mode, clicking a text element deselects any selected component
 				if (signals.currentComponentId.value && onComponentDeselect) {
 					onComponentDeselect()
@@ -398,26 +392,12 @@ export function useComponentClickHandler({
 			}
 
 			// Check for component click
-			const componentEl = getComponentAtPosition(ev.clientX, ev.clientY)
-			if (componentEl) {
-				// In edit mode, require edge proximity or Alt key
-				const rect = componentEl.getBoundingClientRect()
-				const nearEdge = isNearElementEdge(
-					ev.clientX,
-					ev.clientY,
-					rect,
-					LAYOUT.COMPONENT_EDGE_THRESHOLD,
-				)
-
-				if (ev.altKey || nearEdge) {
-					const componentId = componentEl.getAttribute(CSS.COMPONENT_ID_ATTRIBUTE)
-					if (componentId) {
-						ev.preventDefault()
-						ev.stopPropagation()
-						onComponentSelect(componentId, { x: ev.clientX, y: ev.clientY })
-					}
-					return
-				}
+			const component = componentUnder(ev, manifest)
+			if (component) {
+				ev.preventDefault()
+				ev.stopPropagation()
+				onComponentSelect(component.id, { x: ev.clientX, y: ev.clientY })
+				return
 			}
 
 			// Clicking on empty space deselects any selected component

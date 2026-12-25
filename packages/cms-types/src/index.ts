@@ -938,6 +938,7 @@ export interface ComponentInstance {
 	sourceLine: number
 	props: Record<string, any>
 	slots?: Record<string, string>
+	/** The instance whose template renders this one, when that is certain */
 	parentId?: string
 	/** File where this component is invoked (parent page/layout) */
 	invocationSourcePath?: string
@@ -945,6 +946,13 @@ export interface ComponentInstance {
 	invocationIndex?: number
 	/** Whether this component represents an inline HTML element inside a .map() array */
 	isInlineArray?: boolean
+	/**
+	 * How the source renders this instance: by a tag of its own, or as an item of an array it maps.
+	 * Left out when the place is not certain, and then nothing can be removed or added there.
+	 */
+	placement?: 'tag' | 'array-item'
+	/** Hash of the file `placement` was found in; a write is refused once the file differs. */
+	placementHash?: string
 }
 
 /** Manifest metadata for versioning and conflict detection */

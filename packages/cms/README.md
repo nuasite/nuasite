@@ -506,7 +506,13 @@ Components in `componentDirs` (default: `src/components/`) are scanned for props
 - **Insert** a component before or after any existing component on the page
 - **Remove** a component from the page
 
-Both operations find the invocation site (the page file, not the component file itself), locate the correct JSX tag using occurrence indexing, and modify the source with proper indentation.
+For a component rendered by a `.map()` over an array its file spells out, both work on the array instead: **Add item** and **Remove item**.
+
+A template without an element around it (a heading, a paragraph and a list side by side) renders several outermost elements. Together they are one instance of the component, outlined and removed as one.
+
+An outermost element that holds text of its own (a paragraph, a heading, a link, a plain list) is edited as text on a click, like any other. Its component is selected by a click just outside of the text, between its elements, or with <kbd>Alt</kbd>. A component with an element around its content is selected near the edges of that element.
+
+The rendered page does not say which tag an instance comes from, so its place is worked out by counting, and the actions are offered only when it is certain (`placement` in the page's manifest). They are left out, and the server refuses them, when for example the component is rendered by a condition, the page shows more or fewer instances than its tags must give, the array is filtered, changed or written on one line, or the tag is in an MDX page. When there is no property to show either, the block editor does not open.
 
 ## PostMessage API (Iframe Communication)
 

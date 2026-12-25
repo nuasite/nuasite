@@ -313,8 +313,9 @@ async function findTemplateList(
 	for (let around = node.parentNode as HTMLNode | null; around?.tagName; around = around.parentNode as HTMLNode | null) {
 		if (['li', 'a'].includes(around.tagName.toLowerCase()) || hasOwnText(around)) return null
 	}
-	// Something else already claims a part of it (an image, a component, a field address).
-	if ([node, ...node.querySelectorAll('*')].some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
+	// Something else already claims it or a part of it (an image, a component, a field address). A component may consist of the list.
+	if (node.hasAttribute(attributeName)) return null
+	if (node.querySelectorAll('*').some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
 
 	const tag = node.tagName.toLowerCase()
 	const itemHtml = items.map(item => item.innerHTML)
@@ -430,6 +431,7 @@ export async function processHtml(
 	// First pass: detect and mark component root elements
 	// A component root is detected by data-astro-source-file pointing to a component directory
 	if (markComponents) {
+		const openInstances = new Map<string, { id: string; parent: unknown; line: number; column: number }>()
 		root.querySelectorAll('*').forEach((node) => {
 			const sourceFile = node.getAttribute('data-astro-source-file')
 			if (!sourceFile) return
@@ -484,19 +486,35 @@ export async function processHtml(
 				ancestor = ancestor.parentNode as HTMLNode | null
 			}
 
-			// This is a component root - mark it
-			const id = getNextId()
-			node.setAttribute('data-cms-component-id', id)
-			markedComponentRoots.add(node)
-
-			// Extract component name from file path (e.g., "src/components/Welcome.astro" -> "Welcome")
-			const componentName = extractComponentName(sourceFile)
 			// Parse source loc - format is "line:col" e.g. "20:21"
 			// Support both our custom attribute and Astro's native attribute
 			const sourceLocAttr = node.getAttribute('data-astro-source-loc')
 				|| node.getAttribute('data-astro-source-line')
 				|| '1:0'
-			const sourceLine = parseInt(sourceLocAttr.split(':')[0] ?? '1', 10)
+			const [sourceLine = 1, sourceColumn = 0] = sourceLocAttr.split(':').map(part => parseInt(part, 10))
+
+			markedComponentRoots.add(node)
+
+			// A template without an element around it renders several roots. They are one instance as long as
+			// they stand side by side and go on down the template; one from higher up starts the next instance.
+			const open = openInstances.get(sourceFile)
+			if (
+				open?.parent === node.parentNode
+				&& (sourceLine > open.line || (sourceLine === open.line && sourceColumn > open.column))
+			) {
+				node.setAttribute('data-cms-component-id', open.id)
+				open.line = sourceLine
+				open.column = sourceColumn
+				return
+			}
+
+			// This is the first root of a component - mark it
+			const id = getNextId()
+			node.setAttribute('data-cms-component-id', id)
+			openInstances.set(sourceFile, { id, parent: node.parentNode, line: sourceLine, column: sourceColumn })
+
+			// Extract component name from file path (e.g., "src/components/Welcome.astro" -> "Welcome")
+			const componentName = extractComponentName(sourceFile)
 
 			// Track invocation index (0-based count of same component name per parent file)
 			let invocationIndex: number | undefined
@@ -530,10 +548,10 @@ export async function processHtml(
 			const arrayVarName = node.getAttribute('data-cms-array-source')
 			if (!arrayVarName) return
 
-			// Walk ancestors to find invocationSourcePath and source line
+			// The file of the loop is the element's own; without that annotation, the nearest one around it
 			let invocationSourcePath: string | undefined
 			let sourceLine = 0
-			let ancestor = node.parentNode as HTMLNode | null
+			let ancestor: HTMLNode | null = node
 			while (ancestor) {
 				const ancestorSource = ancestor.getAttribute?.('data-astro-source-file')
 				if (ancestorSource) {
@@ -564,7 +582,10 @@ export async function processHtml(
 			}
 
 			const id = getNextId()
+			const replacedId = node.getAttribute('data-cms-component-id')
 			node.setAttribute('data-cms-component-id', id)
+			// An outermost element of a component that is an item of its loop is the item; an instance with no element left is none.
+			if (replacedId && !root.querySelector(`[data-cms-component-id="${replacedId}"]`)) delete components[replacedId]
 
 			components[id] = {
 				id,

@@ -6,7 +6,7 @@ import {
 	setElementHighlight,
 } from './components/highlight-overlay.ts'
 import { CSS } from './constants.ts'
-import type { ChildCmsElement } from './types.ts'
+import type { ChildCmsElement, ManifestEntry } from './types.ts'
 
 /**
  * Parse an rgb/rgba color string into r, g, b components.
@@ -103,6 +103,18 @@ export function isElementVisible(el: Element): boolean {
 let focusStyleElement: HTMLStyleElement | null = null
 
 /**
+ * Whether the element is only a component's block: nothing in it is edited as its own text. An
+ * outermost element of a component that holds text (a paragraph, a heading, a link, a plain list)
+ * is edited like any other text (`getComponentAtPosition` says how its component is reached).
+ */
+export function isComponentBlock(el: Element, entries: Record<string, Pick<ManifestEntry, 'text' | 'isList'>> | undefined): boolean {
+	if (!el.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) return false
+	if (['data-cms-img', 'data-cms-bg-img', 'data-cms-markdown'].some(name => el.hasAttribute(name))) return true
+	const entry = entries?.[el.getAttribute(CSS.ID_ATTRIBUTE) ?? '']
+	return !entry || (!entry.isList && !entry.text?.replace(/\{\{cms:[^}]*\}\}|<br\s*\/?>/g, '').trim())
+}
+
+/**
  * Get the best CMS element at a specific position using elementsFromPoint.
  * This is more reliable than using event.target for nested elements.
  *
@@ -122,8 +134,8 @@ export function getCmsElementAtPosition(
 	for (const el of elementsAtPoint) {
 		if (!(el instanceof HTMLElement)) continue
 		if (!el.hasAttribute(CSS.ID_ATTRIBUTE)) continue
-		// Skip component roots - they should be handled separately
-		if (el.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) continue
+		// Skip component blocks - they should be handled separately
+		if (isComponentBlock(el, manifestEntries)) continue
 		// Skip elements locked because their manifest entry has no source path
 		if (el.hasAttribute(CSS.LOCKED_ATTRIBUTE)) continue
 
@@ -145,7 +157,7 @@ export function getCmsElementAtPosition(
 	for (const el of elementsAtPoint) {
 		if (!(el instanceof HTMLElement)) continue
 		if (!el.hasAttribute(CSS.ID_ATTRIBUTE)) continue
-		if (el.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) continue
+		if (isComponentBlock(el, manifestEntries)) continue
 		if (el.hasAttribute(CSS.LOCKED_ATTRIBUTE)) continue
 
 		const cmsId = el.getAttribute(CSS.ID_ATTRIBUTE)
@@ -155,23 +167,6 @@ export function getCmsElementAtPosition(
 		}
 
 		return el
-	}
-
-	return null
-}
-
-/**
- * Get a component element at a specific position.
- * Only returns component roots (elements with data-cms-component-id).
- */
-export function getComponentAtPosition(x: number, y: number): HTMLElement | null {
-	const elementsAtPoint = document.elementsFromPoint(x, y)
-
-	for (const el of elementsAtPoint) {
-		if (!(el instanceof HTMLElement)) continue
-		if (el.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) {
-			return el
-		}
 	}
 
 	return null

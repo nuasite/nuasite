@@ -546,6 +546,8 @@ describe('createEditorHost', () => {
 		await fs.remove('src/components/Card.astro')
 		host.invalidate()
 		await host.processPage('/', renderedPage('/project'))
+		// The manifest waits for the page's source resolution, which would otherwise read the file beside the next page.
+		await fetchJson(host, '/index.json')
 		await fs.writeFile('src/components/Card.astro', CARD)
 		parsed.length = 0
 		host.invalidate()

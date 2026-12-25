@@ -21,6 +21,7 @@ import {
 	getEditableHtmlFromElement,
 	getEditableTextFromElement,
 	initHighlightSystem,
+	isComponentBlock,
 	isEditorClickFor,
 	logDebug,
 	makeElementEditable,
@@ -1068,9 +1069,9 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	const cmsId = el.getAttribute(CSS.ID_ATTRIBUTE)
 	if (!cmsId) return
 
-	// Skip component elements - they should not be contentEditable
+	// Skip component blocks - they should not be contentEditable
 	// Components are marked with data-cms-component-id and are block-level editable
-	if (el.hasAttribute(CSS.COMPONENT_ID_ATTRIBUTE)) {
+	if (isComponentBlock(el, currentManifest.entries)) {
 		logDebug(config.debug, 'Skipping component element:', cmsId)
 		makeElementNonEditable(el)
 		return

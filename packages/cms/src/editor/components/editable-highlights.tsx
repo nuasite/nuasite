@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'preact/hooks'
+import { getComponentElements, getComponentRect } from '../component-elements.ts'
 import { Z_INDEX } from '../constants.ts'
-import { getOutlineColor, isElementVisible } from '../dom.ts'
+import { getOutlineColor, isComponentBlock, isElementVisible } from '../dom.ts'
+import { offersBlockEditor } from '../manifest.ts'
 import * as signals from '../signals.ts'
 
 export interface EditableHighlightsProps {
@@ -164,11 +166,10 @@ function collectEditableElements(): HighlightRect[] {
 	const highlights: HighlightRect[] = []
 	const manifest = signals.manifest.value
 
-	const tryPush = (el: Element, cmsId: string | null, type: HighlightRect['type']) => {
+	const tryPush = (el: Element, cmsId: string | null, type: HighlightRect['type'], rect = el.getBoundingClientRect()) => {
 		if (!cmsId) return
 		// Cheap rect gate first — skips most off-screen / collapsed elements without
 		// touching computed style. Only survivors pay the visibility check cost.
-		const rect = el.getBoundingClientRect()
 		if (rect.width < 10 || rect.height < 10) return
 		if (rect.bottom < 0 || rect.top > window.innerHeight) return
 		if (rect.right < 0 || rect.left > window.innerWidth) return
@@ -178,16 +179,23 @@ function collectEditableElements(): HighlightRect[] {
 
 	document.querySelectorAll('[data-cms-id]').forEach((el) => {
 		// Routed to the component/image branches below.
-		if (el.hasAttribute('data-cms-component-id') || el.tagName === 'IMG') return
+		if (isComponentBlock(el, manifest.entries) || el.tagName === 'IMG') return
 		const cmsId = el.getAttribute('data-cms-id')
 		if (cmsId && !manifest.entries[cmsId]) return
 		tryPush(el, cmsId, el.hasAttribute('data-cms-bg-img') ? 'image' : 'text')
 	})
 
+	const seen = new Set<string>()
 	document.querySelectorAll('[data-cms-component-id]').forEach((el) => {
 		const componentId = el.getAttribute('data-cms-component-id')
-		if (componentId && !manifest.components[componentId]) return
-		tryPush(el, componentId, 'component')
+		if (!componentId || seen.has(componentId)) return
+		// One frame around all of a component's outermost elements; one that is a single text already has the text's.
+		const elements = getComponentElements(componentId)
+		if (elements.length === 1 && !isComponentBlock(el, manifest.entries)) return
+		const shown = elements.find(isElementVisible)
+		if (!shown || !offersBlockEditor(manifest, componentId)) return
+		seen.add(componentId)
+		tryPush(shown, componentId, 'component', getComponentRect(componentId) ?? undefined)
 	})
 
 	document.querySelectorAll('img[data-cms-img]').forEach((el) => {

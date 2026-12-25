@@ -21,6 +21,13 @@ export const getComponentDefinitions: GetComponentDefinitions = manifest => mani
 type GetComponentDefinition = (manifest: CmsManifest, name: string) => ComponentDefinition | undefined
 export const getComponentDefinition: GetComponentDefinition = (manifest, name) => getComponentDefinitions(manifest)[name]
 
+/** Whether the block editor has anything to offer for a component: a property to see, or a certain place to add or remove at. */
+export function offersBlockEditor(manifest: CmsManifest, componentId: string): boolean {
+	const instance = getComponentInstance(manifest, componentId)
+	const definition = instance && getComponentDefinition(manifest, instance.componentName)
+	return !!definition && (definition.props.length > 0 || instance.placement !== undefined)
+}
+
 type GetManifestEntryCount = (manifest: CmsManifest) => number
 export const getManifestEntryCount: GetManifestEntryCount = (manifest: CmsManifest) => Object.keys(manifest.entries).length
 
