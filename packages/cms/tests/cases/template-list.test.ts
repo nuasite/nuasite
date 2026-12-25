@@ -3,6 +3,7 @@ import type { ChangePayload } from '../../src/editor/types'
 import { applyChanges } from '../../src/handlers/source-writer'
 import { processHtml, type ProcessHtmlOptions } from '../../src/html-processor'
 import type { ManifestEntry } from '../../src/types'
+import { generateSourceHash } from '../../src/utils'
 import { createOptions, sharedGenerator, type TempDirContext, withTempDir } from '../utils'
 
 const FILE = 'src/pages/index.astro'
@@ -42,6 +43,7 @@ withTempDir('A list its template spells out', getCtx => {
 			sourcePath: entry.sourcePath!,
 			sourceLine: entry.sourceLine!,
 			sourceSnippet: entry.sourceSnippet!,
+			sourceFileHash: generateSourceHash(template),
 			listItems: items,
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
@@ -146,6 +148,58 @@ withTempDir('A list its template spells out', getCtx => {
 	test('of two lists the one on its own line is written', async () => {
 		const template = '<ul>\n\t<li>Spade</li>\n</ul>\n<ul>\n\t<li>Spade</li>\n</ul>\n'
 		expect(await save(template, '<ul><li>Spade</li></ul>', 4, ['Hose'])).toBe('<ul>\n\t<li>Spade</li>\n</ul>\n<ul>\n\t<li>Hose</li>\n</ul>\n')
+	})
+
+	test('two equal lists on one line keep their items as separate elements', async () => {
+		const template = '<div><ul><li>Spade</li></ul><ul><li>Spade</li></ul></div>'
+		expect(listOf((await render(getCtx(), template, template, 1)).entries)).toBeUndefined()
+	})
+
+	test('is refused when the source has an item the page did not show, or the list has moved', async () => {
+		const { entries } = await render(getCtx(), TEMPLATE, RENDERED, 5)
+		const entry = listOf(entries)!
+		const change: ChangePayload = {
+			cmsId: entry.id,
+			origin: { page: '/', tag: 'ul', text: entry.text },
+			newValue: 'Spade',
+			originalValue: entry.text,
+			sourcePath: FILE,
+			sourceLine: 5,
+			sourceSnippet: entry.sourceSnippet!,
+			listItems: ['Spade'],
+		}
+		const manifest = { entries, components: {}, componentDefinitions: {} }
+		const refused = async (template: string, sent: ChangePayload) => {
+			const { newContent, failedChanges } = await applyChanges(template, [sent], manifest, FILE, 'http://localhost/')
+			expect(newContent).toBe(template)
+			expect(failedChanges).toHaveLength(1)
+		}
+		await refused(TEMPLATE, { ...change, originalValue: 'SpadeHose & reel' })
+		await refused(`<hr>\n${TEMPLATE}`, change)
+		await refused(TEMPLATE.replace('\t<li>Spade</li>', '\t<li>Rake</li>\n\t<li>Spade</li>'), change)
+	})
+
+	test('its items and its colour are saved together', async () => {
+		const template = '<ul class="text-red-500">\n\t<li>Spade</li>\n</ul>\n'
+		const { entries } = await render(getCtx(), template, '<ul class="text-red-500"><li>Spade</li></ul>', 1)
+		const entry = listOf(entries)!
+		const place = { sourcePath: FILE, sourceLine: 1, sourceSnippet: entry.sourceSnippet! }
+		const common = { cmsId: entry.id, origin: { page: '/', tag: 'ul', text: entry.text }, ...place }
+		const items: ChangePayload = { ...common, newValue: 'Spade\nHose', originalValue: entry.text, listItems: ['Spade', 'Hose'] }
+		const color: ChangePayload = {
+			...common,
+			newValue: '',
+			originalValue: '',
+			styleChange: { oldClass: 'text-red-500', newClass: 'text-blue-500', type: 'text', ...place },
+		}
+		const { newContent } = await applyChanges(
+			template,
+			[color, items],
+			{ entries, components: {}, componentDefinitions: {} },
+			FILE,
+			'http://localhost/',
+		)
+		expect(newContent).toBe('<ul class="text-blue-500">\n\t<li>Spade</li>\n\t<li>Hose</li>\n</ul>\n')
 	})
 
 	test('plain text from an editor that does not know lists is refused, not written over the items', async () => {

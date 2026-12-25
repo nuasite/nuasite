@@ -69,7 +69,7 @@ function isList(element: ElementSpan): boolean {
 /**
  * The plain list that opens on 1-based `line` of `content` and renders exactly `renderedItems`
  * (the inner HTML of each rendered item), or `null`. Comparing the items is what tells a list
- * the source spells out from one that only starts there.
+ * the source spells out from one that only starts there. Of two such lists on the line neither is it.
  */
 export function locateTemplateList(
 	content: string,
@@ -80,7 +80,8 @@ export function locateTemplateList(
 ): LocatedTemplateList | null {
 	const from = lineStart(content, line)
 	if (from < 0) return null
-	return listsRendering(content, from, lineEnd(content, from), tag, renderedItems, isInline)[0] ?? null
+	const [list, another] = listsRendering(content, from, lineEnd(content, from), tag, renderedItems, isInline)
+	return (!another && list) || null
 }
 
 /** Every plain list in the markup of `content` that renders exactly `renderedItems`, for a page that does not say where its elements come from. */
@@ -121,14 +122,18 @@ export function templateListText(itemHtml: string[]): string {
  */
 export function applyListChange(
 	content: string,
-	change: { sourceSnippet: string; sourceLine: number },
+	change: { sourceSnippet: string; sourceLine: number; originalValue: string },
 	items: string[],
 	isInline: IsInlineFormatting,
 ): { success: true; content: string } | { success: false; error: string } {
 	const source = change.sourceSnippet
 	const list = source ? parseTemplateList(source) : null
 	const at = list ? locateSnippet(content, source, change.sourceLine) : -1
-	if (!list || at < 0) return { success: false, error: 'The list is no longer in the file as the page showed it. Reload the page and edit it again' }
+	// An item the page did not show when the edit began (someone added it to the source since) would be removed unseen.
+	const isAsShown = list && withoutSpace(templateListText(list.items.map(item => item.inner))) === withoutSpace(change.originalValue)
+	if (!isAsShown || at < 0) {
+		return { success: false, error: 'The list is no longer in the file as the page showed it. Reload the page and edit it again' }
+	}
 
 	const wanted = items.map(item => item.trim()).filter(item => collapse(parse(item).text).trim())
 	if (wanted.length === 0) return { success: false, error: 'A list needs at least one item with text' }
@@ -178,6 +183,11 @@ function itemKey(html: string): string {
 		}).join('')
 	// The editor sends a non-breaking space next to formatting as a plain one.
 	return collapse(write(parse(html)).replace(/\u00a0/g, ' ')).trim()
+}
+
+/** The editor does not always know where the text of one item ends and the next begins. */
+function withoutSpace(text: string): string {
+	return text.replace(/\s+/g, '')
 }
 
 /** The class Astro scopes a component's styles with under `scopedStyleStrategy: 'class'`. */
