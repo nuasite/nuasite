@@ -64,7 +64,7 @@ function rangeInItems(list: HTMLElement, range?: Range | null): { range: Range; 
 		wanted.setStart(first, 0)
 	}
 	if (!last) {
-		last = current.collapsed ? first : items.findLast(item => current.comparePoint(item, 0) <= 0) ?? first
+		last = current.collapsed ? first : items.filter(item => current.comparePoint(item, 0) <= 0).at(-1) ?? first
 		if (current.collapsed) wanted.collapse(true)
 		else wanted.setEnd(last, last.childNodes.length)
 	}
