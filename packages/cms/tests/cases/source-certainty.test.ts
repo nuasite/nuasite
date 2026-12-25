@@ -1,6 +1,8 @@
 import { parse } from '@astrojs/compiler'
 import { createEditorHost } from '@nuasite/cms/editor-host'
 import { describe, expect, test } from 'bun:test'
+import type { ChangePayload } from '../../src/editor/types'
+import { applyChanges } from '../../src/handlers/source-writer'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import type { ManifestEntry } from '../../src/types'
 import { createMemoryFileSystem } from '../utils/memory-fs'
@@ -186,6 +188,83 @@ describe('annotated elements', () => {
 		const shown = async (text: string) => (await entriesOf(files, `<p ${at('pages/index.astro', 4)}>${text}</p>`))[0]
 		expect((await shown('Order a box'))?.sourcePath).toBe('src/i18n/en.json')
 		expect(await shown('Boutique')).toMatchObject({ sourcePath: '/project/src/pages/index.astro', textResolved: false })
+	})
+})
+
+describe('a value the page loads from elsewhere', () => {
+	const CARD = '---\nconst { title, image } = Astro.props\n---\n<h2>{title}</h2>\n<img src={image} />\n'
+	const at = (file: string, line: number) => `data-astro-source-file="/project/src/${file}" data-astro-source-loc="${line}:1"`
+
+	test('is not attributed to an equal prop, text or image of another component', async () => {
+		const files = {
+			'src/components/Card.astro': CARD,
+			'src/components/Banner.astro': '---\nconst { heading } = Astro.props\n---\n<p>{heading}</p>\n',
+			'src/components/Footer.astro': '<h2>Our garden</h2>\n<img src="/garden.jpg" />\n',
+		}
+		const page = (body: string) =>
+			"---\nimport Card from '../components/Card.astro'\nimport Banner from '../components/Banner.astro'\nimport Footer from '../components/Footer.astro'\n"
+			+ `const { title, image } = await load()\n---\n<Card title={title} image={image} />\n${body}\n`
+		for (const other of ['<Banner heading="Our garden" />', '<Footer />']) {
+			const entries = await entriesOf(
+				{ ...files, 'src/pages/index.astro': page(other) },
+				`<h2 ${at('components/Card.astro', 4)}>Our garden</h2><img ${at('components/Card.astro', 5)} src="/garden.jpg">`,
+			)
+			expect(entries[0]).toMatchObject({ sourcePath: '/project/src/components/Card.astro', textResolved: false })
+			expect(entries[1]?.sourcePath).toBeUndefined()
+		}
+	})
+
+	test('is not attributed to another variable of the file, unless its own names that one', async () => {
+		const shown = async (label: string) => {
+			const files = { 'src/pages/index.astro': `---\nconst texts = { more: 'More' }\nconst label = ${label}\n---\n<a>{label}</a>\n` }
+			return (await entriesOf(files, `<a ${at('pages/index.astro', 5)}>More</a>`))[0]
+		}
+		expect(await shown('await load()')).toMatchObject({ textResolved: false })
+		expect(await shown('texts[Astro.params.key]')).toMatchObject({ sourceLine: 2, variableName: 'texts.more' })
+	})
+})
+
+describe('a save', () => {
+	const at = (line: number, file = 'pages/index') => `data-astro-source-file="/project/src/${file}.astro" data-astro-source-loc="${line}:1"`
+
+	async function save(files: Record<string, string>, entry: ManifestEntry | undefined, change: Partial<ChangePayload>): Promise<string> {
+		const { id = '', tag = '', text, sourcePath = '', sourceLine = 0, sourceSnippet = '', sourceFileHash } = entry ?? {}
+		const file = 'src/pages/index.astro'
+		expect(sourcePath).toEndWith(file)
+		const origin = { page: '/', tag, text, sourceFileHash }
+		const payload = { cmsId: id, origin, newValue: '', originalValue: '', sourcePath, sourceLine, sourceSnippet, ...change }
+		const manifest = { entries: {}, components: {}, componentDefinitions: {} }
+		return (await applyChanges(files[file] ?? '', [payload], manifest, `/project/${file}`, 'http://preview.test/')).newContent
+	}
+
+	test('of an image a component is given leaves an equal one next to it alone', async () => {
+		const files = {
+			'src/components/Card.astro': '---\nconst { image } = Astro.props\n---\n<img src={image} />\n',
+			'src/pages/index.astro': '---\nimport Card from \'../components/Card.astro\'\n---\n<Card image="/garden.jpg" />\n<img src="/garden.jpg" />\n',
+		}
+		const [entry] = await entriesOf(files, `<img ${at(4, 'components/Card')} src="/garden.jpg">`)
+		expect(entry?.sourceLine).toBe(4)
+		const saved = await save(files, entry, { originalValue: '/garden.jpg', newValue: '/new.jpg', imageChange: { newSrc: '/new.jpg' } })
+		expect(saved).toContain('\n<img src="/garden.jpg" />\n')
+	})
+
+	test('of an attribute changes the variable it shows, not an equal line above', async () => {
+		const files = {
+			'src/pages/index.astro':
+				"---\nconst primary = {\n\thref: '/contact',\n}\nconst secondary = {\n\thref: '/contact',\n}\n---\n<a href={secondary.href}>Write</a>\n",
+		}
+		const [entry] = await entriesOf(files, `<a ${at(9)} href="/contact">Write</a>`)
+		const href = entry?.attributes?.href
+		expect(href?.sourceLine).toBe(6)
+		const attribute = {
+			attributeName: 'href',
+			oldValue: '/contact',
+			newValue: '/new',
+			sourceLine: href?.sourceLine,
+			sourceSnippet: href?.sourceSnippet,
+		}
+		const saved = await save(files, entry, { attributeChanges: [attribute] })
+		expect(saved).toBe(files['src/pages/index.astro'].replace(/(secondary = \{\n\thref: ')\/contact/, '$1/new'))
 	})
 })
 

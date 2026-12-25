@@ -18,9 +18,8 @@ import {
 } from './collection-finder.ts'
 import { collectionsReadByPage, entryFilesOf, filesBehindPage } from './collection-reach.ts'
 import {
-	comesFromOutside,
-	definitionsHolding,
 	elementPlaces,
+	equalValues,
 	expressionPlaces,
 	findAttributeSourceLocation,
 	passedLiteralPlaces,
@@ -687,16 +686,6 @@ function expressionsIn(snippet: string): string[] {
 	return Array.from(snippet.matchAll(/\{\s*(\w+(?:\.\w+|\[\d+\])*)\s*\}/g), match => match[1]).filter(expression => expression !== undefined)
 }
 
-/**
- * Where the value an element of `filePath` gets from an expression is written. `traced` are the places its
- * expressions lead to. When they lead nowhere, an equal value in the file counts, unless the expressions
- * take theirs from outside the file.
- */
-function placesOrEqualValue(traced: Places, filePath: string, cached: CachedParsedFile, expressions: readonly string[], search: ValueSearch): Places {
-	if (traced.size > 0 || expressions.some(expression => comesFromOutside(cached, expression))) return traced
-	return definitionsHolding(filePath, cached, search.holds)
-}
-
 /** Where the text of an element, which its source gets from an expression, is written. Several places: which one is not known. */
 async function dynamicTextPlaces(
 	entry: ManifestEntry,
@@ -717,10 +706,17 @@ async function dynamicTextPlaces(
 	const translated = translationPlaces(snippet, entry.text ?? '')
 	if (translated.size > 0) return translated
 
-	const equal = placesOrEqualValue(traced, filePath, cached, expressions, search)
-	if (equal.size > 0) return equal
+	const equal = equalValues(filePath, cached, expressions, search.holds)
+	// An expression that was followed and led nowhere has its value from elsewhere: an equal prop is not its source.
+	if (equal.size > 0 || expressions.length > 0) return equal
 	const takesProps = cached.propAliases.size > 0 || cached.content.includes('Astro.props')
 	return takesProps ? passedLiteralPlaces(search) : equal
+}
+
+/** Whether an image's `src` is an expression that was followed and led nowhere. An imported image is changed at its import. */
+function hasUnknownSource(snippet: string, { imports }: CachedParsedFile): boolean {
+	const expression = snippet.match(/(?<![\w:-])src\s*=\s*\{\s*(\w+)(?:\.\w+|\[\d+\])*\s*\}/)
+	return expression !== null && !imports.some(({ localName }) => localName === expression[1])
 }
 
 /** An entry whose source is not certain: without one it cannot be edited. */
@@ -947,6 +943,8 @@ export async function enhanceManifestWithSourceSnippets(
 							behindPage?.templates,
 						)
 						if (resolvedEntry) return [id, resolvedEntry] as const
+						// An equal image in another template is not what the expression shows.
+						if (behindPage && held && hasUnknownSource(nearbyImg.snippet, cached)) return [id, withoutSource(entry)] as const
 						throughExpression = {
 							...entry,
 							sourceLine: nearbyImg.line,
@@ -1203,7 +1201,9 @@ export async function enhanceManifestWithSourceSnippets(
 					const indexHit = readableCollectionsHoldText(trimmedText, readable)
 						? undefined
 						: findInTextIndex(trimmedText, entry.tag, pageFiles, page?.renderedFiles, behindPage?.withEntries)
-					if (indexHit && indexHit.file !== toProjectRelativePath(entry.sourcePath)) {
+					// Past an expression that was followed only a dictionary counts: another template's equal text is its own.
+					const isPossible = indexHit && (!behindPage || isTranslationFilePath(indexHit.file) || expressionsIn(sourceSnippet).length === 0)
+					if (indexHit && isPossible && indexHit.file !== toProjectRelativePath(entry.sourcePath)) {
 						const resolved = await applyTranslationSource(entry, indexHit, attributes, colorClasses, behindPage?.templates)
 						return [id, resolved] as const
 					}
@@ -1517,7 +1517,7 @@ async function resolveImageExpression(
 	const expressions = expressionsIn(nearbyImg.snippet)
 	const traced = new Places()
 	for (const expression of expressions) traced.addAll(await expressionPlaces(filePath, expression, search))
-	const places = placesOrEqualValue(traced, filePath, cached, expressions, search)
+	const places = traced.size > 0 ? traced : equalValues(filePath, cached, expressions, search.holds)
 	const place = places.only
 	if (place) {
 		const snippet = place.snippet ?? imgSrc

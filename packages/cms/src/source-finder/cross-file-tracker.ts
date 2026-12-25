@@ -339,13 +339,31 @@ export async function findAttributeSourceLocation(
 
 	const holds = (value: string) => value === resolvedValue
 	const places = await expressionPlaces(filePath, expression, { holds, templates: templates ?? await astroFilesUnder(templateSearchDirs()) })
-	if (places.size > 0 || comesFromOutside(cached, expression)) return places.only
-	return definitionsHolding(filePath, cached, holds).only
+	return (places.size > 0 ? places : equalValues(filePath, cached, [expression], holds)).only
 }
 
-/** The definitions of a file that hold a value, whatever they are called. */
-export function definitionsHolding(filePath: string, cached: CachedParsedFile, holds: (value: string) => boolean): Places {
+/**
+ * The definitions of a file that hold the value of `expressions` which could not be followed. None when one
+ * takes it from outside the file, or is a variable whose declaration does not name the definition: an equal
+ * value under another name is then not its source.
+ */
+export function equalValues(
+	filePath: string,
+	cached: CachedParsedFile,
+	expressions: readonly string[],
+	holds: (value: string) => boolean,
+): Places {
 	const found = new Places()
-	for (const def of cached.variableDefinitions) if (holds(def.value)) found.add(definitionPlace(filePath, cached.lines, def))
+	if (expressions.some(expression => comesFromOutside(cached, expression))) return found
+	const declared = expressions.flatMap(expression => {
+		const name = baseOf(expression)
+		const declaration = name && cached.content.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b[^=\\n]*=([^\\n]*)`))
+		return declaration ? [`${name} ${declaration[1] ?? ''}`] : []
+	})
+	for (const def of cached.variableDefinitions) {
+		if (!holds(def.value)) continue
+		const root = baseOf(buildDefinitionPath(def)) ?? ''
+		if (declared.every(value => new RegExp(`\\b${root}\\b`).test(value))) found.add(definitionPlace(filePath, cached.lines, def))
+	}
 	return found
 }
