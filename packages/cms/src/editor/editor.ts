@@ -509,21 +509,30 @@ function wirePage(session: EditSession): void {
 /**
  * Edits of classes and attributes say themselves where they are written. One that was stored, or tracked while
  * edit mode was off, gets the lines its element has now. Where someone else changed the same value it keeps the
- * old ones, and the server refuses it.
+ * old ones, and the server refuses it. An element without an edit gets its lines too: the first one starts from them.
  */
 function placeTrackedEdits(): void {
+	const place = (
+		original: Record<string, Attribute>,
+		edited: Record<string, Attribute>,
+		isDirty: boolean,
+		fresh: Record<string, Attribute> | undefined,
+	) => {
+		if (!fresh) return undefined
+		if (!isDirty && Object.keys({ ...original, ...fresh }).some(name => original[name]?.value !== fresh[name]?.value)) return undefined
+		const placed = rebaseAttributes(original, edited, fresh)
+		return placed.isDirty === isDirty && !placed.overwrites ? placed : undefined
+	}
 	signals.batch(() => {
 		for (const [id, change] of signals.pendingColorChanges.value) {
-			const fresh = change.isDirty && originOf(id)?.entry.colorClasses
-			const placed = fresh && rebaseAttributes(change.originalClasses, change.newClasses, fresh)
-			if (placed && placed.isDirty && !placed.overwrites) {
+			const placed = place(change.originalClasses, change.newClasses, change.isDirty, originOf(id)?.entry.colorClasses)
+			if (placed) {
 				signals.setPendingColorChange(id, { ...change, originalClasses: placed.original, newClasses: placed.edited })
 			}
 		}
 		for (const [id, change] of signals.pendingAttributeChanges.value) {
-			const fresh = change.isDirty && originOf(id)?.entry.attributes
-			const placed = fresh && rebaseAttributes(change.originalAttributes, change.newAttributes, fresh)
-			if (placed && placed.isDirty && !placed.overwrites) {
+			const placed = place(change.originalAttributes, change.newAttributes, change.isDirty, originOf(id)?.entry.attributes)
+			if (placed) {
 				signals.setPendingAttributeChange(id, { ...change, originalAttributes: placed.original, newAttributes: placed.edited })
 			}
 		}
@@ -685,7 +694,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
-			if (!intact && !change.hasStyledContent && base.text === newText) continue
+			// With formatting still there it does not: the edit took that off.
+			if (!intact && !change.hasStyledContent && base.text === newText && !hasStyledContent(el)) continue
 			if (!intact && !showsTheSame(base.html, change.originalHTML)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {

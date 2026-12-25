@@ -371,6 +371,23 @@ describe('where a save writes', () => {
 	})
 
 	test('comes from the render the edit began on, not from a manifest that came later', async () => {
+	test('of the first colour change is the current line when that moved while edit mode was off', async () => {
+		const colored = (line: number): Page => ({
+			html: '<p data-cms-id="cms-0" class="text-red-500">Welcome</p>',
+			entries: {
+				'cms-0': { text: 'Welcome', colorClasses: { text: { value: 'text-red-500', sourcePath: 'src/pages/index.astro', sourceLine: line } } },
+			},
+		})
+		await open(colored(5))
+		stopEditMode()
+		page = colored(7)
+		await startEditMode(config)
+		expect(signals.totalDirtyCount.value).toBe(0)
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		await saveAllChanges(config)
+		expect(sent.map(change => change.sourceLine)).toEqual([7])
+	})
+
 		await open(lines('Welcome', 'More'))
 		type('cms-1', 'Edited')
 		page = lines('New', 'Welcome', 'More')

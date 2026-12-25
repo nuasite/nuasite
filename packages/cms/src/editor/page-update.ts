@@ -62,7 +62,13 @@ function ownAttributes(el: Element): string[] {
 
 /** Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements. */
 export function showsTheSame(html: string, other: string): boolean {
-	return textOfHtml(html) === textOfHtml(other) && formattingOf(html) === formattingOf(other)
+	const [one, two] = [spaceItems(html), spaceItems(other)]
+	return textOfHtml(one) === textOfHtml(two) && formattingOf(one) === formattingOf(two)
+}
+
+/** The spaces between the items of a list are the source's: an item added in the editor has none around it. */
+function spaceItems(html: string): string {
+	return html.replace(/<li\b|<\/li>/gi, tag => tag.startsWith('</') ? `${tag} ` : ` ${tag}`)
 }
 
 function collapse(text: string | null): string {

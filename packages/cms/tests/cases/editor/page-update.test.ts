@@ -234,6 +234,18 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(signals.toasts.value).toHaveLength(1)
 	})
 
+	test('an edit that only takes formatting off stays', async () => {
+		lines[1] = '<strong>Second</strong>'
+		await open()
+		type('cms-1', 'Second')
+		lines[0] = 'Changed elsewhere'
+		updatePage()
+		await settle()
+		expect(el('cms-1').innerHTML).toBe('Second')
+		expect(signals.dirtyChanges.value.map(([id]) => id)).toEqual(['cms-1'])
+		expect(toasts()).toEqual([])
+	})
+
 	test('an edit made while a save runs is not taken for saved', async () => {
 		type('cms-1', 'Sent')
 		beforeSaveAnswer = async () => {
@@ -509,6 +521,21 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(await saveAllChanges(config)).toMatchObject({ success: true })
 		page = withList(['Spade', 'Rake', 'Hose'], 'A')
 		updatePage()
+	test('typing in a list between a save and its update is not taken for a change elsewhere', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		addItem('Pot')
+		await saveAllChanges(config)
+		addItem('Seeds')
+		page = withList(['Spade', 'Rake', 'Hose', 'Pot'], 'A')
+		updatePage()
+		await settle()
+		expect([...el('cms-0').children].map(item => item.textContent)).toEqual(['Spade', 'Rake', 'Hose', 'Pot', 'Seeds'])
+		expect(signals.totalDirtyCount.value).toBe(1)
+		expect(toasts()).toEqual([])
+	})
+
 		await settle()
 		expect(signals.totalDirtyCount.value).toBe(0)
 		addItem('Pot')
