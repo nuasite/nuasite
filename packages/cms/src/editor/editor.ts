@@ -30,7 +30,7 @@ import {
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
-import { getListItems, getListText, insertLines, setupListEditing } from './list-editing.ts'
+import { getListItems, getListText, insertLines, listTextOfHtml, setupListEditing } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -471,6 +471,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	const savedContent = new Map([...sentEdits?.values() ?? []].map(({ id, content }) => [id, content]))
 	const { matched, guessed } = matchPageElements(withSavedContent(session.page, after, savedContent), after)
 	const renumbered = [...matched].some(([id, next]) => next.id !== id)
+	const manifest = freshManifest ?? renumberManifest(session.manifest, matched)
 	if (sentEdits) {
 		sentEdits = new Map([...sentEdits].flatMap(([sentId, sent]): Array<[string, SentEdit]> => {
 			const next = matched.get(sent.id)
@@ -525,7 +526,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 		for (const [id, { el }, change] of texts) {
 			// An element that still shows its edit holds the newest content: what is nested in it may have been edited since.
 			const intact = change.element === el && isIntact(el, id)
-			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }
+			const shownText = () => manifest.entries[id]?.isList ? getListText(el) : getEditableTextFromElement(el)
+			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: shownText() }
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
@@ -616,7 +618,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 		const next: EditSession = {
 			...session,
-			manifest: freshManifest ?? renumberManifest(session.manifest, matched),
+			manifest,
 			signal: editModeAbortController!.signal,
 			savedEdits,
 			savedImageEdits,
@@ -688,7 +690,7 @@ function restoreCaret(before: EditSession, matched: ReadonlyMap<string, PageElem
 	if (active !== el) el.focus({ preventScroll: true })
 	const now = readTextSelection(el)
 	const { selection } = caret
-	if (now?.start !== selection.start || now.end !== selection.end) writeTextSelection(el, selection)
+	if (now?.start !== selection.start || now.end !== selection.end || now.item !== selection.item) writeTextSelection(el, selection)
 	caret = { el, selection }
 }
 
@@ -1023,7 +1025,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	if (!signals.pendingChanges.value.has(cmsId)) {
 		const preEagerPaint = preEagerPaintDomState.get(cmsId)
 		const originalHTML = preEagerPaint?.html ?? el.innerHTML
-		const originalText = isList ? manifestEntry.text : preEagerPaint?.text ?? getEditableTextFromElement(el)
+		const originalText = isList ? listTextOfHtml(originalHTML) : preEagerPaint?.text ?? getEditableTextFromElement(el)
 
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 

@@ -300,6 +300,13 @@ export function getListText(list: HTMLElement): string {
 	return itemsOf(list).map(item => normalizeEditorSpaces(item.textContent ?? '').replace(/\s+/g, ' ').trim()).join('\n')
 }
 
+/** {@link getListText} of the list `html` is the content of. */
+export function listTextOfHtml(html: string): string {
+	const list = document.createElement('ul')
+	list.innerHTML = html
+	return getListText(list)
+}
+
 /** Take over the typing in `list` that changes its items. `onChange` runs after each change made here. */
 export function setupListEditing(list: HTMLElement, onChange: () => void, signal: AbortSignal): void {
 	list.addEventListener('beforeinput', event => {

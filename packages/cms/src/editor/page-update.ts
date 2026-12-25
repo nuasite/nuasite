@@ -38,6 +38,15 @@ function collapse(text: string | null): string {
 	return (text ?? '').replace(/\s+/g, ' ').trim()
 }
 
+function isList(el: HTMLElement): boolean {
+	return el.tagName === 'UL' || el.tagName === 'OL'
+}
+
+/** The text an element is recognized by. A list loses its spaces: those between items are the source's, and an item added in the editor has none around it. */
+function identifyingText(el: HTMLElement, text: string): string {
+	return isList(el) ? text.replace(/\s+/g, '') : text
+}
+
 /** The field an element is marked with. An index in its path is left open: an item keeps its text, not its index, when the list changes. */
 function markedField(el: HTMLElement): string {
 	const address = el.getAttribute('data-nua-field') ?? ''
@@ -52,7 +61,7 @@ export function listPageElements(rendered: (el: HTMLElement, id: string) => Rend
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
 		if (!id || byId.has(id)) continue
 		const kind = `${el.tagName}|${markedField(el)}`
-		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text: collapse(el.textContent) }
+		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text: identifyingText(el, collapse(el.textContent)) }
 		byId.set(id, withContent({ id, el, kind, content: shown, key: '' }, rendered(el, id)))
 	}
 	return [...byId.values()]
@@ -63,7 +72,7 @@ function withContent(element: PageElement, { html, src, href }: RenderedState): 
 	const content = {
 		src: src ?? element.content.src,
 		href: href ?? element.content.href,
-		text: html === undefined ? element.content.text : textOfHtml(html),
+		text: html === undefined ? element.content.text : identifyingText(element.el, textOfHtml(html)),
 	}
 	return { ...element, content, key: [element.kind, content.src, content.href, content.text].join('|') }
 }
@@ -201,24 +210,28 @@ export function watchPageUpdates(wired: () => ReadonlyMap<HTMLElement, string>, 
 export interface TextSelection {
 	start: number
 	end: number
+	/** The item of a list the characters are counted in: the end of one and the start of the next, or an empty one, are the same count in the whole list. */
+	item?: number
 }
 
 export function readTextSelection(el: HTMLElement): TextSelection | null {
 	const selection = window.getSelection()
 	const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
 	if (!range || !el.contains(range.commonAncestorContainer)) return null
+	const item = isList(el) ? [...el.children].findIndex(child => child.contains(range.commonAncestorContainer)) : -1
 	const before = document.createRange()
-	before.selectNodeContents(el)
+	before.selectNodeContents(el.children[item] ?? el)
 	before.setEnd(range.startContainer, range.startOffset)
 	const start = before.toString().length
-	return { start, end: start + range.toString().length }
+	return { start, end: start + range.toString().length, ...(item >= 0 && { item }) }
 }
 
-export function writeTextSelection(el: HTMLElement, { start, end }: TextSelection): void {
+export function writeTextSelection(el: HTMLElement, { start, end, item }: TextSelection): void {
+	const root = (item === undefined ? undefined : el.children[item]) ?? el
 	const range = document.createRange()
-	range.selectNodeContents(el)
-	range.collapse(false)
-	const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+	range.selectNodeContents(root)
+	range.collapse(!root.textContent)
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
 	let offset = 0
 	let started = false
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
