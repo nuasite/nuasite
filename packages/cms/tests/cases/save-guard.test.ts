@@ -3,6 +3,7 @@ import type { ChangePayload } from '../../src/editor/types'
 import { SOURCE_CHANGED } from '../../src/handlers/change-place'
 import { applyChanges } from '../../src/handlers/source-writer'
 import type { CmsManifest } from '../../src/types'
+import { generateSourceHash } from '../../src/utils'
 
 const FILE = 'src/pages/index.astro'
 const PAGE = 'http://localhost/about/'
@@ -18,7 +19,7 @@ const manifest: CmsManifest = {
 function edit(file: string, line: number, text: string, newValue: string, more: Partial<ChangePayload> = {}): ChangePayload {
 	return {
 		cmsId: 'cms-0',
-		origin: { page: '/about', tag: 'p', text },
+		origin: { page: '/about', tag: 'p', text, sourceFileHash: generateSourceHash(file) },
 		newValue,
 		originalValue: text,
 		sourcePath: FILE,
@@ -53,6 +54,16 @@ describe('a change is written only where its source still is what the editor rea
 		expect(await save(now, edit(before, 3, 'Read more', 'Edited'))).toEqual(refusedFrom(now))
 	})
 
+	test('a line was added above two equal elements next to each other, of one line or of three', async () => {
+		for (const element of [row, '<p>\n\tRead more\n</p>']) {
+			const before = `${element}\n${element}`
+			const second = edit(before, element.split('\n').length + 1, 'Read more', 'Edited', { sourceSnippet: element })
+			expect(await save(before, second)).toEqual({ file: `${element}\n${element.replace('Read more', 'Edited')}`, written: 1, errors: [] })
+			const now = `<hr>\n${before}`
+			expect(await save(now, second)).toEqual(refusedFrom(now))
+		}
+	})
+
 	test('the line holds two equal elements, or the edit is from another page', async () => {
 		const twice = `${row}${row}`
 		expect(await save(twice, edit(twice, 1, 'Read more', 'Edited'))).toEqual(refusedFrom(twice))
@@ -80,10 +91,13 @@ describe('a change is written only where its source still is what the editor rea
 
 	test('an image whose source is not on its line is not replaced further on', async () => {
 		const file = '<img src={hero} alt="">\n<hr>\n<img src="/a.jpg" alt="">'
-		const image = { origin: { page: '/about', tag: 'img' }, imageChange: { newSrc: '/new.jpg' } }
-		expect((await save(file, edit(file, 1, '/a.jpg', '/new.jpg', image))).file).toBe(file)
+		const image = (content: string) => ({
+			origin: { page: '/about', tag: 'img', sourceFileHash: generateSourceHash(content) },
+			imageChange: { newSrc: '/new.jpg' },
+		})
+		expect((await save(file, edit(file, 1, '/a.jpg', '/new.jpg', image(file)))).file).toBe(file)
 		const two = '<img src="/a.jpg" alt="">\n<img src="/a.jpg" alt="">'
-		expect((await save(two, edit(two, 2, '/a.jpg', '/new.jpg', image))).file).toBe('<img src="/a.jpg" alt="">\n<img src="/new.jpg" alt="">')
+		expect((await save(two, edit(two, 2, '/a.jpg', '/new.jpg', image(two)))).file).toBe('<img src="/a.jpg" alt="">\n<img src="/new.jpg" alt="">')
 	})
 
 	test('an edit that would change nothing is not reported as saved', async () => {

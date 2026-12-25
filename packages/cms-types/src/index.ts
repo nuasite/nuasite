@@ -897,6 +897,8 @@ export interface ManifestEntry {
 	stableId?: string
 	/** SHA256 hash of sourceSnippet at generation time for conflict detection */
 	sourceHash?: string
+	/** SHA256 hash of the whole file `sourceLine` counts in. A save of a line that occurs more than once needs the same file. */
+	sourceFileHash?: string
 	/** Image metadata for img elements (replaces imageSrc/imageAlt) */
 	imageMetadata?: ImageMetadata
 	/** Background image metadata for elements using bg-[url()] */

@@ -18,6 +18,7 @@ import { currentProjectContext, type ProjectContext, projectFiles, runInProjectC
 import { runYieldingToHost } from './project/host-yield.ts'
 import { InFlight } from './project/request-scope.ts'
 import type { CollectionRouteInfo } from './project/state.ts'
+import { withSourceFileHashes } from './source-finder/file-hashes.ts'
 import {
 	buildCollectionTextIndex,
 	collectionsReadByPage,
@@ -485,7 +486,7 @@ export async function enhanceManifestInBackground(
 
 		const pageFiles = getPageFileCandidates(pagePath)
 		const page = pageSources(pageFiles, components)
-		const enhanced = await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page)
+		const enhanced = await withSourceFileHashes(await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page))
 
 		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
 		const recorded = manifestWriter.getPageManifest(pagePath)
@@ -523,6 +524,17 @@ async function locateTextOnDemand(
 	const location = readableCollectionsHoldText(entry.text, readable)
 		? undefined
 		: await findSourceLocation(entry.text, entry.tag, pageFiles, renderedFiles)
+	const placed: Record<string, ManifestEntry> = location
+		? await withSourceFileHashes({
+			[entryId]: {
+				...entry,
+				sourcePath: location.file,
+				sourceLine: location.line,
+				sourceSnippet: location.snippet,
+				...(location.variableName ? { variableName: location.variableName } : {}),
+			},
+		})
+		: {}
 
 	// Another entry's search may have rewritten the page manifest meanwhile; a new render replaces the entry.
 	const current = manifestWriter.getPageManifest(pagePath)
@@ -531,9 +543,7 @@ async function locateTextOnDemand(
 		unlocatable.add(entry)
 		return
 	}
-	const located: ManifestEntry = { ...entry, sourcePath: location.file, sourceLine: location.line, sourceSnippet: location.snippet }
-	if (location.variableName) located.variableName = location.variableName
-	manifestWriter.addPage(pagePath, { ...current.entries, [entryId]: located }, current.components, current.collection, current.seo)
+	manifestWriter.addPage(pagePath, { ...current.entries, ...placed }, current.components, current.collection, current.seo)
 }
 
 /** The files `components` say the page is rendered from: each component's own file and the file invoking it. */

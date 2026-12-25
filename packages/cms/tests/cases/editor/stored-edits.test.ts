@@ -261,6 +261,63 @@ describe('where a save writes', () => {
 		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
 	})
 
+	test('stays with an edit around another element, or of any attribute, when edit mode is switched off and on', async () => {
+		await open({
+			html: '<p data-cms-id="cms-0">See <a data-cms-id="cms-1">this</a> now</p>',
+			entries: { 'cms-0': { text: 'See {{cms:cms-1}} now' }, 'cms-1': { tag: 'a', text: 'this' } },
+		})
+		signals.setCurrentEditingId('cms-0')
+		el('cms-0').firstChild!.textContent = 'Look at '
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		type('cms-1', 'that')
+		for (let i = 0; i < 2; i++) {
+			stopEditMode()
+			await startEditMode(config)
+			const tracked = ['cms-0', 'cms-1'].map(id => signals.getPendingChange(id)).map(
+				change => [i, change?.isDirty, change?.originalText, change?.newText],
+			)
+			expect(tracked).toEqual([[i, true, 'See {{cms:cms-1}} now', 'Look at {{cms:cms-1}} now'], [i, true, 'this', 'that']])
+		}
+		expect(messages()).toEqual([])
+	})
+
+	test('an attribute the page does not show any more is forgotten', async () => {
+		await open(lines('Welcome'))
+		const change = (label: string) =>
+			signals.setPendingAttributeChange('cms-0', {
+				element: el('cms-0'),
+				cmsId: 'cms-0',
+				originalAttributes: { 'aria-label': { value: 'Old' } },
+				newAttributes: { 'aria-label': { value: label } },
+				isDirty: true,
+			})
+		el('cms-0').setAttribute('aria-label', 'New')
+		change('New')
+		stopEditMode()
+		await startEditMode(config)
+		expect(signals.getPendingAttributeChange('cms-0')).toBeDefined()
+		stopEditMode()
+		el('cms-0').setAttribute('aria-label', 'Old')
+		await startEditMode(config)
+		expect(signals.getPendingAttributeChange('cms-0')).toBeUndefined()
+	})
+
+	test('stays the rendered text when the source was changed before edit mode started again, or for the first time', async () => {
+		await open(lines('Welcome'))
+		type('cms-0', 'Edited')
+		stopEditMode()
+		page = { ...lines('Changed by someone'), html: page.html }
+		await startEditMode(config)
+		await saveAllChanges(config)
+		expect(places()).toEqual([[1, 'Welcome', 'Edited', 'Welcome']])
+
+		sent = []
+		await open({ ...lines('Welcome'), entries: lines('Changed by someone').entries })
+		type('cms-0', 'Edited')
+		await saveAllChanges(config)
+		expect(places()).toEqual([[1, 'Welcome', 'Edited', 'Welcome']])
+	})
+
 	test('comes from the render the edit began on, not from a manifest that came later', async () => {
 		await open(lines('Welcome', 'More'))
 		type('cms-1', 'Edited')

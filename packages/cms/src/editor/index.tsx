@@ -54,6 +54,7 @@ import {
 	postToParent,
 	showsToolbar,
 } from './post-message.ts'
+import { notePageShown } from './shown-page.ts'
 import {
 	openCollectionsBrowser,
 	openCurrentPageEntry,
@@ -63,7 +64,6 @@ import {
 	toggleShowEditableHighlights,
 	updateSettings,
 } from './signals.ts'
-import { notePageShown } from './shown-page.ts'
 import * as signals from './signals.ts'
 import { hasAnyMarkdownDraft, hasPendingEntryNavigation, loadEditingState, loadSettingsFromStorage, saveSettingsToStorage } from './storage.ts'
 import { STRINGS } from './strings.ts'

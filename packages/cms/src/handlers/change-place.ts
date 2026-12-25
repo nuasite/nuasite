@@ -4,12 +4,12 @@
  * got wrong, or whatever changed in the file meanwhile, then costs a refused save and never an edit in
  * another text.
  *
- * What it cannot see: of two identical lines next to each other, one was removed. The other one then sits
- * on the recorded line and looks the same.
+ * A snippet the file holds more than once says less: after a line was added or removed, a copy can sit on the
+ * recorded line and look the same. It counts only in the very file the editor read.
  */
 
 import type { ChangePayload } from '../editor/types.ts'
-import { escapeRegex, normalizePagePath } from '../utils.ts'
+import { escapeRegex, generateSourceHash, normalizePagePath } from '../utils.ts'
 import { findElements, lineEnd, lineOf, lineStart, pickElement } from './element-span.ts'
 
 /** Part of a file, in offsets. */
@@ -65,6 +65,8 @@ export function placeOf(content: string, change: ChangePayload, pageUrl: string)
 	for (const source of sourcesOf(change)) {
 		const range = source.path === change.sourcePath ? linesHolding(content, source) : null
 		if (!range || isAmbiguous(content.slice(range.start, range.end), change)) return null
+		const isRepeated = source.snippet !== undefined && content.indexOf(source.snippet) !== content.lastIndexOf(source.snippet)
+		if (isRepeated && origin?.sourceFileHash !== generateSourceHash(content)) return null
 		ranges.push(range)
 	}
 	// A class to replace has to be there; one that is only added says nothing of what was there before.

@@ -270,6 +270,8 @@ export interface ChangeOrigin {
 	text?: string
 	variableName?: string
 	allowStyling?: boolean
+	/** Hash of the source file as it was when the element was read. */
+	sourceFileHash?: string
 }
 
 export interface ChangePayload {
@@ -566,7 +568,6 @@ export interface SeoEditorState {
 	isOpen: boolean
 }
 
-/** Represents a pending SEO field change */
 /** Where a SEO tag was written, and with what value, when its edit began. */
 export interface SeoEditSource {
 	sourcePath: string
@@ -575,6 +576,7 @@ export interface SeoEditSource {
 	value: string
 }
 
+/** Represents a pending SEO field change */
 export interface PendingSeoChange {
 	source?: SeoEditSource
 	/** The SEO element's id */

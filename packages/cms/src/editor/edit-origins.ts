@@ -38,8 +38,8 @@ export function movedOrigins(newId: (id: string) => string | undefined): EditOri
 
 /** What a change says of its element, for the server. */
 export function changeOrigin({ page, entry }: EditOrigin): ChangeOrigin {
-	const { tag, text, variableName, allowStyling } = entry
-	return { page, tag, text, variableName, allowStyling }
+	const { tag, text, variableName, allowStyling, sourceFileHash } = entry
+	return { page, tag, text, variableName, allowStyling, sourceFileHash }
 }
 
 /**
@@ -54,7 +54,9 @@ export function takeOrigins(page: readonly PageElement[], manifest: CmsManifest,
 		const old = before.get(element.id)
 		const fit = entry ? fitOf(entry, element, page, manifest) : 'other'
 		const isRenewed = fit === 'same' || (fit === 'unknown' && !old)
-		const origin = entry && isRenewed ? { page: shownPagePath(), entry } : old
+		// Text someone changed since the page was rendered is not what the edit began on: the server finds the rendered one, or refuses.
+		const read = entry && fit === 'unknown' ? { ...entry, text: element.content.text } : entry
+		const origin = read && isRenewed ? { page: shownPagePath(), entry: read } : old
 		// The file hash a marked field is saved against is read anew with the manifest, so an old address must not outlive it.
 		if (origin && (isRenewed || !origin.entry.fieldAddress)) next.set(element.id, origin)
 	}
@@ -63,8 +65,7 @@ export function takeOrigins(page: readonly PageElement[], manifest: CmsManifest,
 
 /**
  * Whether an entry was made for this element: `other` when it has the text or image of another one of the
- * page. `unknown` is a text found nowhere on the page. A script of the page may have changed it, so the element
- * can be edited, and the server refuses a text the source does not have.
+ * page. `unknown` is a text found nowhere on the page: a script of the page or someone in the source changed it.
  */
 function fitOf(entry: ManifestEntry, element: PageElement, page: readonly PageElement[], manifest: CmsManifest): 'same' | 'other' | 'unknown' {
 	const { fieldAddress } = entry

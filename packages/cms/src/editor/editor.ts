@@ -1,5 +1,4 @@
 import type { CmsOpenEntryMessage } from '../types.ts'
-import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import {
 	fetchManifest,
 	fetchPageManifest,
@@ -28,6 +27,7 @@ import {
 	makeElementNonEditable,
 	stopEditorClick,
 } from './dom.ts'
+import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
@@ -314,7 +314,8 @@ export async function startEditMode(
 			preEagerPaintDomState.delete(cmsId)
 			continue
 		}
-		if (el.innerHTML !== edit.currentHTML) {
+		// The edits of elements in it are painted by themselves: its own copy may hold an older state of them.
+		if (ownContent(el.innerHTML) !== ownContent(edit.currentHTML)) {
 			earlyPaint.push({ el, html: el.innerHTML, shown: textOfHtml(edit.currentHTML) })
 			el.innerHTML = edit.currentHTML
 		}
@@ -351,7 +352,8 @@ export async function startEditMode(
 		preEagerPaintDomState,
 		handedOver: new Set<string>(),
 		page: rendered,
-		origins: new Map(),
+		// An edit still tracked from before edit mode was off began on what the page was then.
+		origins: movedOrigins(id => isTracked(id) ? id : undefined),
 		wired: new Map(),
 		guessed: new Set(),
 		isManifestOld: false,
@@ -400,8 +402,16 @@ function forgetReplacedChanges(): void {
 	const hasClasses = (el: HTMLElement, classes: Array<string | undefined>) =>
 		classes.every(name => !name || name.split(/\s+/).every(c => el.classList.contains(c)))
 	const values = (attributes: Record<string, Attribute>) => Object.values(attributes).map(({ value }) => value)
+	const hasAttribute = (el: HTMLElement, name: string, value: string | undefined) => {
+		const shown = el.getAttribute(name)
+		// The editor sets a boolean attribute without a value, and removes one that is off or empty.
+		return shown === null ? !value || value === 'false' : shown === value || (shown === '' && value === 'true')
+	}
 	signals.batch(() => {
-		signals.pendingChanges.value = forget(signals.pendingChanges.value, ({ element, currentHTML }) => element.innerHTML === currentHTML)
+		signals.pendingChanges.value = forget(
+			signals.pendingChanges.value,
+			({ element, currentHTML }) => ownContent(element.innerHTML) === ownContent(currentHTML),
+		)
 		signals.pendingImageChanges.value = forget(
 			signals.pendingImageChanges.value,
 			({ element, newSrc, newAlt }) => element.getAttribute('src') === newSrc && (element.getAttribute('alt') ?? '') === newAlt,
@@ -416,9 +426,28 @@ function forgetReplacedChanges(): void {
 		)
 		signals.pendingAttributeChanges.value = forget(
 			signals.pendingAttributeChanges.value,
-			({ element, newAttributes }) => !newAttributes.href || element.getAttribute('href') === newAttributes.href.value,
+			({ element, originalAttributes, newAttributes }) =>
+				Object.entries(newAttributes).every(([name, { value }]) => value === originalAttributes[name]?.value || hasAttribute(element, name, value)),
 		)
 	})
+}
+
+/** The HTML of an element without what is not its own: the content of the CMS elements in it, which have edits of their own, and what the editor set. */
+function ownContent(html: string): string {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	for (const inner of template.content.querySelectorAll(`[${CSS.ID_ATTRIBUTE}]`)) {
+		const mark = document.createElement('i')
+		mark.setAttribute(CSS.ID_ATTRIBUTE, inner.getAttribute(CSS.ID_ATTRIBUTE) ?? '')
+		inner.replaceWith(mark)
+	}
+	for (const editable of template.content.querySelectorAll('[contenteditable]')) editable.removeAttribute('contenteditable')
+	return template.innerHTML
+}
+
+/** Whether some unsaved edit of the element is tracked. */
+function isTracked(id: string): boolean {
+	return Object.values(signals.changeRegistry).some(({ mapSignal }) => mapSignal.value.has(id))
 }
 
 /**
@@ -432,10 +461,12 @@ function contentUnderEdits(
 	isSetUp: (el: HTMLElement, id: string) => boolean,
 ): EditSession['preEagerPaintDomState'] {
 	const inner = page.filter(({ id }) => edited.has(id)).map(({ el }) => el)
-	return new Map(page.filter(({ el }) => inner.some(other => el.contains(other))).map(({ id, el }) => {
-		const tracked = isSetUp(el, id) ? signals.getPendingChange(id) : undefined
-		return [id, tracked ? { html: tracked.originalHTML, text: tracked.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }]
-	}))
+	return new Map(
+		page.filter(({ el }) => inner.some(other => el.contains(other))).map(({ id, el }) => {
+			const tracked = isSetUp(el, id) ? signals.getPendingChange(id) : undefined
+			return [id, tracked ? { html: tracked.originalHTML, text: tracked.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }]
+		}),
+	)
 }
 
 /**
@@ -1163,7 +1194,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			newText = savedEdit.newText
 			isDirty = true
 			// Painted already as a rule; painting again would replace the elements nested in it.
-			if (el.innerHTML !== currentHTML) el.innerHTML = currentHTML
+			if (ownContent(el.innerHTML) !== ownContent(currentHTML)) el.innerHTML = currentHTML
 		}
 
 		// Check for styled content after restoring HTML
@@ -1618,7 +1649,7 @@ async function saveDirtyChanges(
 
 	signals.isSaving.value = true
 	const visit = currentVisit()
-	const sent =[dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
+	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
 	sentEdits = new Map(sent.map(id => [id, {
 		id,
 		content: {
@@ -1646,7 +1677,7 @@ async function saveDirtyChanges(
 		}
 		for (const [cmsId, change] of dirtyImageChanges) {
 			const address = entryOf(cmsId)?.fieldAddress
-			if (address)fieldEdits.push({ cmsId, address, value: change.newSrc, fallbackFrom: fallbackOf(change.element) })
+			if (address) fieldEdits.push({ cmsId, address, value: change.newSrc, fallbackFrom: fallbackOf(change.element) })
 		}
 		const bySnippet = <T>(list: Array<[string, T]>) => list.filter(([cmsId]) => !entryOf(cmsId)?.fieldAddress)
 
@@ -1904,12 +1935,14 @@ async function saveDirtyChanges(
 
 			// Update all dirty SEO changes to mark as saved
 			dirtySeoChanges.forEach(([cmsId]) => {
-				if (!refused.has(cmsId)) signals.updatePendingSeoChange(cmsId, (c) => ({
-					...c,
-					originalValue: c.newValue,
-					source: undefined,
-					isDirty: false,
-				}))
+				if (!refused.has(cmsId)) {
+					signals.updatePendingSeoChange(cmsId, (c) => ({
+						...c,
+						originalValue: c.newValue,
+						source: undefined,
+						isDirty: false,
+					}))
+				}
 			})
 		})
 		setEditPlaces(placesOf(listPageElements(renderedState)))
