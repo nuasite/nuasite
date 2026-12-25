@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { handleAttributeChange, handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { canUndo, clearHistory } from '../../../src/editor/history'
 import { notePageShown } from '../../../src/editor/shown-page'
 import * as signals from '../../../src/editor/signals'
@@ -292,6 +292,68 @@ describe('an unsaved edit after the page was loaded again', () => {
 			expect(shown()).toEqual([first, second])
 			expect(signals.totalDirtyCount.value).toBe(2)
 			expect(messages()).toEqual([])
+		}
+	})
+
+	test('of a colour stays off an element that got its text or address from another edit', async () => {
+		interface Shown {
+			text: string
+			href?: string
+			color?: string
+		}
+		const links = (...shown: Shown[]): Page => ({
+			html: shown.map(({ text, href = '/x', color = 'text-red-500' }, i) => `<a data-cms-id="cms-${i}" href="${href}" class="${color}">${text}</a>`)
+				.join(''),
+			entries: Object.fromEntries(shown.map(({ text, href = '/x', color = 'text-red-500' }, i) => [`cms-${i}`, {
+				tag: 'a',
+				text,
+				attributes: { href: { value: href } },
+				colorClasses: { text: { value: color } },
+			}])),
+		})
+		const colors = () => [...document.querySelectorAll('a')].map(link => link.className)
+		const [red, blue] = ['text-red-500', 'text-blue-500']
+		const paint = () => handleColorChange(config, 'cms-1', 'text', red, blue)
+		const texts = async () => {
+			await open(links({ text: 'Dig' }, { text: 'Sow' }))
+			type('cms-0', 'Sow')
+			type('cms-1', 'Water')
+			paint()
+		}
+		const addresses = async () => {
+			await open(links({ text: 'Read', href: '/a' }, { text: 'Read', href: '/b' }))
+			handleAttributeChange(config, 'cms-0', 'href', '/b')
+			handleAttributeChange(config, 'cms-1', 'href', '/c')
+			paint()
+		}
+		const cases: Array<[edit: () => Promise<void>, first: Shown, second: Shown]> = [
+			[texts, { text: 'Sow' }, { text: 'Water' }],
+			[addresses, { text: 'Read', href: '/b' }, { text: 'Read', href: '/c' }],
+		]
+		for (const [edit, first, second] of cases) {
+			// The colour was written along with the rest.
+			await edit()
+			await open(links(first, { ...second, color: blue }))
+			expect(colors()).toEqual([red, blue])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(loadColorEditsFromStorage()).toEqual({})
+			expect(messages()).toEqual([])
+
+			// It was refused: it stays on its own element, also after another reload.
+			await edit()
+			for (let i = 0; i < 2; i++) {
+				await open(links(first, second))
+				expect(colors()).toEqual([red, blue])
+				expect(signals.dirtyColorChanges.value.map(([id]) => id)).toEqual(['cms-1'])
+				expect(messages()).toEqual([])
+			}
+
+			// Something was added above as well: which element is which is not certain.
+			await edit()
+			await open(links({ text: 'New' }, first, second))
+			expect(colors()).toEqual([red, red, red])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
 		}
 	})
 

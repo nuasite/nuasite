@@ -98,17 +98,33 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 	}
 	const showsResult = (kind: Kind, id: string, at = id) => isInPage(all, kind, id, elements.get(at))
 	const isUnmoved = (kind: Kind, id: string) => isSamePlace(all[kind][id]?.place, places.get(id))
-	/** The other edits that make what an element shows. Once one of them is written, that element is not the one an edit was made on. */
-	const makersOf = (kind: Kind, id: string, at: string) => Object.keys(all[kind]).filter(other => other !== id && showsResult(kind, other, at))
-	const moves = findMoves(stored, places, elements, (kind, id, to) => !showsResult(kind, id) && makersOf(kind, id, to).length === 0)
+	/** Whether an edit of the element `id`, of any kind an element is recognized by, makes what the one at `at` shows. */
+	const isMadeBy = (id: string, at: string) => KIND_NAMES.some(kind => changesPlace(all, kind, id) && showsResult(kind, id, at))
+	const editedIds = [...new Set(KIND_NAMES.flatMap(kind => Object.keys(all[kind])))]
+	/** The other edited elements that would show the same. Once one of their edits is written, the element at `at` is not the one an edit was made on. */
+	const makersOf = (id: string, at: string) => editedIds.filter(other => other !== id && isMadeBy(other, at))
+	const moves = findMoves(
+		stored,
+		places,
+		elements,
+		(kind, id, to) => !showsResult(kind, id) && !isMadeBy(id, id) && makersOf(id, to).length === 0,
+	)
 	drop(taken, (kind, id, edit) => {
 		if (moves[kind].has(id)) return 'keep'
-		const isSame = isSamePlace(edit.place, places.get(id)) && makersOf(kind, id, id).every(other => isUnmoved(kind, other))
+		const isSame = isSamePlace(edit.place, places.get(id))
+			&& makersOf(id, id).every(other => KIND_NAMES.every(otherKind => !all[otherKind][other] || isUnmoved(otherKind, other)))
 		// What the element was edited from is gone from the page when the edit was written, or is there as what another
 		// edit wrote. While it is still there, an element with the edit's content is another one that got the ID.
-		const originals = [...places].filter(([at, { key }]) => key === edit.place?.key && !(at !== id && makersOf(kind, id, at).includes(at)))
+		const originals = [...places].filter(([at, { key }]) => key === edit.place?.key && !(at !== id && isMadeBy(at, at)))
 		const isReplaced = originals.length === (edit.place?.count ?? 0) - 1
 		if ((isSame || isReplaced) && showsResult(kind, id)) return 'saved'
+		// Written together with the element's text: `dropChangedEdits` tells by the values whether this one was too.
+		if (isReplaced && isMadeBy(id, id) && kind !== 'savedEdits' && kind !== 'savedImageEdits') {
+			const edits: Record<string, StoredForSource> = stored[kind]
+			edits[id] = { ...edit, place: places.get(id) }
+			taken.changed.add(kind)
+			return 'keep'
+		}
 		return isSame ? 'keep' : 'lost'
 	})
 	for (const kind of KIND_NAMES) {
@@ -237,6 +253,13 @@ function drop(taken: TakenEdits, judge: (kind: Kind, id: string, edit: StoredFor
 			delete edits[id]
 		}
 	}
+}
+
+/** Whether the edit changes what its element is recognized by (see `placesOf`): its text, `src` or `href`. */
+function changesPlace(stored: StoredEdits, kind: Kind, id: string): boolean {
+	if (kind !== 'savedAttributeEdits') return kind === 'savedEdits' || kind === 'savedImageEdits'
+	const edit = stored.savedAttributeEdits[id]
+	return ['href', 'src'].some(name => edit?.newAttributes[name]?.value !== edit?.originalAttributes[name]?.value)
 }
 
 /** Whether the page already shows what the edit made: nothing is left to save. */
