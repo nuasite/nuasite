@@ -24,6 +24,7 @@ import {
 	collectionsReadByPage,
 	declaredSitePathFromData,
 	enhanceManifestWithSourceSnippets,
+	filesBehindPage,
 	findCollectionSource,
 	findSourceLocation,
 	parseMarkdownContent,
@@ -485,7 +486,7 @@ export async function enhanceManifestInBackground(
 		}
 
 		const pageFiles = getPageFileCandidates(pagePath)
-		const page = pageSources(pageFiles, components)
+		const page = { ...pageSources(pageFiles, components), routeFile: await pageRouteFile(pagePath) }
 		const enhanced = await withSourceFileHashes(await enhanceManifestWithSourceSnippets(entries, collectionDefinitions, pageFiles, page))
 
 		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
@@ -501,8 +502,8 @@ export async function enhanceManifestInBackground(
 }
 
 /**
- * Search the whole project for the source of one text entry the page load left without one, and
- * record what is found in the page's manifest. A page re-rendered meanwhile keeps its new manifest.
+ * Search the files a page is built from for the source of one text entry the page load left without
+ * one, and record what is found in the page's manifest. A page re-rendered meanwhile keeps its new manifest.
  */
 async function locateTextOnDemand(
 	pagePath: string,
@@ -513,6 +514,7 @@ async function locateTextOnDemand(
 	const pageData = manifestWriter.getPageManifest(pagePath)
 	const entry = pageData?.entries[entryId]
 	if (!pageData || !entry || unlocatable.has(entry) || entry.sourcePath || entry.imageMetadata?.src || !entry.text || !entry.tag) return
+	if (entry.textResolved === false) return
 
 	const pageFiles = getPageFileCandidates(pagePath)
 	const { renderedFiles } = pageSources(pageFiles, pageData.components)
@@ -520,10 +522,12 @@ async function locateTextOnDemand(
 	// A page render drops the collection text index until its phase 2 rebuilds it.
 	await buildCollectionTextIndex(collections)
 	const readable = await collectionsReadByPage(pageData.entries, [...pageFiles, ...renderedFiles], collections)
+	const route = await pageRouteFile(pagePath)
+	const within = await filesBehindPage(pageData.entries, [...pageFiles, ...renderedFiles, ...(route ? [route] : [])])
 	// Collection content phase 2 could not pin to one entry: equal text in a template is not its source.
 	const location = readableCollectionsHoldText(entry.text, readable)
 		? undefined
-		: await findSourceLocation(entry.text, entry.tag, pageFiles, renderedFiles)
+		: await findSourceLocation(entry.text, entry.tag, pageFiles, renderedFiles, within)
 	const placed: Record<string, ManifestEntry> = location
 		? await withSourceFileHashes({
 			[entryId]: {

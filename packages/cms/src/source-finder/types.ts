@@ -8,6 +8,8 @@ export interface PageSources {
 	renderedFiles: readonly string[]
 	/** The component instances on the page. */
 	components: Record<string, ComponentInstance>
+	/** The file under `src/pages` that renders the page's URL, a dynamic route included. */
+	routeFile?: string
 }
 
 // ============================================================================

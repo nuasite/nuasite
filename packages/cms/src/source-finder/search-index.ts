@@ -1374,16 +1374,21 @@ export function toProjectRelativePath(file: string): string {
  * else. Translation-tag (i18n dictionary) hits beat non-collection template
  * matches — a dictionary entry is an authoritative translatable signal
  * whereas a same-text template hit is often coincidental.
+ *
+ * With `within` (the files the page is built from), the priorities do not apply: an edit is written to
+ * what this returns, so it is the only place in those files that holds the text, or nothing.
  */
 export function findInTextIndex(
 	textContent: string,
 	tag: string,
 	pageFiles?: readonly string[],
 	renderedFiles?: readonly string[],
+	within?: ReadonlySet<string>,
 ): SourceLocation | undefined {
 	const normalizedSearch = normalizeText(textContent)
 	const tagLower = tag.toLowerCase()
 	const index = getTextSearchIndex()
+	if (within) return onlyTextIn(index, normalizedSearch, tagLower, within)
 	const matches: RankedMatches = {}
 	let translationHit: SourceLocation | undefined
 
@@ -1421,6 +1426,21 @@ export function findInTextIndex(
 	return bestMatch(matches)
 }
 
+/** Whether any of the files `within` holds the text, in one place or in several. */
+export function textIndexHolds(textContent: string, within: ReadonlySet<string>): boolean {
+	const text = normalizeText(textContent)
+	return getTextSearchIndex().some(entry => entry.normalizedText === text && within.has(entry.file))
+}
+
+/** The one place in the files `within` that holds the text: in an element of that tag or a dictionary, else in any. */
+function onlyTextIn(index: readonly SearchIndexEntry[], text: string, tag: string, within: ReadonlySet<string>): SourceLocation | undefined {
+	const holding = index.filter(entry => entry.normalizedText === text && within.has(entry.file))
+	const sameTag = holding.filter(entry => entry.tag === tag || entry.tag === TRANSLATION_TAG_MARKER)
+	const [first, ...others] = sameTag.length > 0 ? sameTag : holding
+	if (!first || others.some(entry => entry.file !== first.file || entry.line !== first.line)) return undefined
+	return textEntryToLocation(first)
+}
+
 /**
  * Extract the pathname from a src value (handles both absolute URLs and relative paths)
  */
@@ -1447,14 +1467,20 @@ function extractPathname(src: string): string {
  *      no evidence of which entry was rendered.
  *   4. Entries in `pageFiles` — disambiguates same image across multiple pages.
  *   5. Any other match.
+ *
+ * With `within` (the files the page is built from) templates outside it do not count, and an image that
+ * several files hold is found only by its own annotated file: which of them rendered it is not known.
  */
 export function findInImageIndex(
 	imageSrc: string,
 	pageFiles: readonly string[] | undefined,
 	preferredLocation: { file?: string; line?: number; srcOccurrence?: number } | undefined,
 	readableEntryFiles: ReadonlySet<string>,
+	within?: ReadonlySet<string>,
 ): SourceLocation | undefined {
-	const index = getImageSearchIndex()
+	const index = within ? getImageSearchIndex().filter(({ file }) => within.has(file) || isCollectionFile(file)) : getImageSearchIndex()
+	const holding = new Set<string>()
+	const uncertain = () => within !== undefined && holding.size > 1
 
 	// Dev-mode optimized URLs (`/_image?href=...`, `/@image/...?f=...`) embed the source
 	// path; try both the raw URL and the decoded path so callers don't need to pre-decode.
@@ -1482,6 +1508,7 @@ export function findInImageIndex(
 	for (const entry of index) {
 		if (!candidates.includes(entry.src)) continue
 		if (collectionHits.take(entry)) continue
+		holding.add(entry.file)
 		if (occurrenceScope(entry.file)) {
 			if (preferredOccurrence !== undefined && occurrenceCounter++ === preferredOccurrence) {
 				occurrenceMatch ??= imageEntryToLocation(entry)
@@ -1494,8 +1521,10 @@ export function findInImageIndex(
 	}
 	const collectionMatch = collectionHits.unique()
 	if (collectionMatch) return collectionMatch
-	if (occurrenceMatch) return occurrenceMatch
-	if (lineMatch) return lineMatch
+	const annotated = preferredFile !== undefined
+	if (occurrenceMatch && (annotated || !uncertain())) return occurrenceMatch
+	if (lineMatch && (annotated || !uncertain())) return lineMatch
+	if (uncertain()) return undefined
 	const exact = matches.page ?? matches.other
 	if (exact) return exact
 
@@ -1509,10 +1538,11 @@ export function findInImageIndex(
 		if (entryPath.length <= 5) continue
 		if (!targetPath.endsWith(entryPath) && !entryPath.endsWith(targetPath)) continue
 		if (suffixCollectionHits.take(entry)) continue
+		holding.add(entry.file)
 		rankAndStash(entry.file, imageEntryToLocation(entry), pageFiles, matches)
 	}
 
-	return suffixCollectionHits.unique() ?? bestMatch(matches)
+	return suffixCollectionHits.unique() ?? (uncertain() ? undefined : bestMatch(matches))
 }
 
 /** Image index matches in collection data files, kept apart from template matches. */

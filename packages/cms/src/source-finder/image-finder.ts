@@ -146,7 +146,8 @@ function parseSrcsetUrls(srcSet: string): string[] {
  * `preferredLocation` disambiguates the same image URL within one page —
  * pass the manifest entry's Astro attribution and the lookup will return the
  * matching per-occurrence index entry when one exists.
- * `readableEntryFiles` are the collection entries the page may show (see `findInImageIndex`).
+ * `readableEntryFiles` are the collection entries the page may show, `within` the files it is built
+ * from (see `findInImageIndex`).
  */
 export async function findImageSourceLocation(
 	imageSrc: string,
@@ -154,23 +155,26 @@ export async function findImageSourceLocation(
 	pageFiles: readonly string[] | undefined,
 	preferredLocation: { file?: string; line?: number; srcOccurrence?: number } | undefined,
 	readableEntryFiles: ReadonlySet<string>,
+	within?: ReadonlySet<string>,
 ): Promise<SourceLocation | undefined> {
 	// Use index if available (much faster)
 	if (isSearchIndexInitialized()) {
-		const result = findInImageIndex(imageSrc, pageFiles, preferredLocation, readableEntryFiles)
+		const result = findInImageIndex(imageSrc, pageFiles, preferredLocation, readableEntryFiles, within)
 		if (result) return result
 
 		// Fallback: try URLs extracted from srcset
 		if (imageSrcSet) {
 			const srcsetUrls = parseSrcsetUrls(imageSrcSet)
 			for (const url of srcsetUrls) {
-				const srcsetResult = findInImageIndex(url, pageFiles, preferredLocation, readableEntryFiles)
+				const srcsetResult = findInImageIndex(url, pageFiles, preferredLocation, readableEntryFiles, within)
 				if (srcsetResult) return srcsetResult
 			}
 		}
 
 		return undefined
 	}
+	// The search below takes the first file of the project that holds the image.
+	if (within) return undefined
 
 	// Fallback to slow search if index not initialized
 	const srcDir = path.join(getProjectRoot(), 'src')

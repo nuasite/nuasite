@@ -781,6 +781,23 @@ export async function processHtml(
 		}
 	}
 
+	// On a page that is not an entry's own, the marker still says what is rendered markdown: the element it
+	// is on and what follows. No template is the source of that text, however equal one reads.
+	const unplacedMarkdown = new Set<HTMLNode>()
+	if (!collectionInfo) {
+		for (const markerEl of root.querySelectorAll('[data-cms-markdown-content]')) {
+			const siblings = markerEl.parentNode?.childNodes ?? []
+			for (const node of siblings.slice(siblings.indexOf(markerEl))) unplacedMarkdown.add(node as HTMLNode)
+		}
+	}
+	const isUnplacedMarkdown = (node: HTMLNode): boolean => {
+		if (unplacedMarkdown.size === 0) return false
+		for (let current: HTMLNode | null = node; current; current = current.parentNode as HTMLNode | null) {
+			if (unplacedMarkdown.has(current)) return true
+		}
+		return false
+	}
+
 	// Helper function to check if a node is inside the markdown wrapper
 	const isInsideMarkdownWrapper = (node: HTMLNode): boolean => {
 		if (!markdownWrapperNode && markdownWrapperNodes.size === 0) return false
@@ -1198,6 +1215,7 @@ export async function processHtml(
 			}
 
 			const field = fieldTargets.get(id)
+			if (!field && !entrySourcePath && isUnplacedMarkdown(node)) entries[id]!.textResolved = false
 			if (field) entries[id] = fieldEntry(entries[id]!, field, node, collectionDefinitions)
 		})
 	}

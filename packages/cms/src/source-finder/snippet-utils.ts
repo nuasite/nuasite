@@ -16,7 +16,7 @@ import {
 	lookupCollectionText,
 	readableCollectionsHoldText,
 } from './collection-finder.ts'
-import { collectionsReadByPage, entryFilesOf } from './collection-reach.ts'
+import { collectionsReadByPage, entryFilesOf, filesBehindPage } from './collection-reach.ts'
 import { findAttributeSourceLocation, searchForExpressionProp, searchForPropInParents } from './cross-file-tracker.ts'
 import { findImageElementNearLine, findImageSourceLocation } from './image-finder.ts'
 import {
@@ -27,9 +27,10 @@ import {
 	findVariableHitInFile,
 	initializeSearchIndex,
 	isTranslationFilePath,
+	textIndexHolds,
 	toProjectRelativePath,
 } from './search-index.ts'
-import { projectRelativeSource } from './source-files.ts'
+import { preferringFiles, projectRelativeSource, projectTemplatesAmong } from './source-files.ts'
 import type { CachedParsedFile, CollectionReferenceIndex, ImageMatch, PageSources, SourceLocation } from './types.ts'
 
 // ============================================================================
@@ -773,6 +774,19 @@ export async function enhanceManifestWithSourceSnippets(
 		return readable
 	}
 
+	// The files the page is built from; without `page` the caller asks about the whole project.
+	let behind: Promise<{ files: ReadonlySet<string>; withEntries: ReadonlySet<string>; templates: string[] }> | undefined
+	const filesBehindThisPage = async () => {
+		if (!page) return undefined
+		const route = page.routeFile ? [page.routeFile] : []
+		behind ??= filesBehindPage(entries, [...(pageFiles ?? []), ...page.renderedFiles, ...route]).then(async files => ({
+			files,
+			withEntries: new Set([...files, ...entryFilesOf(await readableCollections(), collectionDefinitions ?? {})]),
+			templates: projectTemplatesAmong([...files]),
+		}))
+		return behind
+	}
+
 	// Shared file read cache — avoids redundant fs.readFile calls
 	// when many entries share the same source file
 	const fileContentCache = new Map<string, { content: string; lines: string[] }>()
@@ -820,6 +834,8 @@ export async function enhanceManifestWithSourceSnippets(
 
 		// Handle image entries specially - find the line with src attribute
 		if (entry.imageMetadata?.src) {
+			// Rendered from a markdown body no entry is known for: no template is its source.
+			if (entry.textResolved === false) return [id, entry] as const
 			// Astro `image()` URLs (`/_image?href=/@fs/.../src/content/<collection>/<...>`)
 			// embed the source path. If we can match that path to a collection entry's
 			// directory, treat this image as belonging to that entry — even when no
@@ -867,6 +883,7 @@ export async function enhanceManifestWithSourceSnippets(
 				pageFiles,
 				preferredLocation,
 				entryFilesOf(await readableCollections(), collectionDefinitions ?? {}),
+				(await filesBehindThisPage())?.files,
 			)
 			if (imageLocation) {
 				const sourceHash = generateSourceHash(imageLocation.snippet || entry.imageMetadata.src)
@@ -975,7 +992,7 @@ export async function enhanceManifestWithSourceSnippets(
 		//     JSX template line — the real edit target is the variable definition.
 		const trimmedEntryText = entry.text?.trim()
 		const alreadyResolved = entry.sourceSnippet || entry.variableName
-		if (!alreadyResolved && trimmedEntryText && entry.tag) {
+		if (!alreadyResolved && entry.textResolved !== false && trimmedEntryText && entry.tag) {
 			const sameFileHit = entry.sourcePath
 				? findVariableHitInFile(trimmedEntryText, entry.tag, entry.sourcePath)
 				: undefined
@@ -983,12 +1000,18 @@ export async function enhanceManifestWithSourceSnippets(
 			const readable = !sameFileHit && noCoords ? await readableCollections() : undefined
 			if (readable && readableCollectionsHoldText(trimmedEntryText, readable)) {
 				const collectionSource = lookupCollectionText(trimmedEntryText, referenceIndex, readable)
-				const indexHit = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles)
+				const within = (await filesBehindThisPage())?.files
+				const indexHit = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles, within)
 				// Without coordinates, equal text in a template and in collection data cannot be told apart.
-				if (!collectionSource || (indexHit && indexHit.file !== collectionSource.file)) return [id, entry] as const
+				const inTemplate = indexHit ? indexHit.file !== collectionSource?.file : within !== undefined && textIndexHolds(trimmedEntryText, within)
+				if (!collectionSource || inTemplate) return [id, entry] as const
 				return [id, applyCollectionSource(entry, collectionSource, referenceIndex, { allowStyling: false })] as const
 			}
-			const winner = sameFileHit ?? (noCoords ? findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles) : undefined)
+			let winner = sameFileHit
+			if (!winner && noCoords) {
+				const within = (await filesBehindThisPage())?.withEntries
+				winner = findInTextIndex(trimmedEntryText, entry.tag, pageFiles, page?.renderedFiles, within)
+			}
 
 			if (winner) {
 				if (isTranslationFilePath(winner.file)) {
@@ -1096,6 +1119,8 @@ export async function enhanceManifestWithSourceSnippets(
 					// When text comes from a prop (e.g., {title} where title = Astro.props.title),
 					// trace it to where the prop value is actually defined in a parent component
 					const preferredSources = preferredSourcesFor(entry.sourcePath, page)
+					const behindPage = await filesBehindThisPage()
+					const parents = behindPage && preferringFiles(behindPage.templates, preferredSources)
 					if (cached) {
 						// Extract expression variables from the snippet to find props
 						const exprPattern = /\{(\w+(?:\.\w+|\[\d+\])*)\}/g
@@ -1113,6 +1138,7 @@ export async function enhanceManifestWithSourceSnippets(
 									entry.text!,
 									0,
 									preferredSources,
+									parents,
 								)
 								if (result) {
 									const propSnippet = result.snippet ?? trimmedText
@@ -1134,7 +1160,7 @@ export async function enhanceManifestWithSourceSnippets(
 
 						// Search for quoted prop values in parent components
 						// (handles <Component title="literal text" />)
-						const result = await searchForPropInParents(trimmedText, preferredSources)
+						const result = await searchForPropInParents(trimmedText, preferredSources, parents)
 						if (result) {
 							const parentSnippet = result.snippet ?? trimmedText
 							const propSourceHash = generateSourceHash(parentSnippet)
@@ -1188,7 +1214,7 @@ export async function enhanceManifestWithSourceSnippets(
 					// text in another template is not where it was rendered from.
 					const indexHit = readableCollectionsHoldText(trimmedText, readable)
 						? undefined
-						: findInTextIndex(trimmedText, entry.tag, pageFiles, page?.renderedFiles)
+						: findInTextIndex(trimmedText, entry.tag, pageFiles, page?.renderedFiles, behindPage?.withEntries)
 					if (indexHit && indexHit.file !== toProjectRelativePath(entry.sourcePath)) {
 						const resolved = await applyTranslationSource(entry, indexHit, attributes, colorClasses)
 						return [id, resolved] as const

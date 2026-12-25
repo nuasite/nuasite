@@ -4,11 +4,12 @@ import { getProjectRoot } from '../config.ts'
 import { projectFiles } from '../project/context.ts'
 import { getCachedParsedFile } from './ast-parser.ts'
 import { isSearchIndexInitialized } from './cache.ts'
+import { filesBehind } from './collection-reach.ts'
 import { searchForExpressionProp, searchForImportedValue, searchForPropInParents } from './cross-file-tracker.ts'
 import { findElementWithText } from './element-finder.ts'
-import { findInTextIndex } from './search-index.ts'
+import { findInTextIndex, textIndexHolds } from './search-index.ts'
 import { definitionSnippet, extractCompleteTagSnippet, extractOpeningTagSnippet } from './snippet-utils.ts'
-import { astroFilesUnder, preferringFiles, projectTemplatesAmong } from './source-files.ts'
+import { astroFilesUnder, preferringFiles, projectRelativeSource, projectTemplatesAmong } from './source-files.ts'
 import type { SourceLocation } from './types.ts'
 import { resolveImportPath } from './variable-extraction.ts'
 
@@ -22,21 +23,29 @@ import { resolveImportPath } from './variable-extraction.ts'
  *
  * `pageFiles` disambiguates when the same text appears on multiple pages —
  * the lookup prefers index entries whose file is one of the candidates.
+ *
+ * With `within` (the files the page is built from, root-relative) only those are searched, and text
+ * more than one place in them holds has no location: see `findInTextIndex`.
  */
 export async function findSourceLocation(
 	textContent: string,
 	tag: string,
 	pageFiles?: readonly string[],
 	renderedFiles?: readonly string[],
+	within?: ReadonlySet<string>,
 ): Promise<SourceLocation | undefined> {
 	// Use index if available (much faster)
 	if (isSearchIndexInitialized()) {
-		const indexHit = findInTextIndex(textContent, tag, pageFiles, renderedFiles)
+		const indexHit = findInTextIndex(textContent, tag, pageFiles, renderedFiles, within)
 		if (indexHit) return indexHit
+		// Several places hold it: the search below would take the first one of a file.
+		if (within && textIndexHolds(textContent, within)) return undefined
 		// Fall through to slow search on miss — covers cases the per-file
 		// indexer can't pre-emit, like a child component's `.map()` over a
 		// prop array whose source values live in the parent file.
 	}
+
+	if (within) return onlySourceIn(projectTemplatesAmong([...within]), textContent, tag)
 
 	// Files the page is rendered from are searched first, then components, pages and layouts.
 	const srcDir = path.join(getProjectRoot(), 'src')
@@ -49,6 +58,16 @@ export async function findSourceLocation(
 
 	// If not found directly, try searching for prop values in parent components
 	return searchForPropInParents(textContent, preferred)
+}
+
+/** The one place the `templates` (absolute) hold the text in, as an element or as a prop passed to a component. */
+async function onlySourceIn(templates: readonly string[], textContent: string, tag: string): Promise<SourceLocation | undefined> {
+	const found = await Promise.all(templates.flatMap(file => [
+		searchAstroFile(file, textContent, tag, templates),
+		searchForPropInParents(textContent, undefined, [file]),
+	]))
+	const [first, ...others] = found.filter(location => location !== undefined)
+	return others.every(({ file, line }) => file === first?.file && line === first.line) ? first : undefined
 }
 
 /** Finds the source of a value a page renders, by its text and tag. */
@@ -64,7 +83,16 @@ export type PageSourceLookup = (textContent: string, tag: string) => Promise<Sou
  * for the page's next values, and whether the index is used is decided once for the page.
  */
 export function pageSourceLookup(pageFiles: readonly string[], renderedFiles: readonly string[]): PageSourceLookup {
-	if (isSearchIndexInitialized()) return (textContent, tag) => findSourceLocation(textContent, tag, pageFiles, renderedFiles)
+	if (isSearchIndexInitialized()) {
+		const sources = [...pageFiles, ...renderedFiles].map(projectRelativeSource)
+		// A caller that names no file of the page asks about the whole project.
+		if (sources.length === 0) return (textContent, tag) => findSourceLocation(textContent, tag)
+		let within: Promise<Set<string>> | undefined
+		return async (textContent, tag) => {
+			within ??= filesBehind(sources)
+			return findSourceLocation(textContent, tag, pageFiles, renderedFiles, await within)
+		}
+	}
 	const known = projectTemplatesAmong([...pageFiles, ...renderedFiles])
 	/** Each round's new files, and the files known once it was added, which its props are followed in. */
 	const rounds: Promise<{ files: readonly string[]; within: readonly string[] }>[] = [Promise.resolve({ files: [...known], within: [...known] })]

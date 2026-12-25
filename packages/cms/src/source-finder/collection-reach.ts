@@ -29,16 +29,26 @@ function analysisOf(filePath: string, parsed: CachedParsedFile): AstroSourceAnal
 	return analysis
 }
 
-/**
- * The collections read through `astro:content` in the static module graph of `files`, plus the
- * `seeds` and every collection they reference. All of them when no file of `files` is a module or
- * markdown page that exists (a dynamic route's page found by URL) or a `getCollection` name is not a literal.
- */
-export async function collectionsReadBy(
-	files: readonly string[],
-	collections: Record<string, CollectionDefinition>,
-	seeds: Iterable<string> = [],
-): Promise<Set<string>> {
+/** The modules a source names outside its import declarations: re-exports (`export … from`) and `import('…')`. */
+function otherModules(source: string): string[] {
+	const named = source.matchAll(/\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*(['"])(.+?)\1|\bimport\(\s*(['"])(.+?)\3/g)
+	return Array.from(named, match => match[2] ?? match[4]).filter(module => module !== undefined)
+}
+
+/** What the static module graph of some files holds. */
+interface ModuleGraph {
+	/** Every file in it (absolute), data files the modules import included. */
+	files: Set<string>
+	/** Collections read through `astro:content` by a literal name. */
+	read: Set<string>
+	/** A `getCollection` name is not a literal. */
+	readsAny: boolean
+	/** At least one of the files it starts from is a module or markdown page that exists. */
+	found: boolean
+}
+
+async function moduleGraph(files: readonly string[]): Promise<ModuleGraph> {
+	const reached = new Set<string>()
 	const read = new Set<string>()
 	const visited = new Set<string>()
 	let readsAny = false
@@ -53,7 +63,9 @@ export async function collectionsReadBy(
 	async function follow(sources: readonly string[], importer: string): Promise<void> {
 		await Promise.all(sources.map(async source => {
 			const imported = await resolveImportPath(source, importer)
-			if (imported) await visit(path.normalize(imported))
+			if (!imported) return
+			reached.add(path.normalize(imported))
+			await visit(path.normalize(imported))
 		}))
 	}
 
@@ -66,7 +78,7 @@ export async function collectionsReadBy(
 			if (!parsed) return false
 			const analysis = analysisOf(filePath, parsed)
 			record(analysis)
-			await follow(analysis.imports.map(({ source }) => source), filePath)
+			await follow([...analysis.imports.map(({ source }) => source), ...otherModules(parsed.content)], filePath)
 			return true
 		}
 		if (MARKDOWN_FILE.test(filePath)) {
@@ -90,8 +102,31 @@ export async function collectionsReadBy(
 		return false
 	}
 
-	const roots = await Promise.all(files.map(file => visit(resolveSourcePath(file))))
-	if (readsAny || !roots.some(Boolean)) return new Set(Object.keys(collections))
+	const roots = files.map(file => resolveSourcePath(file))
+	const found = await Promise.all(roots.map(visit))
+	return { files: new Set([...roots, ...reached]), read, readsAny, found: found.some(Boolean) }
+}
+
+/**
+ * The files (root-relative) a page can be built from: `files` and everything they import, directly or
+ * not. Text found by its content anywhere else is another page's, however equal it reads.
+ */
+export async function filesBehind(files: readonly string[]): Promise<Set<string>> {
+	return new Set([...(await moduleGraph(files)).files].map(projectRelativeSource))
+}
+
+/**
+ * The collections read through `astro:content` in the static module graph of `files`, plus the
+ * `seeds` and every collection they reference. All of them when no file of `files` is a module or
+ * markdown page that exists (a dynamic route's page found by URL) or a `getCollection` name is not a literal.
+ */
+export async function collectionsReadBy(
+	files: readonly string[],
+	collections: Record<string, CollectionDefinition>,
+	seeds: Iterable<string> = [],
+): Promise<Set<string>> {
+	const { read, readsAny, found } = await moduleGraph(files)
+	if (readsAny || !found) return new Set(Object.keys(collections))
 
 	for (const seed of seeds) read.add(seed)
 	// A rendered entry can show the entries its reference fields point to.
@@ -117,14 +152,22 @@ export function collectionsReadByPage(
 	files: readonly string[],
 	collections: Record<string, CollectionDefinition>,
 ): Promise<Set<string>> {
+	const shown = Object.values(entries).flatMap(({ collectionName }) => collectionName ? [collectionName] : [])
+	return collectionsReadBy(renderedBy(entries, files), collections, shown)
+}
+
+/** {@link filesBehind} a page: walked from the same files as {@link collectionsReadByPage}. */
+export function filesBehindPage(entries: Record<string, ManifestEntry>, files: readonly string[]): Promise<Set<string>> {
+	return filesBehind(renderedBy(entries, files))
+}
+
+function renderedBy(entries: Record<string, ManifestEntry>, files: readonly string[]): string[] {
 	const rendered = new Set(files.map(projectRelativeSource))
-	const shown = new Set<string>()
-	for (const entry of Object.values(entries)) {
+	for (const { sourcePath } of Object.values(entries)) {
 		// Annotations name templates; a collection data file an entry was attributed to is no root.
-		if (entry.sourcePath && MODULE_FILE.test(entry.sourcePath)) rendered.add(projectRelativeSource(entry.sourcePath))
-		if (entry.collectionName) shown.add(entry.collectionName)
+		if (sourcePath && MODULE_FILE.test(sourcePath)) rendered.add(projectRelativeSource(sourcePath))
 	}
-	return collectionsReadBy([...rendered], collections, shown)
+	return [...rendered]
 }
 
 /**
