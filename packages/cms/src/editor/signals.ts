@@ -5,6 +5,7 @@ import { fetchManifest, getMarkdownContent } from './api.ts'
 import type { ToastMessage, ToastType } from './components/toast/types.ts'
 import { getConfig } from './config.ts'
 import { buildOpenEntryMessage, buildOpenEntryMessageForFile, isEditedInHost, postToParent } from './post-message.ts'
+import { currentVisit, forgetPageShown } from './shown-page.ts'
 import { clearMarkdownDraft, hasPendingEntryNavigation, loadMarkdownDraft, loadPendingEntryNavigation, saveMarkdownDraft } from './storage.ts'
 import { STRINGS } from './strings.ts'
 import type {
@@ -742,6 +743,13 @@ export const allDirtyElements = computed(() => {
 // ============================================================================
 
 // Editor state mutations
+/** Load the manifest of the page in the document. That of a page left meanwhile is not set: its IDs name other elements here. */
+export async function loadManifest(): Promise<void> {
+	const visit = currentVisit()
+	const loaded = await fetchManifest()
+	if (visit === currentVisit()) setManifest(loaded)
+}
+
 export function setManifest(newManifest: CmsManifest): void {
 	manifest.value = newManifest
 }
@@ -1095,8 +1103,7 @@ export function createsEntriesInHost(definition: CollectionDefinition): boolean 
 async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) => boolean): Promise<boolean> {
 	// Refresh manifest to get the latest content
 	try {
-		const newManifest = await fetchManifest()
-		setManifest(newManifest)
+		await loadManifest()
 	} catch (err) {
 		console.error('[CMS] Failed to refresh manifest:', err)
 		// Continue with current manifest if refresh fails
@@ -1657,6 +1664,7 @@ export function resetAllState(): void {
 	batch(() => {
 		isEnabled.value = false
 		isEditing.value = false
+		forgetPageShown()
 		showingOriginal.value = false
 		currentEditingId.value = null
 		currentComponentId.value = null

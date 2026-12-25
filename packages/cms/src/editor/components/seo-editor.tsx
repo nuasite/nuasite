@@ -2,7 +2,8 @@ import { useCallback, useState } from 'preact/hooks'
 import { saveBatchChanges } from '../api.ts'
 import { isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
-import { findSeoField, seoFieldValue } from '../seo-fields.ts'
+import { seoChangePayload, seoEditSource } from '../seo-fields.ts'
+import { shownPageUrl } from '../shown-page.ts'
 import {
 	clearPendingSeoChanges,
 	closeSeoEditor,
@@ -17,7 +18,7 @@ import {
 	showToast,
 } from '../signals.ts'
 import { STRINGS } from '../strings.ts'
-import type { ChangePayload, PageSeoData, PendingSeoChange } from '../types.ts'
+import type { PageSeoData, PendingSeoChange } from '../types.ts'
 import { ColorField, ComboBoxField, ImageField } from './fields.tsx'
 import { CancelButton, CloseButton, ModalBackdrop, Section } from './modal-shell.tsx'
 import { Spinner } from './spinner.tsx'
@@ -148,8 +149,8 @@ export function SeoEditor() {
 		originalValue: string,
 	) => {
 		// Record undo action before updating signal
+		const existing = getPendingSeoChange(id)
 		if (!isApplyingUndoRedo) {
-			const existing = getPendingSeoChange(id)
 			recordChange({
 				type: 'seo',
 				cmsId: id,
@@ -163,29 +164,18 @@ export function SeoEditor() {
 		const isDirty = newValue !== originalValue
 		const change: PendingSeoChange = {
 			id,
+			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id),
 			originalValue,
 			newValue,
 			isDirty,
 		}
 		setPendingSeoChange(id, change)
-	}, [])
+	}, [seoData])
 
 	// Count dirty changes for this editor
 	const dirtyCount = dirtySeoChangesCount.value
 
 	const [isSaving, setIsSaving] = useState(false)
-
-	// Helper to find SEO element by id and get its source info
-	const findSeoElementById = useCallback((id: string): { sourcePath: string; sourceLine: number; sourceSnippet: string; content: string } | null => {
-		const field = findSeoField(seoData, id)
-		if (!field) return null
-		return {
-			sourcePath: field.sourcePath ?? '',
-			sourceLine: field.sourceLine ?? 0,
-			sourceSnippet: field.sourceSnippet ?? '',
-			content: seoFieldValue(field),
-		}
-	}, [seoData])
 
 	const handleSaveAll = useCallback(async () => {
 		const dirtyChanges = Array.from(pendingSeoChanges.value.values()).filter(c => c.isDirty)
@@ -193,23 +183,11 @@ export function SeoEditor() {
 
 		setIsSaving(true)
 		try {
-			const changes: ChangePayload[] = dirtyChanges.map(change => {
-				const sourceInfo = findSeoElementById(change.id)
-				return {
-					cmsId: change.id,
-					newValue: change.newValue,
-					originalValue: sourceInfo?.content ?? change.originalValue,
-					sourcePath: sourceInfo?.sourcePath ?? '',
-					sourceLine: sourceInfo?.sourceLine ?? 0,
-					sourceSnippet: sourceInfo?.sourceSnippet ?? '',
-				}
-			})
-
 			const result = await saveBatchChanges(config.value.apiBase, {
-				changes,
+				changes: dirtyChanges.map(seoChangePayload),
 				meta: {
 					source: 'seo-editor',
-					url: window.location.href,
+					url: shownPageUrl(),
 				},
 			})
 
@@ -226,7 +204,7 @@ export function SeoEditor() {
 		} finally {
 			setIsSaving(false)
 		}
-	}, [findSeoElementById])
+	}, [])
 
 	// Resolve pending state for specialized fields
 	const ogImage = useSeoMeta(seoData?.openGraph?.image)

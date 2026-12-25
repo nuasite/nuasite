@@ -1,4 +1,5 @@
 import type { PageSeoData, SeoSourceInfo } from '../types.ts'
+import type { ChangePayload, PendingSeoChange, SeoEditSource } from './types.ts'
 
 /** An editable SEO tag: its source location and its value (`content`, or `href` for links). */
 export type SeoField = SeoSourceInfo & { content?: string; href?: string }
@@ -24,7 +25,26 @@ export function findSeoField(seo: PageSeoData | undefined, id: string): SeoField
 	return seoFields(seo).find(field => field.id === id)
 }
 
-/** The tag's current value: a meta tag's `content`, a link's `href`. */
+/** Where the tag is written, to keep with an edit of it from its beginning. */
+export function seoEditSource(seo: PageSeoData | undefined, id: string): SeoEditSource | undefined {
+	const field = findSeoField(seo, id)
+	if (!field?.sourcePath) return undefined
+	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: seoFieldValue(field) }
+}
+
+/** The change as the server takes it. One whose source was not known when the edit began names no file, which the server refuses. */
+export function seoChangePayload({ id, newValue, originalValue, source }: PendingSeoChange): ChangePayload {
+	return {
+		cmsId: id,
+		newValue,
+		originalValue: source?.value ?? originalValue,
+		sourcePath: source?.sourcePath ?? '',
+		sourceLine: source?.sourceLine ?? 0,
+		sourceSnippet: source?.sourceSnippet ?? '',
+	}
+}
+
+/** The tag's current value:a meta tag's `content`, a link's `href`. */
 export function seoFieldValue(field: SeoField): string {
 	return field.content ?? field.href ?? ''
 }

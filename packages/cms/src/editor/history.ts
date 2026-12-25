@@ -375,6 +375,7 @@ function applySeoState(
 ): void {
 	signals.setPendingSeoChange(cmsId, {
 		id: cmsId,
+		source: signals.getPendingSeoChange(cmsId)?.source,
 		originalValue,
 		newValue: value,
 		isDirty,

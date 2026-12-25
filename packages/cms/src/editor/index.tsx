@@ -1,7 +1,6 @@
 import { render } from 'preact'
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import type { CmsElementDeselectedMessage, CmsElementSelectedMessage, CmsInboundMessage, CmsSaveResultMessage } from '../types.ts'
-import { fetchManifest } from './api.ts'
 import { AttributeEditor } from './components/attribute-editor.tsx'
 import { BgImageOverlay } from './components/bg-image-overlay.tsx'
 import { BlockEditor } from './components/block-editor.tsx'
@@ -64,6 +63,7 @@ import {
 	toggleShowEditableHighlights,
 	updateSettings,
 } from './signals.ts'
+import { notePageShown } from './shown-page.ts'
 import * as signals from './signals.ts'
 import { hasAnyMarkdownDraft, hasPendingEntryNavigation, loadEditingState, loadSettingsFromStorage, saveSettingsToStorage } from './storage.ts'
 import { STRINGS } from './strings.ts'
@@ -111,9 +111,8 @@ const CmsUI = () => {
 
 	// Fetch manifest on mount so toolbar has collection/SEO data before edit mode
 	useEffect(() => {
-		fetchManifest().then((manifest) => {
-			signals.setManifest(manifest)
-		}).catch(() => {})
+		notePageShown()
+		signals.loadManifest().catch(() => {})
 	}, [])
 
 	// Start over on the new page of a View Transitions navigation (astro:after-swap)

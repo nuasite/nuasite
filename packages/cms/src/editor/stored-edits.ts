@@ -96,8 +96,12 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 	const places = placesOf(page)
 	const elements = new Map(page.map(({ id, el }) => [id, el]))
 	drop(taken, (kind, id, edit) => {
-		if (isInPage(stored, kind, id, elements.get(id))) return 'saved'
-		return isSamePlace(edit.place, places.get(id)) ? 'keep' : 'lost'
+		const isSame = isSamePlace(edit.place, places.get(id))
+		// What the element was edited from is gone from the page when the edit was written. While it is still
+		// there, an element with the edit's content is another one that got the ID.
+		const isReplaced = page.filter(({ key }) => key === edit.place?.key).length === (edit.place?.count ?? 0) - 1
+		if ((isSame || isReplaced) && isInPage(stored, kind, id, elements.get(id))) return 'saved'
+		return isSame ? 'keep' : 'lost'
 	})
 	return taken
 }

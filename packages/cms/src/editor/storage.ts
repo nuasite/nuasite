@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from './constants.ts'
-import { manifest } from './signals.ts'
+import { originOf } from './edit-origins.ts'
+import { shownPagePath } from './shown-page.ts'
 import type {
 	CmsSettings,
 	EditPlace,
@@ -52,7 +53,7 @@ function removeKey(storage: Storage, key: string, label: string): void {
  * under one key would come back on another page, on whatever element has the same ID there.
  */
 export function pageKey(key: string): string {
-	return `${key}:${window.location.pathname.replace(/(?<=.)\/$/, '')}`
+	return `${key}:${shownPagePath()}`
 }
 
 function collectDirtyEdits<C, E>(
@@ -63,7 +64,7 @@ function collectDirtyEdits<C, E>(
 	const edits: Record<string, E & StoredForSource> = {}
 	pendingChanges.forEach((change, cmsId) => {
 		if (!isDirty(change)) return
-		const sourcePath = manifest.value.entries[cmsId]?.sourcePath
+		const sourcePath = originOf(cmsId)?.entry.sourcePath
 		const place = editPlaces.get(cmsId)
 		edits[cmsId] = { ...pickFields(change), ...(sourcePath && { sourcePath }), ...(place && { place }) }
 	})
