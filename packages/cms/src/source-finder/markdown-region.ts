@@ -44,12 +44,14 @@ export function markdownRegionLookup(pageFiles: readonly string[], collections: 
 		read ??= collectionsReadBy(pageFiles, collections)
 		const names = await read
 		const firstWords = text.match(/[\p{L}\p{N}]+/gu)?.slice(0, 5) ?? []
-		const found = await Promise.all(all.filter(({ name }) => names.has(name)).map(async (entry) => {
-			const body = (await parseMarkdownContent(entry))?.body
-			// Parsing the markdown of a whole collection takes long, and few bodies hold these words.
-			if (!body || !firstWords.every(word => body.includes(word))) return []
-			return letters(markdownText(body)) === shown ? [entry] : []
-		}))
+		const found = await Promise.all(
+			all.filter(({ name }) => names.has(name)).map(async (entry) => {
+				const body = (await parseMarkdownContent(entry))?.body
+				// Parsing the markdown of a whole collection takes long, and few bodies hold these words.
+				if (!body || !firstWords.every(word => body.includes(word))) return []
+				return letters(markdownText(body)) === shown ? [entry] : []
+			}),
+		)
 		const [entry, ...others] = found.flat()
 		return others.length === 0 ? entry : undefined
 	}
