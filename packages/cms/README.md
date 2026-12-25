@@ -480,15 +480,16 @@ A component's text often comes in as a prop: `<SectionTitle title="Our garden" /
 ```astro
 ---
 // src/components/SectionTitle.astro
-import { editable, propsOf } from '@nuasite/cms/fields'
+import { editable, type FieldRef, type PropRef, propsOf } from '@nuasite/cms/fields'
 
 interface Props {
 	id: string
-	title: string
+	title: string | FieldRef<string> | PropRef<string>
 	level?: 2 | 3
 }
-const { id, title, level = 2 } = Astro.props
+const { id, level = 2 } = Astro.props
 const p = propsOf(Astro)
+const title = p.title.value
 const Tag = level === 2 ? 'h2' : 'h3'
 ---
 
@@ -498,7 +499,7 @@ const Tag = level === 2 ? 'h2' : 'h3'
 - **Only the element's own text is edited.** The elements beside it (the link above) stay as they are, and what they take from the prop follows after the save. Render a default yourself, as with `level`: `p.title.value` is what the component was given.
 - **The mark is `data-nua-prop="src/components/SectionTitle.astro#title"`.** `<Text field={p.title} as="h2" />` of [`@nuasite/components`](../components) writes it too. By hand it is `data-nua-prop="#title"`, or with the file in front, which a tag held in a variable (`<Tag>`) needs.
 - **It works in every editing mode**, and matching never looks into a marked element. The component has to be under `componentDirs`.
-- **Refs can be handed on.** A component that gives its own `p.heading` to another one's `title` stays the one whose tag is edited. A field reference (`title={f.title}`) stays the field, so the edit goes into the content entry.
+- **Refs can be handed on**, to a prop whose type takes them, as `title` above does, and whose text the component shows from `p.title.value`. `Astro.props.title` is then the reference, and would show as `[object Object]`. A component that gives its own `p.heading` to another one's `title` stays the one whose tag is edited. A field reference (`title={f.title}`) stays the field, so the edit goes into the content entry. Where a prop only ever gets a string, `title: string` and `{title}` from `Astro.props` do.
 - **The text is locked where there is no literal to write**, and a click says why (`propLock` in the page's manifest): the tag gives an expression (`expression`), can give the prop with a spread (`spread`) or does not give it (`default`), the element shows something else than the value (`other-text`), or it is not certain which tag rendered the component (`place`, see [Component Operations](#component-operations)). An item of a loop is locked as an expression.
 - Images are not covered: `editable()` of a prop on an `<img>` does nothing.
 

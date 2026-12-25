@@ -33,12 +33,12 @@ export type PropRefs<P> = {
  * @example
  * ```astro
  * ---
- * interface Props { title: string; level?: 2 | 3 }
- * const { title, level = 2 } = Astro.props
+ * interface Props { title: string | FieldRef<string> | PropRef<string>; level?: 2 | 3 }
+ * const { level = 2 } = Astro.props
  * const p = propsOf(Astro)
  * const Tag = level === 2 ? 'h2' : 'h3'
  * ---
- * <Tag {...editable(p.title)}>{title}<span aria-hidden="true">#</span></Tag>
+ * <Tag {...editable(p.title)}>{p.title.value}<span aria-hidden="true">#</span></Tag>
  * ```
  */
 export function propsOf<P extends object>(astro: { readonly props: P; readonly self?: unknown }): PropRefs<P> {
@@ -63,12 +63,14 @@ export function isPropRef(ref: unknown): ref is PropRef {
 	return typeof ref === 'object' && ref !== null && 'propAddress' in ref
 }
 
-/** Split the value of `data-nua-prop`, or `null` when it is not one. */
+/** Split the value of `data-nua-prop`, or `null` when it is not one. It comes from the page, so a file is never one above the project. */
 export function parsePropAddress(address: string): { file?: string; prop: string } | null {
 	const hash = address.lastIndexOf('#')
 	const prop = address.slice(hash + 1)
 	if (hash < 0 || !/^[^\s"'<>/={}]+$/.test(prop)) return null
-	return hash === 0 ? { prop } : { file: address.slice(0, hash), prop }
+	const file = address.slice(0, hash)
+	if (file.split(/[\\/]/).includes('..')) return null
+	return hash === 0 ? { prop } : { file, prop }
 }
 
 /** The component's file from `src/` on. Never a path of the machine it was built on: that would end up in the page. */
