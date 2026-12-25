@@ -1,15 +1,7 @@
 import { parsePropAddress } from '@nuasite/cms-types'
 import { SPLIT_LIST_ATTRIBUTE } from '../list-item.ts'
 import type { CmsOpenEntryMessage } from '../types.ts'
-import {
-	fetchManifest,
-	fetchPageManifest,
-	type FieldEdit,
-	fieldEntryKey,
-	readFieldHash,
-	saveBatchChanges,
-	saveFieldEdits,
-} from './api.ts'
+import { fetchManifest, fetchPageManifest, type FieldEdit, fieldEntryKey, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
