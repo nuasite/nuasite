@@ -151,24 +151,10 @@ test('unsaved edits come back only on the page they were made on', () => {
 	const element = document.createElement('p')
 	try {
 		openPage('/about')
-		saveEditsToStorage(new Map([['cms-2', {
-			element,
-			originalHTML: 'About us',
-			originalText: 'About us',
-			newText: 'Edited',
-			currentHTML: 'Edited',
-			isDirty: true,
-		}]]))
-		saveImageEditsToStorage(new Map([['cms-3', {
-			element: document.createElement('img'),
-			cmsId: 'cms-3',
-			originalSrc: '/a.jpg',
-			newSrc: '/b.jpg',
-			originalAlt: '',
-			newAlt: '',
-			originalSrcSet: '',
-			isDirty: true,
-		}]]))
+		const text = { element, originalHTML: 'About us', originalText: 'About us', newText: 'Edited', currentHTML: 'Edited', isDirty: true }
+		saveEditsToStorage(new Map([['cms-2', text]]))
+		const image = { originalSrc: '/a.jpg', newSrc: '/b.jpg', originalAlt: '', newAlt: '', originalSrcSet: '', isDirty: true }
+		saveImageEditsToStorage(new Map([['cms-3', { element: document.createElement('img'), cmsId: 'cms-3', ...image }]]))
 
 		openPage('/')
 		expect(loadEditsFromStorage()).toEqual({})

@@ -168,7 +168,22 @@ export interface ColorEditorState {
 	targetRect: ElementRect | null
 }
 
-export interface SavedEdit {
+/** Where on a page an edit was made. */
+export interface EditPlace {
+	/** What the server rendered in the element: its tag, text, `src` and `href`. */
+	key: string
+	/** Which of the elements that render the same it is, and how many there are. */
+	nth: number
+	count: number
+}
+
+/** Every kind of stored edit names the file it was made for, when the manifest knew it, and its place. */
+export interface StoredForSource {
+	sourcePath?: string
+	place?: EditPlace
+}
+
+export interface SavedEdit extends StoredForSource {
 	originalText: string
 	newText: string
 	currentHTML: string
@@ -179,7 +194,7 @@ export interface SavedEdits {
 	[cmsId: string]: SavedEdit
 }
 
-export interface SavedImageEdit {
+export interface SavedImageEdit extends StoredForSource {
 	originalSrc: string
 	newSrc: string
 	originalAlt: string
@@ -191,7 +206,7 @@ export interface SavedImageEdits {
 	[cmsId: string]: SavedImageEdit
 }
 
-export interface SavedColorEdit {
+export interface SavedColorEdit extends StoredForSource {
 	originalClasses: Record<string, Attribute>
 	newClasses: Record<string, Attribute>
 }
@@ -200,7 +215,7 @@ export interface SavedColorEdits {
 	[cmsId: string]: SavedColorEdit
 }
 
-export interface SavedBackgroundImageEdit {
+export interface SavedBackgroundImageEdit extends StoredForSource {
 	originalBgImageClass: string
 	newBgImageClass: string
 	originalBgSize: string
@@ -589,7 +604,7 @@ export interface AttributeEditorState {
 }
 
 /** Saved attribute edit for storage persistence */
-export interface SavedAttributeEdit {
+export interface SavedAttributeEdit extends StoredForSource {
 	originalAttributes: Record<string, Attribute>
 	newAttributes: Record<string, Attribute>
 }

@@ -1,6 +1,8 @@
 import { STORAGE_KEYS } from './constants.ts'
+import { manifest } from './signals.ts'
 import type {
 	CmsSettings,
+	EditPlace,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -11,6 +13,7 @@ import type {
 	SavedColorEdits,
 	SavedEdits,
 	SavedImageEdits,
+	StoredForSource,
 } from './types.ts'
 
 // ============================================================================
@@ -56,12 +59,22 @@ function collectDirtyEdits<C, E>(
 	pendingChanges: Map<string, C>,
 	pickFields: (change: C) => E,
 	isDirty: (change: C) => boolean,
-): Record<string, E> {
-	const edits: Record<string, E> = {}
+): Record<string, E & StoredForSource> {
+	const edits: Record<string, E & StoredForSource> = {}
 	pendingChanges.forEach((change, cmsId) => {
-		if (isDirty(change)) edits[cmsId] = pickFields(change)
+		if (!isDirty(change)) return
+		const sourcePath = manifest.value.entries[cmsId]?.sourcePath
+		const place = editPlaces.get(cmsId)
+		edits[cmsId] = { ...pickFields(change), ...(sourcePath && { sourcePath }), ...(place && { place }) }
 	})
 	return edits
+}
+
+/** The places of the page's elements, stored with each edit (see `stored-edits.ts`). */
+let editPlaces: ReadonlyMap<string, EditPlace> = new Map()
+
+export function setEditPlaces(places: ReadonlyMap<string, EditPlace>): void {
+	editPlaces = places
 }
 
 // ============================================================================
@@ -197,9 +210,15 @@ export function clearBgImageEditsFromStorage(): void {
 
 /** Forget the stored text and image edits of these elements, keeping the rest. */
 export function removeStoredEdits(cmsIds: ReadonlySet<string>): void {
-	const without = <E>(edits: Record<string, E>): Record<string, E> => Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
-	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), without(loadEditsFromStorage()), 'Failed to save edits to storage')
-	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), without(loadImageEditsFromStorage()), 'Failed to save image edits to storage')
+	removeStoredEditsOf(STORAGE_KEYS.PENDING_EDITS, cmsIds)
+	removeStoredEditsOf(STORAGE_KEYS.PENDING_IMAGE_EDITS, cmsIds)
+}
+
+/** Forget the edits one storage key of the page holds of these elements. */
+export function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): void {
+	const edits = readJson<Record<string, unknown>>(sessionStorage, pageKey(storageKey), {}, 'Failed to load edits from storage')
+	const kept = Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
+	writeJson(sessionStorage, pageKey(storageKey), kept, 'Failed to save edits to storage')
 }
 
 // ============================================================================

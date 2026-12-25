@@ -29,7 +29,7 @@ import { Toolbar } from './components/toolbar.tsx'
 import { getConfig } from './config.ts'
 import { CSS, Z_INDEX } from './constants.ts'
 import { disableAllInteractiveElements, enableAllInteractiveElements, logDebug } from './dom.ts'
-import { discardAllChanges, handleColorChange, saveAllChanges, startEditMode, stopEditMode, toggleShowOriginal } from './editor.ts'
+import { discardAllChanges, handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode, toggleShowOriginal } from './editor.ts'
 import { canRedo, canUndo, performRedo, performUndo } from './history.ts'
 import {
 	useBgImageHoverDetection,
@@ -116,17 +116,17 @@ const CmsUI = () => {
 		}).catch(() => {})
 	}, [])
 
-	// Re-fetch manifest on View Transitions navigation (astro:after-swap)
+	// Start over on the new page of a View Transitions navigation (astro:after-swap)
 	useEffect(() => {
 		const onNavigation = () => {
 			// The picked element went with the old page.
 			signals.setSelectModeElement(null)
 			postToParent({ type: 'cms-page-navigated', page: { pathname: window.location.pathname } })
-			fetchManifest().then((manifest) => signals.setManifest(manifest)).catch(() => {})
+			handlePageChange(signals.config.value, updateUI)
 		}
 		document.addEventListener('astro:after-swap', onNavigation)
 		return () => document.removeEventListener('astro:after-swap', onNavigation)
-	}, [])
+	}, [updateUI])
 
 	// Auto-restore edit mode if it was active before a page refresh (e.g. after save triggers HMR)
 	useEffect(() => {

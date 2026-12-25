@@ -50,11 +50,6 @@ import { postToParent } from './post-message.ts'
 import * as signals from './signals.ts'
 import {
 	clearAllEditsFromStorage,
-	loadAttributeEditsFromStorage,
-	loadBgImageEditsFromStorage,
-	loadColorEditsFromStorage,
-	loadEditsFromStorage,
-	loadImageEditsFromStorage,
 	loadPendingEntryNavigation,
 	removeStoredEdits,
 	saveAttributeEditsToStorage,
@@ -63,7 +58,9 @@ import {
 	saveEditingState,
 	saveEditsToStorage,
 	saveImageEditsToStorage,
+	setEditPlaces,
 } from './storage.ts'
+import { dropChangedEdits, placesOf, takeStoredEdits } from './stored-edits.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
@@ -291,16 +288,15 @@ export async function startEditMode(
 	stopWatchingPage = null
 	editSession = null
 
-	const savedEdits = loadEditsFromStorage()
-	const savedImageEdits = loadImageEditsFromStorage()
-	const savedColorEdits = loadColorEditsFromStorage()
-	const savedAttributeEdits = loadAttributeEditsFromStorage()
+	undoEarlyPaint()
+	const taken = takeStoredEdits(listPageElements(renderedState))
+	const { stored } = taken
 
 	// Paint saved edits before awaiting the manifest so slow fetches don't show stale text.
 	// The captured pre-paint state is read by the wiring loop later as the pendingChange origin —
 	// without it the source writer would search the source file for the already-edited text.
 	const preEagerPaintDomState = new Map<string, { html: string; text: string }>()
-	for (const [cmsId, edit] of Object.entries(savedEdits)) {
+	for (const [cmsId, edit] of Object.entries(stored.savedEdits)) {
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`) as HTMLElement | null
 		if (!el) continue
 		// An entry field the host edits is not painted; the wiring loop drops its edit.
@@ -310,32 +306,39 @@ export async function startEditMode(
 			text: getEditableTextFromElement(el),
 		})
 		if (el.innerHTML !== edit.currentHTML) {
+			earlyPaint.push({ el, html: el.innerHTML, shown: textOfHtml(edit.currentHTML) })
 			el.innerHTML = edit.currentHTML
 		}
 	}
 
 	try {
 		const manifest = await fetchManifest()
+		// Edit mode was stopped or started again while the manifest loaded, maybe on another page.
+		if (editModeSignal.aborted) return
 		signals.setManifest(manifest)
 		const entryCount = getManifestEntryCount(manifest)
 		logDebug(config.debug, 'Loaded manifest with', entryCount, 'entries')
 		fieldBaseHashesLoading = loadFieldBaseHashes(config.apiBase, manifest)
 	} catch (err) {
 		console.error('[CMS] Failed to load manifest:', err)
+		// Nothing tracks the edits: left painted, they would be taken for the page's own content by the next start.
+		if (!editModeSignal.aborted) undoEarlyPaint()
 		return
 	}
-	// Edit mode was stopped or started again while the manifest loaded.
-	if (editModeSignal.aborted) return
+	dropChangedEdits(taken, signals.manifest.value)
+	for (const cmsId of taken.gone.savedEdits) {
+		const painted = preEagerPaintDomState.get(cmsId)
+		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`)
+		if (painted && el) el.innerHTML = painted.html
+	}
+	earlyPaint = []
+	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
 	wirePage({
 		config,
 		manifest: signals.manifest.value,
 		signal: editModeSignal,
 		onStateChange,
-		savedEdits,
-		savedImageEdits,
-		savedColorEdits,
-		savedAttributeEdits,
-		savedBgImageEdits: loadBgImageEditsFromStorage(),
+		...stored,
 		preEagerPaintDomState,
 		handedOver: new Set<string>(),
 		page: [],
@@ -361,6 +364,45 @@ export async function startEditMode(
 	}
 }
 
+/** The stored edits painted by a start of edit mode that still waits for its manifest, each with what the page had there. */
+let earlyPaint: Array<{ el: HTMLElement; html: string; shown: string }> = []
+
+/** Give the page back what it rendered, when that start is stopped, replaced by another or fails. The edits stay stored. */
+function undoEarlyPaint(): void {
+	// In reverse: an element inside another one was painted after it. One a page update rewrote meanwhile is left alone.
+	for (const { el, html, shown } of earlyPaint.reverse()) {
+		if (textOfHtml(el.innerHTML) === shown) el.innerHTML = html
+	}
+	earlyPaint = []
+}
+
+/** How many pages a client router showed; work started on an earlier one must not touch the current one. */
+let pageVisit = 0
+
+/**
+ * A client router put another page in the document. The edits of the old one stay stored under its own
+ * path: here their IDs name other elements. Edit mode, when on, starts over on the new page.
+ */
+export function handlePageChange(config: CmsConfig, onStateChange?: () => void): void {
+	pageVisit++
+	const wasEditing = signals.isEditing.value
+	if (wasEditing) stopEditMode(onStateChange)
+	signals.batch(() => {
+		for (const { mapSignal } of Object.values(signals.changeRegistry)) mapSignal.value = new Map()
+		signals.setCurrentEditingId(null)
+	})
+	setEditPlaces(new Map())
+	clearHistory()
+	if (wasEditing) {
+		void startEditMode(config, onStateChange)
+		return
+	}
+	const visit = pageVisit
+	fetchManifest().then((manifest) => {
+		if (visit === pageVisit) signals.setManifest(manifest)
+	}).catch(() => {})
+}
+
 /** Make every CMS element on the page editable for the session, and remember which ones the page had. */
 function wirePage(session: EditSession): void {
 	editSession = session
@@ -370,6 +412,7 @@ function wirePage(session: EditSession): void {
 		if (id) session.wired.set(el, id)
 	})
 	session.page = listPageElements(renderedState)
+	setEditPlaces(placesOf(session.page))
 	if (session.handedOver.size > 0) {
 		removeStoredEdits(session.handedOver)
 		forgetHistory(session.handedOver)
@@ -1036,7 +1079,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			savedEdit = undefined
 			el.innerHTML = originalHTML
 			removeStoredEdits(new Set([cmsId]))
-			signals.showToast(STRINGS.editor.unsavedListDropped, 'info')
+			signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
 		}
 
 		let currentHTML = originalHTML
@@ -1232,6 +1275,7 @@ export function stopEditMode(onStateChange?: () => void): void {
 	document.removeEventListener('selectionchange', trackCaret)
 	editSession = null
 	caret = null
+	undoEarlyPaint()
 	cleanupHighlightSystem()
 	onStateChange?.()
 
@@ -1526,6 +1570,7 @@ async function saveDirtyChanges(
 	}
 
 	signals.isSaving.value = true
+	const visit = pageVisit
 	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
 	sentEdits = new Map(sent.map(id => [id, {
 		id,
@@ -1749,6 +1794,10 @@ async function saveDirtyChanges(
 		const errors = [...(fieldResult.errors ?? []), ...(batchResult.errors ?? [])]
 		const result = { updated: fieldResult.updated + batchResult.updated, ...(errors.length > 0 ? { errors } : {}) }
 
+		// The page was left meanwhile: its IDs name elements of another one now. What was saved is still
+		// stored for the old page, and is recognized there as written.
+		if (visit !== pageVisit) return { success: errors.length === 0, ...result }
+
 		// Mark what was sent as saved. An edit made while the save ran was not sent, so it stays dirty, and
 		// so does a change the server refused: the next page update would replace it otherwise. The answer names
 		// elements, not kinds of change, so with one refused all of the element's stay; the next update tells
@@ -1827,6 +1876,7 @@ async function saveDirtyChanges(
 				}))
 			})
 		})
+		setEditPlaces(placesOf(listPageElements(renderedState)))
 
 		// A refused change is the only copy of what the user typed that still exists
 		// outside the DOM, so the recovery snapshot and the undo history outlive a
@@ -1853,7 +1903,7 @@ async function saveDirtyChanges(
 	} catch (err) {
 		console.error('[CMS] Save failed:', err)
 		// Save all edits to storage on failure so they can be recovered
-		saveUnsavedEditsToStorage()
+		if (visit === pageVisit) saveUnsavedEditsToStorage()
 		throw err
 	} finally {
 		signals.isSaving.value = false
