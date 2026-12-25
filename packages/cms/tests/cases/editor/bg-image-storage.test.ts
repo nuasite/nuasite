@@ -3,6 +3,7 @@ import {
 	clearAllEditsFromStorage,
 	clearBgImageEditsFromStorage,
 	loadBgImageEditsFromStorage,
+	pageKey,
 	saveBgImageEditsToStorage,
 } from '../../../src/editor/storage'
 import type { PendingBackgroundImageChange } from '../../../src/editor/types'
@@ -36,7 +37,7 @@ test('saveBgImageEditsToStorage saves dirty changes', () => {
 
 	saveBgImageEditsToStorage(pendingChanges)
 
-	const stored = sessionStorage.getItem('cms-pending-bg-image-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-bg-image-edits'))
 	expect(stored).not.toBeNull()
 
 	const parsed = JSON.parse(stored!)
@@ -69,7 +70,7 @@ test('saveBgImageEditsToStorage does not save clean changes', () => {
 
 	saveBgImageEditsToStorage(pendingChanges)
 
-	const stored = sessionStorage.getItem('cms-pending-bg-image-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-bg-image-edits'))
 	expect(stored).not.toBeNull()
 
 	const parsed = JSON.parse(stored!)
@@ -90,7 +91,7 @@ test('loadBgImageEditsFromStorage returns saved edits', () => {
 		},
 	}
 
-	sessionStorage.setItem('cms-pending-bg-image-edits', JSON.stringify(edits))
+	sessionStorage.setItem(pageKey('cms-pending-bg-image-edits'), JSON.stringify(edits))
 
 	const loaded = loadBgImageEditsFromStorage()
 	expect(loaded['test-id']).toBeDefined()
@@ -104,30 +105,30 @@ test('loadBgImageEditsFromStorage returns empty object when no data', () => {
 })
 
 test('loadBgImageEditsFromStorage handles invalid JSON gracefully', () => {
-	sessionStorage.setItem('cms-pending-bg-image-edits', 'invalid json')
+	sessionStorage.setItem(pageKey('cms-pending-bg-image-edits'), 'invalid json')
 
 	const loaded = loadBgImageEditsFromStorage()
 	expect(loaded).toEqual({})
 })
 
 test('clearBgImageEditsFromStorage removes stored data', () => {
-	sessionStorage.setItem('cms-pending-bg-image-edits', JSON.stringify({ test: 'data' }))
+	sessionStorage.setItem(pageKey('cms-pending-bg-image-edits'), JSON.stringify({ test: 'data' }))
 
 	clearBgImageEditsFromStorage()
 
-	const stored = sessionStorage.getItem('cms-pending-bg-image-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-bg-image-edits'))
 	expect(stored).toBeNull()
 })
 
 test('clearAllEditsFromStorage also clears bg image edits', () => {
-	sessionStorage.setItem('cms-pending-bg-image-edits', JSON.stringify({ test: 'data' }))
-	sessionStorage.setItem('cms-pending-edits', JSON.stringify({ text: 'data' }))
+	sessionStorage.setItem(pageKey('cms-pending-bg-image-edits'), JSON.stringify({ test: 'data' }))
+	sessionStorage.setItem(pageKey('cms-pending-edits'), JSON.stringify({ text: 'data' }))
 
 	clearAllEditsFromStorage()
 
-	const bgImageStored = sessionStorage.getItem('cms-pending-bg-image-edits')
+	const bgImageStored = sessionStorage.getItem(pageKey('cms-pending-bg-image-edits'))
 	expect(bgImageStored).toBeNull()
 
-	const textStored = sessionStorage.getItem('cms-pending-edits')
+	const textStored = sessionStorage.getItem(pageKey('cms-pending-edits'))
 	expect(textStored).toBeNull()
 })

@@ -44,6 +44,14 @@ function removeKey(storage: Storage, key: string, label: string): void {
 	}
 }
 
+/**
+ * The key a page's unsaved edits are stored under. Element IDs start again on every page, so edits kept
+ * under one key would come back on another page, on whatever element has the same ID there.
+ */
+export function pageKey(key: string): string {
+	return `${key}:${window.location.pathname.replace(/(?<=.)\/$/, '')}`
+}
+
 function collectDirtyEdits<C, E>(
 	pendingChanges: Map<string, C>,
 	pickFields: (change: C) => E,
@@ -67,15 +75,15 @@ export function saveEditsToStorage(pendingChanges: Map<string, PendingChange>): 
 		currentHTML: c.currentHTML,
 		hasStyledContent: c.hasStyledContent,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_EDITS, edits, 'Failed to save edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), edits, 'Failed to save edits to storage')
 }
 
 export function loadEditsFromStorage(): SavedEdits {
-	return readJson<SavedEdits>(sessionStorage, STORAGE_KEYS.PENDING_EDITS, {}, 'Failed to load edits from storage')
+	return readJson<SavedEdits>(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), {}, 'Failed to load edits from storage')
 }
 
 export function clearEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_EDITS, 'Failed to clear edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), 'Failed to clear edits from storage')
 }
 
 // ============================================================================
@@ -90,20 +98,20 @@ export function saveImageEditsToStorage(pendingImageChanges: Map<string, Pending
 		newAlt: c.newAlt,
 		originalSrcSet: c.originalSrcSet,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, edits, 'Failed to save image edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), edits, 'Failed to save image edits to storage')
 }
 
 export function loadImageEditsFromStorage(): SavedImageEdits {
 	return readJson<SavedImageEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_IMAGE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS),
 		{},
 		'Failed to load image edits from storage',
 	)
 }
 
 export function clearImageEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, 'Failed to clear image edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), 'Failed to clear image edits from storage')
 }
 
 // ============================================================================
@@ -115,20 +123,20 @@ export function saveColorEditsToStorage(pendingColorChanges: Map<string, Pending
 		originalClasses: c.originalClasses,
 		newClasses: c.newClasses,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_COLOR_EDITS, edits, 'Failed to save color edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS), edits, 'Failed to save color edits to storage')
 }
 
 export function loadColorEditsFromStorage(): SavedColorEdits {
 	return readJson<SavedColorEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_COLOR_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS),
 		{},
 		'Failed to load color edits from storage',
 	)
 }
 
 export function clearColorEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_COLOR_EDITS, 'Failed to clear color edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS), 'Failed to clear color edits from storage')
 }
 
 // ============================================================================
@@ -140,20 +148,20 @@ export function saveAttributeEditsToStorage(pendingAttributeChanges: Map<string,
 		originalAttributes: c.originalAttributes,
 		newAttributes: c.newAttributes,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, edits, 'Failed to save attribute edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS), edits, 'Failed to save attribute edits to storage')
 }
 
 export function loadAttributeEditsFromStorage(): SavedAttributeEdits {
 	return readJson<SavedAttributeEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS),
 		{},
 		'Failed to load attribute edits from storage',
 	)
 }
 
 export function clearAttributeEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, 'Failed to clear attribute edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS), 'Failed to clear attribute edits from storage')
 }
 
 // ============================================================================
@@ -171,27 +179,27 @@ export function saveBgImageEditsToStorage(pendingBgImageChanges: Map<string, Pen
 		originalBgRepeat: c.originalBgRepeat,
 		newBgRepeat: c.newBgRepeat,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, edits, 'Failed to save bg image edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS), edits, 'Failed to save bg image edits to storage')
 }
 
 export function loadBgImageEditsFromStorage(): SavedBackgroundImageEdits {
 	return readJson<SavedBackgroundImageEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_BG_IMAGE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS),
 		{},
 		'Failed to load bg image edits from storage',
 	)
 }
 
 export function clearBgImageEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, 'Failed to clear bg image edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS), 'Failed to clear bg image edits from storage')
 }
 
 /** Forget the stored text and image edits of these elements, keeping the rest. */
 export function removeStoredEdits(cmsIds: ReadonlySet<string>): void {
 	const without = <E>(edits: Record<string, E>): Record<string, E> => Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_EDITS, without(loadEditsFromStorage()), 'Failed to save edits to storage')
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, without(loadImageEditsFromStorage()), 'Failed to save image edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), without(loadEditsFromStorage()), 'Failed to save edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), without(loadImageEditsFromStorage()), 'Failed to save image edits to storage')
 }
 
 // ============================================================================

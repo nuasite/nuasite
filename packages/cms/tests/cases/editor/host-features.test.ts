@@ -35,7 +35,7 @@ import {
 	setCurrentEditingId,
 	setFeatures,
 } from '../../../src/editor/signals'
-import { loadEditsFromStorage, loadMarkdownDraft, saveMarkdownDraft } from '../../../src/editor/storage'
+import { loadEditsFromStorage, loadMarkdownDraft, pageKey, saveMarkdownDraft } from '../../../src/editor/storage'
 import type { CollectionDefinition } from '../../../src/editor/types'
 import type { CmsFeatures, CmsManifest, CmsPostMessage, CollectionEntry } from '../../../src/types'
 
@@ -621,7 +621,7 @@ describe('edit mode on an entry page, when the host edits entries', () => {
 
 	test('a stored page edit of an entry field is not painted when edit mode starts with the flag', async () => {
 		sessionStorage.setItem(
-			STORAGE_KEYS.PENDING_EDITS,
+			pageKey(STORAGE_KEYS.PENDING_EDITS),
 			JSON.stringify({ 'entry-title': { originalText: 'Hello', newText: 'Edited', currentHTML: 'Edited', hasStyledContent: false } }),
 		)
 		host({ openEntriesInParent: true })
