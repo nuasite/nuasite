@@ -31,7 +31,9 @@ test('what is typed while the SEO editor saves stays in the form, unsaved, and i
 	const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(save, { preconnect: () => {} }))
 	try {
 		const manifestWith = (content: string) => {
-			const title = { id: 'cms-seo-0', content, sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: `<title>${content}</title>` }
+			const source = { sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: `<title>${content}</title>` }
+			// The manifest trims the title.
+			const title = { id: 'cms-seo-0', content: content.trim(), ...source }
 			return { entries: {}, components: {}, componentDefinitions: {}, seo: { title } }
 		}
 		const manifest = manifestWith('Old')
@@ -50,7 +52,7 @@ test('what is typed while the SEO editor saves stays in the form, unsaved, and i
 				field.dispatchEvent(new Event('input', { bubbles: true }))
 			})
 
-		await type('Sent')
+		await type('Sent ')
 		const clickSave = () => act(() => [...root.querySelectorAll('button')].find(button => button.textContent === 'Save Changes')!.click())
 		await clickSave()
 		await type('Sent and more')
@@ -65,17 +67,17 @@ test('what is typed while the SEO editor saves stays in the form, unsaved, and i
 		// The source has the sent value, so the one before it is a change too.
 		await type('Old')
 		expect(signals.totalDirtyCount.value).toBe(1)
-		await type('Sent')
+		await type('Sent ')
 		expect(signals.totalDirtyCount.value).toBe(0)
 
 		// Typed before the manifest has the saved value, saved after.
 		await type('Sent again')
 		await act(() => {
-			signals.manifest.value = manifestWith('Sent')
+			signals.setManifest(manifestWith('Sent '))
 		})
 		await clickSave()
 		await act(() => new Promise(resolve => setTimeout(resolve, 10)))
-		expect(sent.at(-1)?.changes).toMatchObject([{ newValue: 'Sent again', originalValue: 'Sent', sourceSnippet: '<title>Sent</title>' }])
+		expect(sent.at(-1)?.changes).toMatchObject([{ newValue: 'Sent again', originalValue: 'Sent', sourceSnippet: '<title>Sent </title>' }])
 		expect(signals.isSeoEditorOpen.value).toBe(false)
 		// Nothing is left to undo into a value that would pass for the saved one.
 		expect(canUndo.value).toBe(false)

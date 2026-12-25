@@ -2138,6 +2138,7 @@ function setupMarkdownClickHandler(
 		stopEditorClick(e)
 
 		logDebug(config.debug, 'Markdown element clicked:', cmsId)
+		const isDuringSave = signals.isSaving.value
 
 		// Refresh manifest to get the latest content
 		try {
@@ -2172,7 +2173,13 @@ function setupMarkdownClickHandler(
 				return
 			}
 			// Edit mode was set up again while this loaded (e.g. the host took over entry editing).
-			if (signal.aborted) return
+			if (signal.aborted) {
+				// After a save the page update does it, and the element can have another ID now.
+				if (isDuringSave && editSession && !signals.opensEntriesInParent.value) signals.showToast(STRINGS.editor.markdownPageUpdated, 'info')
+				return
+			}
+			// An editor opened while this loaded can hold unsaved text: it stays.
+			if (signals.isMarkdownEditorOpen.value) return
 
 			// Set the markdown page data
 			signals.setMarkdownPage({

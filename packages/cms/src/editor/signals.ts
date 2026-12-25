@@ -5,6 +5,7 @@ import { fetchManifest, getMarkdownContent } from './api.ts'
 import type { ToastMessage, ToastType } from './components/toast/types.ts'
 import { getConfig } from './config.ts'
 import { buildOpenEntryMessage, buildOpenEntryMessageForFile, isEditedInHost, postToParent } from './post-message.ts'
+import { findSeoField, seoFieldValue } from './seo-fields.ts'
 import { currentVisit, forgetPageShown } from './shown-page.ts'
 import { clearMarkdownDraft, hasPendingEntryNavigation, loadMarkdownDraft, loadPendingEntryNavigation, saveMarkdownDraft } from './storage.ts'
 import { STRINGS } from './strings.ts'
@@ -29,6 +30,7 @@ import type {
 	MediaItem,
 	MediaLibraryState,
 	MediaUploadContext,
+	PageSeoData,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -751,7 +753,18 @@ export async function loadManifest(): Promise<void> {
 }
 
 export function setManifest(newManifest: CmsManifest): void {
-	manifest.value = newManifest
+	const valueIn = (source: CmsManifest, id: string) => {
+		const field = findSeoField((source as { seo?: PageSeoData }).seo, id)
+		return field && seoFieldValue(field)
+	}
+	batch(() => {
+		// A saved SEO value is kept only until the source says another one than before the save.
+		for (const { id, isDirty } of pendingSeoChanges.value.values()) {
+			const value = valueIn(newManifest, id)
+			if (!isDirty && value !== undefined && value !== valueIn(manifest.value, id)) deletePendingSeoChange(id)
+		}
+		manifest.value = newManifest
+	})
 }
 
 export function setEnabled(enabled: boolean): void {
@@ -1185,8 +1198,11 @@ async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) =>
 	// The host's features arrive after `cms-ready`, so it may take over entry editing while this
 	// loads, before or while the draft prompt is up.
 	if (handOverPageEntry(collection, wanted)) return true
+	// An editor opened while this loaded can hold unsaved text: it stays.
+	if (isMarkdownEditorOpen.value) return true
 	const recovered = await maybeRecoverDraft(collection.sourcePath, frontmatter, content)
 	if (handOverPageEntry(collection, wanted)) return true
+	if (isMarkdownEditorOpen.value) return true
 	if (!isInlineEditingEnabled.value) return false
 
 	markdownEditorState.value = {
@@ -1362,6 +1378,8 @@ export function closeCollectionsBrowser(): void {
 	collectionsBrowserState.value = createInitialCollectionsBrowserState()
 }
 
+let lastEntryOpening = 0
+
 /**
  * Open the markdown editor for an existing collection entry.
  * Fetches markdown content via the API and opens in edit mode.
@@ -1379,7 +1397,12 @@ export async function openMarkdownEditorForEntry(
 	}
 
 	// Not before a running save of the page ends: nothing may be typed over an entry that is not loaded yet.
-	if (isSaving.value) await pageSaveEnd()
+	// The last entry asked for opens then, unless an editor was opened meanwhile: it can hold unsaved text.
+	const opening = ++lastEntryOpening
+	if (isSaving.value) {
+		await pageSaveEnd()
+		if (opening !== lastEntryOpening || isMarkdownEditorOpen.value) return
+	}
 
 	// Open the editor immediately with placeholder content so the modal
 	// transition feels seamless — content streams in once fetched.

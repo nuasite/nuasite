@@ -953,6 +953,83 @@ describe('while a save runs, on a page the server does not update', () => {
 		}
 	})
 
+	test('an entry clicked while a save runs does not replace an editor opened meanwhile', async () => {
+		const definition: CollectionDefinition = {
+			name: 'posts',
+			label: 'Posts',
+			path: 'src/content/posts',
+			entryCount: 1,
+			fields: [],
+			fileExtension: 'md',
+		}
+		const paths = ['src/content/posts/a.md', 'src/content/posts/b.md'] as const
+		readEntryFile = async () => ({ filePath: paths[1], content: 'Body', frontmatter: {} })
+		for (const isFormOpened of [true, false]) {
+			await open()
+			type('cms-0', 'Sent')
+			const opening: Array<Promise<void>> = []
+			beforeSaveAnswer = () => {
+				for (const path of paths) opening.push(signals.openMarkdownEditorForEntry('posts', 'x', path, definition))
+				if (!isFormOpened) return
+				signals.openMarkdownEditorForNewPage('posts', definition)
+				signals.updateMarkdownContent('Typed')
+			}
+			await saveAllChanges(config)
+			await Promise.all(opening)
+			expect(signals.markdownEditorState.value).toMatchObject(
+				isFormOpened
+					? { mode: 'create', currentPage: { content: 'Typed', isDirty: true } }
+					// Without one, the entry clicked last opens.
+					: { mode: 'edit', currentPage: { filePath: paths[1], content: 'Body' } },
+			)
+		}
+	})
+
+	test('a click on Markdown content that the page update after a save cuts short says so', async () => {
+		page = withTexts('Garden', 'Sow in March', ['Peas'])
+		page.html += '<div data-cms-id="cms-3" data-cms-markdown><p>Body</p></div>'
+		page.entries['cms-3'] = { tag: 'div', text: 'Body', contentPath: 'src/content/posts/a.md' }
+		readEntryFile = async () => {
+			await new Promise(resolve => setTimeout(resolve, 20))
+			return { filePath: 'src/content/posts/a.md', content: 'Body', frontmatter: {} }
+		}
+		await open()
+		type('cms-0', 'Sent')
+		beforeSaveAnswer = () => el('cms-3').click()
+		await saveAllChanges(config)
+		await new Promise(resolve => setTimeout(resolve, 60))
+		expect(signals.isMarkdownEditorOpen.value).toBe(false)
+		expect(toasts()).toEqual([STRINGS.editor.markdownPageUpdated])
+
+		el('cms-3').click()
+		await new Promise(resolve => setTimeout(resolve, 60))
+		expect(signals.currentMarkdownPage.value).toMatchObject({ content: 'Body' })
+	})
+
+	test('an SEO title saved with a space at its end can be changed and saved again', async () => {
+		const withTitle = (title: string, content = title.trim()) => {
+			const source = { sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: `<title>${title}</title>` }
+			return { ...withTexts('Garden', 'Sow in March', ['Peas']), seo: { title: { id: 'cms-seo-0', content, ...source } } }
+		}
+		page = withTitle('Old')
+		await open()
+		signals.setPendingSeoChange('cms-seo-0', { id: 'cms-seo-0', originalValue: 'Old', newValue: 'Sent ', isDirty: true })
+		beforeSaveAnswer = () => {
+			page = withTitle('Sent ')
+			signals.updatePendingSeoChange('cms-seo-0', change => ({ ...change, newValue: 'Sent and more' }))
+		}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		await settle()
+		beforeSaveAnswer = () => {
+			page = withTitle('Sent and more')
+		}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(sentUpdates.at(-1)).toMatchObject([{ newValue: 'Sent and more', originalValue: 'Sent', sourceSnippet: '<title>Sent </title>' }])
+		await settle()
+		// The manifest has it now, so the next edit begins on what the source says, whoever writes it.
+		expect(signals.pendingSeoChanges.value.size).toBe(0)
+	})
+
 	test('the media library stays open for the SEO editor that stays open', async () => {
 		type('cms-0', 'Sent')
 		beforeSaveAnswer = () => {

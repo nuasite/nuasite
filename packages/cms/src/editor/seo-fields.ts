@@ -27,12 +27,15 @@ export function findSeoField(seo: PageSeoData | undefined, id: string): SeoField
 
 /**
  * Where the tag is written, to keep with an edit made over `originalValue`. Unknown while `seo` has another value
- * there: after a save it still names the place of the value that the save has replaced.
+ * there: after a save it still names the place of the value that the save has replaced. Whitespace around the
+ * value does not count, as the manifest trims the title.
  */
 export function seoEditSource(seo: PageSeoData | undefined, id: string, originalValue: string): SeoEditSource | undefined {
 	const field = findSeoField(seo, id)
-	if (!field?.sourcePath || seoFieldValue(field) !== originalValue) return undefined
-	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: originalValue }
+	if (!field?.sourcePath) return undefined
+	const value = seoFieldValue(field)
+	if (value.trim() !== originalValue.trim()) return undefined
+	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value }
 }
 
 /**
