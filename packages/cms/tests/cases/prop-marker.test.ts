@@ -44,7 +44,8 @@ const page = (template: string, script = '') =>
 	`---\nimport SectionTitle from '../components/SectionTitle.astro'\nimport Card from '../components/Card.astro'\n${script}---\n<main>\n${template}\n</main>\n`
 
 async function open(source: string, body: string, { files = {}, editing }: { files?: Record<string, string>; editing?: EditingMode } = {}) {
-	const config = `import { defineConfig } from '@nuasite/nua/config'\nexport default defineConfig({ nua: { cms: { cmsConfig: { editing: '${editing}' } } } })\n`
+	const config =
+		`import { defineConfig } from '@nuasite/nua/config'\nexport default defineConfig({ nua: { cms: { cmsConfig: { editing: '${editing}' } } } })\n`
 	const fs = createMemoryFileSystem({
 		[TITLE]: TITLE_SOURCE,
 		[CARD]: CARD_SOURCE,

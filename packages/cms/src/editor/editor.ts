@@ -45,6 +45,7 @@ import {
 	setupListEditing,
 } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
+import { hasOwnText, setupOwnText, writeOwnText } from './own-text.ts'
 import {
 	listPageElements,
 	matchPageElements,
@@ -61,7 +62,6 @@ import {
 	withSavedContent,
 	writeTextSelection,
 } from './page-update.ts'
-import { hasOwnText, setupOwnText, writeOwnText } from './own-text.ts'
 import { postToParent } from './post-message.ts'
 import { seoChangePayload } from './seo-fields.ts'
 import { currentVisit, notePageShown, shownPageUrl } from './shown-page.ts'
@@ -1795,7 +1795,7 @@ async function saveDirtyChanges(
 			const prop = entry?.propAddress ? parsePropAddress(entry.propAddress)?.prop : undefined
 			if (prop !== undefined) return { ...payload, propName: prop }
 
-			if (change.childCmsElements &&change.childCmsElements.length > 0) {
+			if (change.childCmsElements && change.childCmsElements.length > 0) {
 				payload.childCmsIds = change.childCmsElements.map(c => c.id)
 			}
 

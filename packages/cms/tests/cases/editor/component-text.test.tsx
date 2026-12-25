@@ -180,7 +180,12 @@ describe('an outermost element of a component that holds text', () => {
 
 	test('marked with a prop that cannot be written says so on a click, and leaves its component to Alt and to a click beside it', async () => {
 		const page = manifestWith('tag')
-		page.entries['t-intro'] = { ...page.entries['t-intro']!, sourcePath: undefined, propAddress: 'src/components/Steps.astro#intro', propLock: 'expression' }
+		page.entries['t-intro'] = {
+			...page.entries['t-intro']!,
+			sourcePath: undefined,
+			propAddress: 'src/components/Steps.astro#intro',
+			propLock: 'expression',
+		}
 		await open(page)
 		expect(await click(101, 101)).toBeNull()
 		expect(await hover(101, 101)).toBe('nothing')
