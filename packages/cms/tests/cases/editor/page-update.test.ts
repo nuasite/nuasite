@@ -455,7 +455,7 @@ describe('the dev server patches the page in edit mode', () => {
 
 	/** A page with a list edited as a whole and a paragraph after it. */
 	const withList = (items: string[], other: string) => ({
-		html: `<ul data-cms-id="cms-0">\n${items.map(item => `<li>${item}</li>\n`).join('')}</ul><p data-cms-id="cms-1">${other}</p>`,
+		html: `<ul data-cms-id="cms-0">${items.map(item => `\n\t<li>${item}</li>`).join('')}\n</ul><p data-cms-id="cms-1">${other}</p>`,
 		entries: { 'cms-0': { tag: 'ul', text: items.join('\n'), isList: true }, 'cms-1': { text: other } },
 	})
 	/** Add an item at the end of the list, as Enter and typing do. */
