@@ -61,7 +61,9 @@ export function tagEnd(text: string, start: number): number {
 	for (let i = start + 1; i < text.length; i++) {
 		const ch = text[i]!
 		if (quote) {
-			if (ch === quote) quote = null
+			// A string of an expression can escape its quote, an attribute's value cannot.
+			if (ch === '\\' && braces > 0) i++
+			else if (ch === quote) quote = null
 			continue
 		}
 		if (braces > 0) {

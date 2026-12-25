@@ -448,8 +448,9 @@ export async function processHtml(
 		if (renderedFiles.size > 0) await annotateMarkedTag(node, address, renderedFiles)
 		const place = ownTextPlace(node)
 		if (place !== undefined) node.setAttribute(OWN_TEXT_ATTRIBUTE, String(place))
-		// A prop that was given a field reference is that field, and an image is not a text.
-		if (node.getAttribute(attributeName) || node.hasAttribute('data-nua-field') || node.tagName.toLowerCase() === 'img') continue
+		// A prop that was given a field reference is that field or its list, and an image is not a text.
+		if (node.getAttribute(attributeName) || node.hasAttribute('data-nua-field') || node.hasAttribute('data-nua-list')) continue
+		if (node.tagName.toLowerCase() === 'img') continue
 		if (!getTextContent(node).trim()) continue
 		const id = getNextId()
 		node.setAttribute(attributeName, id)

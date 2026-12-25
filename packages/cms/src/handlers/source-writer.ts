@@ -8,6 +8,7 @@ import { isInlineFormatting } from '../html-processor.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
+import { projectRelativeSource } from '../source-finder/source-files.ts'
 import type { CmsManifest, ManifestEntry } from '../types.ts'
 import { acquireFileLock, escapeRegex, escapeReplacement, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
 import { isWithin, moveRange, placeOf, type Range, SOURCE_CHANGED } from './change-place.ts'
@@ -21,9 +22,8 @@ import {
 	NAMED_ENTITIES,
 	pickElement,
 	selfClosingSlash,
-	tagEnd,
 } from './element-span.ts'
-import { showsValue } from './prop-source.ts'
+import { showsLiteral } from './prop-source.ts'
 import { propLiteral, type TagAttribute } from './tag-attributes.ts'
 import { applyListChange } from './template-list.ts'
 import { escapeTemplateText } from './template-text.ts'
@@ -52,14 +52,14 @@ export async function handleUpdate(
 		}
 		: manifestWriter.getGlobalManifest()
 
-	// Group changes by source file
+	// Group changes by source file, which the entries of one page spell in more than one way
 	const changesByFile: Record<string, ChangePayload[]> = {}
 	for (const change of changes) {
-		const filePath = change.sourcePath
-		if (!filePath) {
+		if (!change.sourcePath) {
 			errors.push({ cmsId: change.cmsId, error: 'No file path in change payload' })
 			continue
 		}
+		const filePath = projectRelativeSource(change.sourcePath)
 		if (!changesByFile[filePath]) {
 			changesByFile[filePath] = []
 		}
@@ -173,12 +173,16 @@ export async function applyChanges(
 			continue
 		}
 		if (result.content === newContent) {
-			if (!saysTheSame(change) && result.failed.length === 0) refuse(change, 'Nothing in the source could be changed for this edit')
+			// A tag can give the prop what was typed already: another element that shows it was edited the same.
+			const isDone = change.propName !== undefined || saysTheSame(change)
+			if (!isDone && result.failed.length === 0) refuse(change, 'Nothing in the source could be changed for this edit')
 			continue
 		}
 		const grownBy = result.content.length - newContent.length
-		const written = result.rewritesImport ? changedRange(newContent, result.content) : place
-		for (const [other, range] of places) places.set(other, moveRange(range, written, grownBy))
+		const changed = changedRange(newContent, result.content)
+		const written = result.rewritesImport ? changed : place
+		// The place of a prop is one tag, and has to stay it when something else on its line is written.
+		for (const [other, range] of places) places.set(other, moveRange(range, other.propName === undefined ? written : changed, grownBy))
 		newContent = result.content
 		if (result.fileOp) fileOps.push(result.fileOp)
 		appliedCount++
@@ -975,49 +979,39 @@ export function applyAttributeChanges(
 }
 
 /**
- * Write the literal a component's tag gives a prop. The tag is the recorded one on the lines of `place`; when
- * another prop of it was written in the same save, the only one there that still gives this prop the old value.
+ * Write the literal a component's tag, which `place` is, gives a prop. The content stays as it is when the tag
+ * gives the new value already: another element that shows the prop was edited the same in this save.
  */
 function applyPropChange(
 	content: string,
-	{ sourceSnippet, originalValue, newValue }: ChangePayload,
+	{ originalValue, newValue }: ChangePayload,
 	prop: string,
-	place: Range,
+	{ start, end }: Range,
 ): { success: true; content: string } | { success: false; error: string } {
-	const name = /^<[\w$.:-]+/.exec(sourceSnippet)?.[0]
-	if (!name) return { success: false, error: SOURCE_CHANGED }
-	const candidates: Array<{ source: string; start: number; literal: NonNullable<TagAttribute['literal']> }> = []
-	for (let start = content.indexOf(name, place.start); start >= 0 && start < place.end; start = content.indexOf(name, start + 1)) {
-		if (/[\w$.:-]/.test(content[start + name.length] ?? '')) continue
-		const source = content.slice(start, tagEnd(content, start))
-		const literal = propLiteral(source, prop)
-		if (typeof literal !== 'string' && showsValue(originalValue, literal.value)) candidates.push({ source, start, literal })
-	}
-	const recorded = candidates.filter(({ source }) => source === sourceSnippet)
-	const [tag, ...others] = recorded.length > 0 ? recorded : candidates
-	if (!tag || others.length > 0) return { success: false, error: SOURCE_CHANGED }
-	const { literal, start } = tag
-	if (literal.quote === '`' && /`|\$\{/.test(newValue)) {
-		// Astro's compiler does not read the escapes of a template literal in a tag.
-		const string = `"${escapeJsString(newValue, '"', false)}"`
-		const isBare = /=\s*`$/.test(tag.source.slice(0, literal.start))
-		return {
-			success: true,
-			content: content.slice(0, start + literal.start - 1) + (isBare ? `{${string}}` : string) + content.slice(start + literal.end + 1),
-		}
-	}
-	const written = literalBody(tag.source.slice(literal.start, literal.end), literal, newValue)
-	return { success: true, content: content.slice(0, start + literal.start) + written + content.slice(start + literal.end) }
+	const tag = content.slice(start, end)
+	const literal = propLiteral(tag, prop)
+	if (typeof literal === 'string') return { success: false, error: SOURCE_CHANGED }
+	if (literal.value === newValue) return { success: true, content }
+	if (!showsLiteral(originalValue, literal)) return { success: false, error: SOURCE_CHANGED }
+	// The quotes are written anew too.
+	const before = content.slice(0, start + literal.start - 1)
+	return { success: true, content: before + spellLiteral(tag, literal, newValue) + content.slice(start + literal.end + 1) }
 }
 
-/** `value` as the body of a literal, spelled as `raw`, its body until now, where the two are the same. */
-function literalBody(raw: string, { value: before, quote, isJs }: NonNullable<TagAttribute['literal']>, value: string): string {
-	if (isJs) return escapeJsString(value, quote, /\\u00a0/i.test(raw))
-	const quoted = (text: string) => text.replaceAll(quote, quote === '"' ? '&quot;' : '&#39;')
-	const spliced = spliceIntoEntitySource(raw, before, value, quoted)
-	// An `&` typed before what then reads as an entity, or one the splice cannot place: all of it is spelled anew.
-	const reads = (text: string) => text.replace(/\u00A0/g, ' ')
-	return spliced !== null && reads(decodeEntities(spliced)) === reads(value) ? spliced : quoted(encodeNbspLike(value.replace(/&/g, '&amp;'), raw))
+/** `value` as a literal in place of `literal`, quotes included, in its spelling where that can say it. */
+function spellLiteral(tag: string, { start, end, quote, isJs }: NonNullable<TagAttribute['literal']>, value: string): string {
+	const string = `"${escapeJsString(value, '"', false)}"`
+	if (isJs) {
+		if (quote !== '`' || !/`|\$\{/.test(value)) {
+			return quote + escapeJsString(value, quote, /\\u00a0/i.test(tag.slice(start, end))) + quote
+		}
+		// Astro's compiler does not read the escapes of a template literal in a tag.
+		return /=\s*`$/.test(tag.slice(0, start)) ? `{${string}}` : string
+	}
+	// An attribute has no escapes: Astro 7 gives the component an entity as it is written, and reads a backslash
+	// as one of JavaScript. A string of an expression says the same to every compiler.
+	const fitting = [quote, quote === '"' ? "'" : '"'].find(mark => !value.includes(mark))
+	return fitting && !/\\|&[#\w]/.test(value) ? fitting + value + fitting : `{${string}}`
 }
 
 export function applyTextChange(

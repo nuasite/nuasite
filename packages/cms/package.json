@@ -70,6 +70,7 @@
 	"devDependencies": {
 		"@nuasite/cms-sidecar": "workspace:*",
 		"@nuasite/collections-admin": "workspace:*",
+		"@astrojs/compiler-rs": "catalog:astro",
 		"@babel/types": "^7.29.0",
 		"@types/react": "^19.2.7",
 		"astro": "catalog:astro",

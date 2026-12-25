@@ -10,13 +10,17 @@ import type { ComponentInstance, ManifestEntry, PropLock } from '../types.ts'
 import { generateSourceHash } from '../utils.ts'
 import type { ComponentPlacement } from './component-placement.ts'
 import { usesItself } from './component-shows.ts'
-import { lineEnd, lineOf, lineStart, tagEnd } from './element-span.ts'
-import { propLiteral } from './tag-attributes.ts'
+import { decodeEntities, lineEnd, lineOf, lineStart, tagEnd } from './element-span.ts'
+import { propLiteral, type TagAttribute } from './tag-attributes.ts'
 
-/** Whether an element that shows `text` shows the value: the page may have its spaces collapsed. */
-export function showsValue(text: string, value: string): boolean {
+/**
+ * Whether an element that shows `text` shows the literal: the page may have its spaces collapsed, and the entities
+ * of an attribute decoded, by the compiler that rendered it.
+ */
+export function showsLiteral(text: string, { value, isJs }: NonNullable<TagAttribute['literal']>): boolean {
 	const collapse = (from: string) => from.replace(/\s+/g, ' ').trim()
-	return collapse(text) === collapse(value)
+	const shown = collapse(text)
+	return shown === collapse(value) || (!isJs && shown === collapse(decodeEntities(value)))
 }
 
 /** The page's entries, those of marked props with the place each is written in, or with the reason it cannot be edited. */
@@ -57,7 +61,7 @@ async function propSource(
 	if (end < 0 || lines.indexOf(sourceSnippet) !== lines.lastIndexOf(sourceSnippet)) return 'place'
 	const literal = propLiteral(sourceSnippet, prop)
 	if (typeof literal === 'string') return literal
-	if (!showsValue(text, literal.value)) return 'other-text'
+	if (!showsLiteral(text, literal)) return 'other-text'
 	return {
 		sourcePath: file,
 		sourceLine,

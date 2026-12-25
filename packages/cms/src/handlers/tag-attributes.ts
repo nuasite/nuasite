@@ -2,19 +2,21 @@
 
 import { parseExpression } from '@babel/parser'
 import type { PropLock } from '../types.ts'
-import { decodeEntities } from './element-span.ts'
 
 export interface TagAttribute {
 	/** Its name; `null` for a spread. */
 	name: string | null
-	/** The value a literal says, `undefined` when it is not a literal. */
+	/**
+	 * The value a literal says, `undefined` when it is not a literal. That of an attribute is as written: Astro 7
+	 * gives a component its entities undecoded, the compiler before it decoded.
+	 */
 	literal?: {
 		value: string
 		/** Where the literal's body is, between its quotes. */
 		start: number
 		end: number
 		quote: string
-		/** Whether it is a string of an expression, where a backslash escapes, and not an attribute's value, where entities do. */
+		/** Whether it is a string of an expression, where a backslash escapes, and not an attribute's value. */
 		isJs: boolean
 	}
 }
@@ -89,8 +91,7 @@ export function tagAttributes(source: string): TagAttribute[] | null {
 		if (open === '"' || open === "'") {
 			const end = source.indexOf(open, i + 1)
 			if (end < 0) return null
-			const value = decodeEntities(source.slice(i + 1, end))
-			attributes.push({ name: attribute, literal: { value, start: i + 1, end, quote: open, isJs: false } })
+			attributes.push({ name: attribute, literal: { value: source.slice(i + 1, end), start: i + 1, end, quote: open, isJs: false } })
 			i = end + 1
 		} else if (open === '{') {
 			const end = expressionEnd(source, i)
