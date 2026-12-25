@@ -76,7 +76,8 @@ beforeEach(() => {
 			const { changes }: { changes: ChangePayload[] } = JSON.parse(String(init?.body))
 			sent.push(...changes)
 			await beforeAnswer()
-			return Response.json(isSaveRefused ? { updated: 0, errors: changes.map(({ cmsId }) => ({ cmsId, error: 'Refused' })) } : { updated: changes.length })
+			const errors = changes.map(({ cmsId }) => ({ cmsId, error: 'Refused' }))
+			return Response.json(isSaveRefused ? { updated: 0, errors } : { updated: changes.length })
 		}
 		const shown = page
 		await beforeManifest()
@@ -214,7 +215,7 @@ describe('an unsaved edit after the page was loaded again', () => {
 describe('an unsaved edit when a client router shows another page', () => {
 	const about: Page = { path: '/about', ...paragraphs('About us') }
 	const home = paragraphs('Welcome')
-	const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+	const settle = () => new Promise<void>(resolve => setTimeout(resolve, 5))
 
 	test('stays with its page, in edit mode and out of it', async () => {
 		for (const isEditing of [true, false]) {

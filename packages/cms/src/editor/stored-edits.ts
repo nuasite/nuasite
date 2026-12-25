@@ -153,7 +153,8 @@ function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement |
 			[bg.originalBgPosition, bg.newBgPosition],
 			[bg.originalBgRepeat, bg.newBgRepeat],
 		]
-		return pairs.every(([before, after]) => before === after || ((!before || !el.classList.contains(before)) && (!after || el.classList.contains(after))))
+		const has = (token: string | undefined) => !!token && el.classList.contains(token)
+		return pairs.every(([before, after]) => before === after || (!has(before) && (!after || has(after))))
 	}
 	return false
 }
