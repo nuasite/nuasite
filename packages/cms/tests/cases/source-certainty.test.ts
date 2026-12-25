@@ -83,6 +83,11 @@ describe('text and images without a source annotation', () => {
 		expect(entries.filter(entry => entry.imageMetadata).map(entry => entry.sourcePath)).toEqual([undefined, undefined])
 	})
 
+	test('text that only starts like another element has no source', async () => {
+		const files = { 'src/pages/index.astro': '---\nconst label = await load()\n---\n<a>{label}</a>\n<a>Contact us today</a>\n' }
+		expect(sourceOf(await entriesOf(files, '<a>Contact</a><a>Contact us today</a>'), 'Contact')).toEqual([undefined])
+	})
+
 	test('an image only another page holds has no source', async () => {
 		const files = { 'src/pages/index.astro': '<main></main>\n', 'src/pages/other.astro': '<img src="/garden.jpg" />\n' }
 		const entries = await entriesOf(files, '<main><img src="/garden.jpg"></main>')
@@ -100,4 +105,96 @@ test('a prop of an annotated component is not traced to a page that passes the s
 	const heading = '<h2 data-astro-source-file="/project/src/components/Card.astro" data-astro-source-loc="4:1">Our garden</h2>'
 	const [entry] = await entriesOf(files, heading)
 	expect(entry).toMatchObject({ sourcePath: '/project/src/components/Card.astro', textResolved: false })
+})
+
+describe('annotated elements', () => {
+	const at = (file: string, line: number) => `data-astro-source-file="/project/src/${file}" data-astro-source-loc="${line}:1"`
+	const CARD = '---\nconst { title, href, image } = Astro.props\n---\n<h2>{title}</h2>\n<a href={href}>Read</a>\n<img src={image} />\n'
+	const imports = (...names: string[]) => `---\n${names.map(name => `import ${name} from '../components/${name}.astro'\n`).join('')}---\n`
+
+	test('a prop is traced to the one place of the page that passes it', async () => {
+		const files = { 'src/components/Card.astro': CARD, 'src/pages/index.astro': `${imports('Card')}<Card title="Our garden" />\n` }
+		const [entry] = await entriesOf(files, `<h2 ${at('components/Card.astro', 4)}>Our garden</h2>`)
+		expect(entry).toMatchObject({ sourcePath: 'src/pages/index.astro', sourceLine: 4 })
+		expect(entry?.textResolved).toBeUndefined()
+	})
+
+	test('a prop two uses of the component pass is not certain, on one line or two', async () => {
+		for (const between of ['\n', '']) {
+			const files = {
+				'src/components/Card.astro': CARD,
+				'src/pages/index.astro': `${imports('Card')}<Card title="Our garden" />${between}<Card title="Our garden" />\n`,
+			}
+			const heading = `<h2 ${at('components/Card.astro', 4)}>Our garden</h2>`
+			const entries = await entriesOf(files, heading + heading)
+			expect(entries.map(entry => entry.textResolved)).toEqual([false, false])
+		}
+	})
+
+	test('an attribute from a prop is not traced to another page', async () => {
+		const files = {
+			'src/components/Card.astro': CARD,
+			'src/pages/index.astro': "---\nimport Card from '../components/Card.astro'\nconst href = await load()\n---\n<Card href={href} />\n",
+			'src/pages/other.astro': "---\nconst links = [{ href: '/basket' }]\n---\n<a href={links[0].href}>Basket</a>\n",
+		}
+		const [entry] = await entriesOf(files, `<a ${at('components/Card.astro', 5)} href="/basket">Read</a>`)
+		expect(entry?.attributes?.href?.sourcePath).toBe('/project/src/components/Card.astro')
+	})
+
+	test('of two variables with one value, the one the element shows is taken', async () => {
+		const files = { 'src/pages/index.astro': "---\nconst heading = 'More'\nconst cta = 'More'\n---\n<h2>{heading}</h2>\n<a>{cta}</a>\n" }
+		const entries = await entriesOf(files, `<h2 ${at('pages/index.astro', 5)}>More</h2><a ${at('pages/index.astro', 6)}>More</a>`)
+		expect(entries.map(entry => [entry.sourceLine, entry.variableName])).toEqual([[2, 'heading'], [3, 'cta']])
+	})
+
+	test('an image from a prop is found where it is passed, not where another component shows it', async () => {
+		const files = {
+			'src/components/Card.astro': CARD,
+			'src/components/Logo.astro': '<img src="/garden.jpg" />\n',
+			'src/pages/index.astro': `${imports('Card', 'Logo')}<Card image="/garden.jpg" />\n<Logo />\n`,
+		}
+		const entries = await entriesOf(
+			files,
+			`<img ${at('components/Card.astro', 6)} src="/garden.jpg"><img ${at('components/Logo.astro', 1)} src="/garden.jpg">`,
+		)
+		expect(entries.map(entry => entry.sourcePath)).toEqual(['src/pages/index.astro', 'src/components/Logo.astro'])
+	})
+
+	test('an image is the one of its own file, also when an entry the page reads holds it', async () => {
+		const files = {
+			'src/content/posts/a.md': '---\ntitle: A\nimage: /garden.jpg\n---\n',
+			'src/pages/index.astro':
+				"---\nimport { getCollection } from 'astro:content'\nconst posts = await getCollection('posts')\n---\n<img src=\"/garden.jpg\" />\n",
+		}
+		const [entry] = await entriesOf(files, `<img ${at('pages/index.astro', 5)} src="/garden.jpg">`)
+		expect(entry?.sourcePath).toBe('src/pages/index.astro')
+	})
+
+	test('two equal images on one line are not certain', async () => {
+		const files = { 'src/pages/index.astro': '<p><img src="/garden.jpg" /><img src="/garden.jpg" /></p>\n' }
+		const image = `<img ${at('pages/index.astro', 1)} src="/garden.jpg">`
+		const entries = await entriesOf(files, image + image)
+		expect(entries.filter(entry => entry.imageMetadata).map(entry => entry.sourcePath)).toEqual([undefined, undefined])
+	})
+
+	test('a translation key counts only with the rendered text', async () => {
+		const files = {
+			'src/i18n/cs.json': '{ "nav.shop": "Objednat" }\n',
+			'src/i18n/en.json': '{ "nav.shop": "Order a box" }\n',
+			'src/pages/index.astro': "---\nimport { t } from '../i18n'\n---\n<p>{t('nav.shop')}</p>\n",
+		}
+		const shown = async (text: string) => (await entriesOf(files, `<p ${at('pages/index.astro', 4)}>${text}</p>`))[0]
+		expect((await shown('Order a box'))?.sourcePath).toBe('src/i18n/en.json')
+		expect(await shown('Boutique')).toMatchObject({ sourcePath: '/project/src/pages/index.astro', textResolved: false })
+	})
+})
+
+test('components a page loads with a glob belong to it', async () => {
+	const files = {
+		'src/sections/Intro.astro': '<h2>Our garden</h2>\n',
+		'src/sections/drafts/Old.astro': '<h2>Our garden</h2>\n',
+		'src/pages/index.astro':
+			"---\nconst sections = import.meta.glob(['../sections/**/*.astro', '!../sections/drafts/**'], { eager: true })\n---\n<main />\n",
+	}
+	expect(sourceOf(await entriesOf(files, '<h2>Our garden</h2>'), 'Our garden')).toEqual(['src/sections/Intro.astro'])
 })

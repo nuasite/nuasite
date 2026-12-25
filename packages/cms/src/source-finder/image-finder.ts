@@ -5,7 +5,7 @@ import { getProjectRoot } from '../config.ts'
 import { projectFiles } from '../project/context.ts'
 import { getCachedParsedFile } from './ast-parser.ts'
 import { isSearchIndexInitialized } from './cache.ts'
-import { findInImageIndex } from './search-index.ts'
+import { findInImageIndex, findOnlyImage, type OnlyImage } from './search-index.ts'
 import { extractImageSnippet } from './snippet-utils.ts'
 import type { ImageMatch, SourceLocation } from './types.ts'
 
@@ -73,15 +73,15 @@ export function findImageElement(
 /**
  * Walk the Astro AST to find img elements near a given source line.
  * Used as a fallback when the src value can't be matched (expression attributes).
- * Returns the img element closest to the expected line.
+ * Returns the img element on the expected line, or the file's only one: the closest of several may be another image.
  */
 export function findImageElementNearLine(
 	ast: AstroNode,
 	expectedLine: number,
 	lines: string[],
 ): ImageMatch | null {
-	let bestMatch: ImageMatch | null = null
-	let bestDistance = Infinity
+	const onLine: ImageMatch[] = []
+	const all: ImageMatch[] = []
 
 	function visit(node: AstroNode): void {
 		if (node.type === 'element') {
@@ -93,17 +93,10 @@ export function findImageElementNearLine(
 				)
 				if (srcAttr) {
 					const imgLine = srcAttr.position?.start.line ?? elemNode.position?.start.line ?? 0
-					const distance = Math.abs(imgLine - expectedLine)
-
-					if (distance < bestDistance) {
-						bestDistance = distance
-						const snippet = extractImageSnippet(lines, imgLine - 1)
-						bestMatch = {
-							line: imgLine,
-							src: srcAttr.value,
-							snippet,
-						}
-					}
+					const match = { line: imgLine, src: srcAttr.value, snippet: extractImageSnippet(lines, imgLine - 1) }
+					all.push(match)
+					const from = elemNode.position?.start.line ?? imgLine
+					if (expectedLine >= from && expectedLine <= Math.max(imgLine, elemNode.position?.end?.line ?? imgLine)) onLine.push(match)
 				}
 			}
 		}
@@ -117,8 +110,8 @@ export function findImageElementNearLine(
 
 	visit(ast)
 
-	// Only return match if within a reasonable distance (15 lines)
-	return bestMatch && bestDistance <= 15 ? bestMatch : null
+	const candidates = onLine.length > 0 ? onLine : all
+	return candidates.length === 1 ? candidates[0] ?? null : null
 }
 
 // ============================================================================
@@ -136,6 +129,21 @@ function parseSrcsetUrls(srcSet: string): string[] {
 		.filter((url): url is string => !!url && url.length > 0)
 }
 
+/** The certain place of a page's image by its src, or by a URL of its srcset when no file holds the src. See {@link findOnlyImage}. */
+export function findOnlyImageSource(
+	imageSrc: string,
+	imageSrcSet: string | undefined,
+	annotation: { file?: string; line?: number },
+	readableEntryFiles: ReadonlySet<string>,
+	within: ReadonlySet<string>,
+): OnlyImage {
+	for (const url of [imageSrc, ...parseSrcsetUrls(imageSrcSet ?? '')]) {
+		const found = findOnlyImage(url, annotation, readableEntryFiles, within)
+		if (found.held) return found
+	}
+	return { held: false }
+}
+
 /**
  * Find source file and line number for an image by its src attribute.
  * Also checks srcset URLs as fallback when src doesn't match (e.g., when src
@@ -146,8 +154,7 @@ function parseSrcsetUrls(srcSet: string): string[] {
  * `preferredLocation` disambiguates the same image URL within one page —
  * pass the manifest entry's Astro attribution and the lookup will return the
  * matching per-occurrence index entry when one exists.
- * `readableEntryFiles` are the collection entries the page may show, `within` the files it is built
- * from (see `findInImageIndex`).
+ * `readableEntryFiles` are the collection entries the page may show.
  */
 export async function findImageSourceLocation(
 	imageSrc: string,
@@ -155,26 +162,23 @@ export async function findImageSourceLocation(
 	pageFiles: readonly string[] | undefined,
 	preferredLocation: { file?: string; line?: number; srcOccurrence?: number } | undefined,
 	readableEntryFiles: ReadonlySet<string>,
-	within?: ReadonlySet<string>,
 ): Promise<SourceLocation | undefined> {
 	// Use index if available (much faster)
 	if (isSearchIndexInitialized()) {
-		const result = findInImageIndex(imageSrc, pageFiles, preferredLocation, readableEntryFiles, within)
+		const result = findInImageIndex(imageSrc, pageFiles, preferredLocation, readableEntryFiles)
 		if (result) return result
 
 		// Fallback: try URLs extracted from srcset
 		if (imageSrcSet) {
 			const srcsetUrls = parseSrcsetUrls(imageSrcSet)
 			for (const url of srcsetUrls) {
-				const srcsetResult = findInImageIndex(url, pageFiles, preferredLocation, readableEntryFiles, within)
+				const srcsetResult = findInImageIndex(url, pageFiles, preferredLocation, readableEntryFiles)
 				if (srcsetResult) return srcsetResult
 			}
 		}
 
 		return undefined
 	}
-	// The search below takes the first file of the project that holds the image.
-	if (within) return undefined
 
 	// Fallback to slow search if index not initialized
 	const srcDir = path.join(getProjectRoot(), 'src')

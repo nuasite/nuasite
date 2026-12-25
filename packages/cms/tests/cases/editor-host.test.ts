@@ -884,6 +884,8 @@ describe('createEditorHost after a request the runtime cut off', () => {
 
 	test('a resolution of an older render that ends late leaves the manifest of the newer render', async () => {
 		const fs = project()
+		// Only the search index reads it: the page's own files are read before the page is answered.
+		await fs.writeFile('src/i18n/en.json', '{ "cta": "Order a box" }\n')
 		const host = await hostOver(fs)
 		const readFile = fs.readFile
 		let release!: () => void
@@ -892,7 +894,7 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		})
 		let held = false
 		fs.readFile = path => {
-			if (held || !path.includes('src/components/Card.astro')) return readFile(path)
+			if (held || !path.includes('src/i18n/en.json')) return readFile(path)
 			held = true
 			const content = readFile(path)
 			return released.then(() => content)
@@ -900,6 +902,7 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		const older: Promise<unknown>[] = []
 		await host.processPage('/', renderedPage('/project'), { waitUntil: work => older.push(work) })
 		await host.processPage('/', renderedPage('/project', 'Hello again'))
+		expect(held).toBe(true)
 		const { body: newer } = await fetchJson<PageManifest>(host, '/index.json')
 		expect(entryWithText(newer, 'Hello again').sourcePath).toBe('/project/src/pages/index.astro')
 

@@ -1,3 +1,4 @@
+import type { ComponentNode, Node as AstroNode } from '@astrojs/compiler/types'
 import path from 'node:path'
 
 import { getProjectRoot } from '../config.ts'
@@ -5,340 +6,313 @@ import { projectFiles } from '../project/context.ts'
 import { escapeRegex, resolveSourcePath } from '../utils.ts'
 import { buildDefinitionPath, parseExpressionPath } from './ast-extractors.ts'
 import { getCachedParsedFile } from './ast-parser.ts'
-import { findComponentProp, findExpressionProp, findSpreadProp } from './element-finder.ts'
-import { wildcardPathToRegexBody } from './search-index.ts'
-import { normalizeText } from './snippet-utils.ts'
-import { astroFilesUnder, preferringFiles, templateSearchDirs } from './source-files.ts'
-import type { ImportInfo, SourceLocation, VariableDefinition } from './types.ts'
+import { collectExpressionText, getTextContent, hasExpressionChild } from './element-finder.ts'
+import { extractSimpleStringLiteral, resolveMapChain, wildcardPathToRegexBody } from './search-index.ts'
+import { definitionSnippet, extractCompleteTagSnippet, extractOpeningTagSnippet, normalizeText } from './snippet-utils.ts'
+import { astroFilesUnder, templateSearchDirs } from './source-files.ts'
+import type { CachedParsedFile, ImportInfo, SourceLocation, VariableDefinition } from './types.ts'
 import { getExportedDefinitions, resolveImportPath } from './variable-extraction.ts'
 
 /**
- * Compile a wildcard path like `navItems[*].label` into a regex matching
- * concrete definition paths (`navItems[0].label`, `navItems[3].label`, …).
+ * The places in the source that can hold a value. An edit is written to a place, so a search collects
+ * all of them, and only a single one is certain: with several, which one was rendered is not known.
  */
-function buildWildcardPathRegex(wildcardPath: string): RegExp {
-	return new RegExp('^' + wildcardPathToRegexBody(wildcardPath) + '$')
+export class Places {
+	private readonly byKey = new Map<string, SourceLocation>()
+
+	/** `column` keeps apart two that differ in nothing else, such as the same component twice on a line. */
+	add(location: SourceLocation, column = 0): void {
+		const key = [location.file, location.line, column, location.variableName].join('|')
+		if (!this.byKey.has(key)) this.byKey.set(key, location)
+	}
+
+	addAll(others: Places): void {
+		for (const [key, location] of others.byKey) if (!this.byKey.has(key)) this.byKey.set(key, location)
+	}
+
+	get size(): number {
+		return this.byKey.size
+	}
+
+	get first(): SourceLocation | undefined {
+		return this.byKey.values().next().value
+	}
+
+	/** The place when it is the only one. */
+	get only(): SourceLocation | undefined {
+		return this.byKey.size === 1 ? this.first : undefined
+	}
 }
 
-// ============================================================================
-// Expression Prop Search
-// ============================================================================
+/** What is searched for, and where. */
+export interface ValueSearch {
+	/** Whether a value written in the source is the one that was rendered. */
+	holds: (value: string) => boolean
+	/** The templates (absolute) whose uses of a component a prop is followed to. */
+	templates: readonly string[]
+}
+
+/** A search for rendered text, in the `templates` or in every template of the project. */
+export async function textSearch(text: string, templates?: readonly string[]): Promise<ValueSearch> {
+	const wanted = normalizeText(text)
+	return { holds: value => normalizeText(value) === wanted, templates: templates ?? await astroFilesUnder(templateSearchDirs()) }
+}
+
+/** Limit of components a prop is followed through, against components that render each other. */
+const MAX_DEPTH = 5
 
 /**
- * Search for a component usage with an expression prop across all files.
- * When we find an expression like {items[0]} in a component where items comes from props,
- * we search for where that component is used and track the expression prop back.
- * Supports multi-level prop drilling with a depth limit.
- *
- * @param componentFileName - The file name of the component (e.g., 'Nav.astro')
- * @param propName - The prop name we're looking for (e.g., 'items')
- * @param expressionPath - The full expression path (e.g., 'items[0]')
- * @param searchText - The text content we're searching for
- * @param depth - Current recursion depth (default 0, max 5)
- * @param within - Absolute paths searched instead of every template of the project
- * @returns Source location if found
+ * Where the value of `expression` (a variable or a path like `links[0].href`, as used in `filePath`) is
+ * written: in the file itself, in a module it imports, or, for a prop, where the component is used.
  */
-export async function searchForExpressionProp(
-	componentFileName: string,
-	propName: string,
-	expressionPath: string,
-	searchText: string,
-	depth: number = 0,
-	preferredFiles?: readonly string[],
-	within?: readonly string[],
-): Promise<SourceLocation | undefined> {
-	// Limit recursion depth to prevent infinite loops
-	if (depth > 5) return undefined
-
-	// Extract the component name from file name (e.g., 'Nav.astro' -> 'Nav')
-	const componentName = path.basename(componentFileName, '.astro')
-	const normalizedSearch = normalizeText(searchText)
-
-	for (const fullPath of within ?? preferringFiles(await astroFilesUnder(templateSearchDirs()), preferredFiles)) {
-		const result = await expressionPropIn(
-			fullPath,
-			componentName,
-			propName,
-			expressionPath,
-			normalizedSearch,
-			searchText,
-			depth,
-			preferredFiles,
-			within,
-		)
-		if (result) return result
-	}
-
-	return undefined
+export async function expressionPlaces(filePath: string, expression: string, search: ValueSearch): Promise<Places> {
+	const found = new Places()
+	const exprPath = parseExpressionPath(expression)
+	if (exprPath) await collectExpression(filePath, exprPath, search, found, 0)
+	return found
 }
-
-async function expressionPropIn(
-	fullPath: string,
-	componentName: string,
-	propName: string,
-	expressionPath: string,
-	normalizedSearch: string,
-	searchText: string,
-	depth: number,
-	preferredFiles: readonly string[] | undefined,
-	within: readonly string[] | undefined,
-): Promise<SourceLocation | undefined> {
-	const cached = await getCachedParsedFile(fullPath)
-	if (!cached) return undefined
-
-	// First, try to find expression prop usage: <Nav items={navItems} />
-	const exprPropMatch = findExpressionProp(cached.ast, componentName, propName)
-
-	if (exprPropMatch) {
-		// The expression text might be a simple variable like 'navItems'
-		const exprText = exprPropMatch.expressionText
-		// Substitute the parent's local name for the child's:
-		//   child `items[0]`  +  parent `navItems`  →  `navItems[0]`
-		// May contain `[*]` wildcards when the child resolved a `.map()` callback
-		// param — compare via regex to match concrete indices in the parent.
-		const parentPath = expressionPath.replace(/^[^.[]+/, exprText)
-		const parentPathRegex = parentPath.includes('[*]') ? buildWildcardPathRegex(parentPath) : null
-
-		for (const def of cached.variableDefinitions) {
-			const defPath = buildDefinitionPath(def)
-			const matches = parentPathRegex ? parentPathRegex.test(defPath) : defPath === parentPath
-			if (matches) {
-				const normalizedDef = normalizeText(def.value)
-				if (normalizedDef === normalizedSearch) {
-					return {
-						file: path.relative(getProjectRoot(), fullPath),
-						line: def.line,
-						snippet: cached.lines[def.line - 1] || '',
-						type: 'variable',
-						variableName: defPath,
-						definitionLine: def.line,
-					}
-				}
-			}
-		}
-
-		// Check if exprText is itself from props (multi-level prop drilling)
-		const baseVar = exprText.match(/^(\w+)/)?.[1]
-		if (baseVar && cached.propAliases.has(baseVar)) {
-			const actualPropName = cached.propAliases.get(baseVar)!
-			// Recursively search for where this component is used
-			const result = await searchForExpressionProp(
-				path.basename(fullPath),
-				actualPropName,
-				parentPath, // Use the path with the parent's variable name
-				searchText,
-				depth + 1,
-				preferredFiles,
-				within,
-			)
-			if (result) return result
-		}
-
-		return undefined
-	}
-
-	// Second, try to find spread prop usage: <Card {...cardProps} />
-	const spreadMatch = findSpreadProp(cached.ast, componentName)
-
-	if (spreadMatch) {
-		// Find the spread variable's definition
-		const spreadVarName = spreadMatch.spreadVarName
-
-		// The propName we're looking for should be a property of the spread object
-		// e.g., if propName is 'title' and spread is {...cardProps},
-		// we look for cardProps.title in the definitions
-		const spreadPropPath = `${spreadVarName}.${propName}`
-
-		// When spread is inside a .map() call, search for array element definitions
-		// e.g., packages.map(pkg => <Card {...pkg} />) -> look for packages[N].propName
-		if (spreadMatch.mapSourceArray) {
-			const mapSourceArray = spreadMatch.mapSourceArray
-			for (const def of cached.variableDefinitions) {
-				if (
-					def.name === propName
-					&& def.parentName?.startsWith(mapSourceArray + '[')
-					&& normalizeText(def.value) === normalizedSearch
-				) {
-					return {
-						file: path.relative(getProjectRoot(), fullPath),
-						line: def.line,
-						snippet: cached.lines[def.line - 1] || '',
-						type: 'variable',
-						variableName: buildDefinitionPath(def),
-						definitionLine: def.line,
-					}
-				}
-			}
-		}
-
-		for (const def of cached.variableDefinitions) {
-			const defPath = buildDefinitionPath(def)
-			if (defPath === spreadPropPath) {
-				const normalizedDef = normalizeText(def.value)
-				if (normalizedDef === normalizedSearch) {
-					return {
-						file: path.relative(getProjectRoot(), fullPath),
-						line: def.line,
-						snippet: cached.lines[def.line - 1] || '',
-						type: 'variable',
-						variableName: defPath,
-						definitionLine: def.line,
-					}
-				}
-			}
-		}
-
-		// Check if the spread variable itself comes from props
-		if (cached.propAliases.has(spreadVarName)) {
-			const actualPropName = cached.propAliases.get(spreadVarName)!
-			// For spread from props, we need to search for the full path
-			const result = await searchForExpressionProp(
-				path.basename(fullPath),
-				actualPropName,
-				expressionPath,
-				searchText,
-				depth + 1,
-				preferredFiles,
-				within,
-			)
-			if (result) return result
-		}
-	}
-	return undefined
-}
-
-// ============================================================================
-// Imported Value Search
-// ============================================================================
 
 /**
- * Search for a value in an imported file.
- * @param fromFile - The file that contains the import
- * @param importInfo - Information about the import
- * @param expressionPath - The full expression path (e.g., 'config.title' or 'navItems[0]')
- * @param searchText - The text content we're searching for
+ * Where the elements `tag` of a template get the text searched for: written in the element, or the value
+ * of an expression in it. With `line`, only an element that opens on that line counts.
  */
-export async function searchForImportedValue(
+export async function elementPlaces(filePath: string, tag: string, search: ValueSearch, line?: number): Promise<Places> {
+	const found = new Places()
+	const cached = await getCachedParsedFile(filePath)
+	if (!cached) return found
+	const wanted = tag.toLowerCase()
+	const expressions: string[] = []
+	const visit = (node: AstroNode, parentExpression: AstroNode | null) => {
+		const start = node.position?.start
+		if ((node.type === 'element' || node.type === 'component') && node.name.toLowerCase() === wanted && (!line || start?.line === line)) {
+			if (search.holds(getTextContent(node))) {
+				const from = start?.line ?? 0
+				found.add({
+					file: path.relative(getProjectRoot(), filePath),
+					line: from,
+					snippet: extractCompleteTagSnippet(cached.lines, from - 1, tag),
+					openingTagSnippet: extractOpeningTagSnippet(cached.lines, from - 1, tag),
+					type: 'static',
+				}, start?.column)
+			}
+			for (const expression of hasExpressionChild(node).varNames) {
+				const mapped = parentExpression && resolveMapChain(collectExpressionText(parentExpression), expression)
+				expressions.push(mapped ? `${mapped.arrayPath}[*]${mapped.leafSuffix}` : expression)
+			}
+		}
+		if ('children' in node && Array.isArray(node.children)) {
+			for (const child of node.children) visit(child, node.type === 'expression' ? node : parentExpression)
+		}
+	}
+	visit(cached.ast, null)
+	for (const expression of new Set(expressions)) await collectExpression(filePath, expression, search, found, 0)
+	return found
+}
+
+/** Whether the value of `expression` comes from outside the file: a prop or an import. An equal value in the file is then not its source. */
+export function comesFromOutside(cached: CachedParsedFile, expression: string): boolean {
+	const base = baseOf(expression)
+	return base !== undefined && (base === 'Astro' || cached.propAliases.has(base) || cached.imports.some(({ localName }) => localName === base))
+}
+
+function baseOf(exprPath: string): string | undefined {
+	return exprPath.trim().match(/^\w+/)?.[0]
+}
+
+function definitionPlace(file: string, lines: string[], def: VariableDefinition): SourceLocation {
+	return {
+		file: path.relative(getProjectRoot(), file),
+		line: def.line,
+		snippet: definitionSnippet(lines, def),
+		type: 'variable',
+		variableName: buildDefinitionPath(def),
+		definitionLine: def.line,
+	}
+}
+
+/** The definitions `exprPath` names. A `[*]` in it, from a `.map()`, stands for any index. */
+function definitionsAt(definitions: readonly VariableDefinition[], exprPath: string): VariableDefinition[] {
+	const pattern = new RegExp(`^${wildcardPathToRegexBody(exprPath)}$`)
+	return definitions.filter(def => pattern.test(buildDefinitionPath(def)))
+}
+
+/** `exprPath` may hold the `[*]` of a `.map()`. */
+async function collectExpression(filePath: string, exprPath: string, search: ValueSearch, found: Places, depth: number): Promise<void> {
+	const base = baseOf(exprPath)
+	const cached = await getCachedParsedFile(filePath)
+	if (!cached || !base || depth > MAX_DEPTH) return
+	const add = (def: VariableDefinition) => {
+		if (search.holds(def.value)) found.add(definitionPlace(filePath, cached.lines, def))
+	}
+	const defined = definitionsAt(cached.variableDefinitions, exprPath)
+
+	const direct = exprPath.match(/^Astro\.props\b/)?.[0]
+	const propName = direct ? '...' : cached.propAliases.get(base)
+	if (propName !== undefined) {
+		const inner = exprPath.slice((direct ?? base).length)
+		// `...rest` holds the props that were not named.
+		const [name, rest] = propName === '...' ? [inner.match(/^\.(\w+)/)?.[1], inner.replace(/^\.\w+/, '')] : [propName, inner]
+		const passed = new Places()
+		if (name) await collectProp(filePath, name, rest, search, passed, depth + 1)
+		if (passed.size > 0) found.addAll(passed)
+		// Nobody passes the value: it is the prop's default.
+		else defined.forEach(add)
+		return
+	}
+
+	const importInfo = cached.imports.find(({ localName }) => localName === base)
+	if (defined.length === 0 && importInfo) {
+		await collectImported(filePath, importInfo, exprPath, search, found)
+		return
+	}
+	if (defined.length > 0) {
+		defined.forEach(add)
+		return
+	}
+	// The base is a loop variable or computed: a property of that name holds the value.
+	const leaf = exprPath.match(/\w+$/)?.[0]
+	cached.variableDefinitions.filter(def => def.name === leaf).forEach(add)
+}
+
+async function collectImported(
 	fromFile: string,
-	importInfo: ImportInfo,
-	expressionPath: string,
-	searchText: string,
-): Promise<SourceLocation | undefined> {
-	// Resolve the import path to an absolute file path
-	const importedFilePath = await resolveImportPath(importInfo.source, fromFile)
-	if (!importedFilePath) return undefined
-
-	// Get exported definitions from the imported file
-	const exportedDefs = await getExportedDefinitions(importedFilePath)
-	if (exportedDefs.length === 0) return undefined
-
-	const normalizedSearch = normalizeText(searchText)
-
-	// Build the path we're looking for in the imported file
-	// e.g., if expressionPath is 'config.title' and localName is 'config',
-	// and importedName is 'siteConfig', we look for 'siteConfig.title'
-	let targetPath: string
-	if (importInfo.importedName === 'default' || importInfo.importedName === importInfo.localName) {
-		// Direct import: import { config } from './file' or import config from './file'
-		// The expression path uses the local name, which matches the exported name
-		targetPath = expressionPath
-	} else {
-		// Renamed import: import { config as siteConfig } from './file'
-		// Replace the local name with the original exported name
-		targetPath = expressionPath.replace(
-			new RegExp(`^${escapeRegex(importInfo.localName)}`),
-			importInfo.importedName,
-		)
+	{ source, importedName, localName }: ImportInfo,
+	exprPath: string,
+	search: ValueSearch,
+	found: Places,
+): Promise<void> {
+	const importedFile = await resolveImportPath(source, fromFile)
+	if (!importedFile) return
+	const definitions = await getExportedDefinitions(importedFile)
+	if (definitions.length === 0) return
+	// `import { siteConfig as config }`: the module defines `siteConfig`.
+	const ownPath = importedName === 'default' ? exprPath : exprPath.replace(new RegExp(`^${escapeRegex(localName)}`), importedName)
+	const named = definitionsAt(definitions, ownPath)
+	const leaf = exprPath.match(/\w+$/)?.[0]
+	const holding = (candidates: VariableDefinition[]) => candidates.filter(def => search.holds(def.value))
+	let matching = holding(named)
+	if (named.length === 0) {
+		matching = holding(definitions.filter(def => def.name === leaf))
+		if (matching.length === 0) matching = holding(definitions)
 	}
-
-	// Search for the target path in the exported definitions
-	for (const def of exportedDefs) {
-		const defPath = buildDefinitionPath(def)
-		if (defPath === targetPath) {
-			const normalizedDef = normalizeText(def.value)
-			if (normalizedDef === normalizedSearch) {
-				const importedFileContent = await projectFiles().readFile(importedFilePath)
-				const importedLines = importedFileContent.split('\n')
-
-				return {
-					file: path.relative(getProjectRoot(), importedFilePath),
-					line: def.line,
-					snippet: importedLines[def.line - 1] || '',
-					type: 'variable',
-					variableName: defPath,
-					definitionLine: def.line,
-				}
-			}
-		}
-	}
-
-	return undefined
+	if (matching.length === 0) return
+	const lines = (await projectFiles().readFile(importedFile)).split('\n')
+	for (const def of matching) found.add(definitionPlace(importedFile, lines, def))
 }
 
-// ============================================================================
-// Prop in Parents Search
-// ============================================================================
+/** Where the uses of a component in `search.templates` get the value of its prop `name` from. `inner` is the path into the prop. */
+export async function propPlaces(componentFile: string, name: string, inner: string, search: ValueSearch): Promise<Places> {
+	const found = new Places()
+	await collectProp(componentFile, name, inner, search, found, 0)
+	return found
+}
 
-/**
- * Search for prop values passed to components using AST parsing.
- * Uses caching for better performance. `within` (absolute paths) replaces every template of the project.
- */
-export async function searchForPropInParents(
-	textContent: string,
-	preferredFiles?: readonly string[],
-	within?: readonly string[],
-): Promise<SourceLocation | undefined> {
-	for (const fullPath of within ?? preferringFiles(await astroFilesUnder(templateSearchDirs()), preferredFiles)) {
-		try {
-			// Use cached parsed file
-			const cached = await getCachedParsedFile(fullPath)
-			if (!cached) continue
-
-			const { lines, ast } = cached
-
-			// Find component props matching our text
-			const propMatch = findComponentProp(ast, textContent)
-
-			if (propMatch) {
-				// Extract component snippet for context
-				const componentStart = propMatch.line - 1
-				const snippetLines: string[] = []
-				let depth = 0
-
-				for (let i = componentStart; i < Math.min(componentStart + 10, lines.length); i++) {
-					const line = lines[i]
-					if (!line) continue
-					snippetLines.push(line)
-
-					// Check for self-closing or end of opening tag
-					if (line.includes('/>')) {
-						break
-					}
-					if (line.includes('>') && !line.includes('/>')) {
-						// Count opening tags
-						const opens = (line.match(/<[A-Z]/g) || []).length
-						const closes = (line.match(/\/>/g) || []).length
-						depth += opens - closes
-						if (depth <= 0 || (i > componentStart && line.includes('>'))) {
-							break
-						}
-					}
-				}
-
-				return {
-					file: path.relative(getProjectRoot(), fullPath),
-					line: propMatch.line,
-					snippet: snippetLines.join('\n'),
-					type: 'prop',
-					variableName: propMatch.propName,
+async function collectProp(componentFile: string, name: string, inner: string, search: ValueSearch, found: Places, depth: number): Promise<void> {
+	if (depth > MAX_DEPTH) return
+	for (const template of search.templates) {
+		const cached = await getCachedParsedFile(template)
+		if (!cached) continue
+		const names = await localNamesOf(componentFile, template, cached)
+		if (names.size === 0) continue
+		for (const { node, parentExpression } of componentUses(cached.ast)) {
+			if (!names.has(node.name)) continue
+			for (const attr of node.attributes) {
+				if (attr.type !== 'attribute') continue
+				if (attr.kind === 'spread') {
+					await followPassed(`${attr.name}.${name}`, parentExpression)
+				} else if (attr.name === name) {
+					const literal = literalValue(attr)
+					if (literal === null) await followPassed(attr.kind === 'shorthand' ? name : attr.value, parentExpression)
+					else if (inner === '' && search.holds(literal)) addPassed(template, cached, attr, found)
 				}
 			}
-		} catch {
-			// Error parsing file, continue
+		}
+
+		async function followPassed(expression: string, parentExpression: Parameters<typeof collectExpressionText>[0] | null): Promise<void> {
+			const passedPath = parseExpressionPath(expression)
+			if (!passedPath) return
+			const mapped = parentExpression && resolveMapChain(collectExpressionText(parentExpression), passedPath)
+			const from = mapped ? `${mapped.arrayPath}[*]${mapped.leafSuffix}` : passedPath
+			await collectExpression(template, from + inner, search, found, depth)
 		}
 	}
+}
 
-	return undefined
+/** The uses of components in a template, each with the expression (a `.map()`) it is in. */
+function componentUses(ast: AstroNode): Array<{ node: ComponentNode; parentExpression: AstroNode | null }> {
+	const uses: Array<{ node: ComponentNode; parentExpression: AstroNode | null }> = []
+	const visit = (node: AstroNode, parentExpression: AstroNode | null) => {
+		if (node.type === 'component') uses.push({ node, parentExpression })
+		if ('children' in node && Array.isArray(node.children)) {
+			for (const child of node.children) visit(child, node.type === 'expression' ? node : parentExpression)
+		}
+	}
+	visit(ast, null)
+	return uses
+}
+
+type PassedAttribute = ReturnType<typeof componentUses>[number]['node']['attributes'][number]
+
+/** The value an attribute spells out, `null` when it is computed. */
+function literalValue(attr: PassedAttribute): string | null {
+	if (attr.kind === 'quoted') return attr.value
+	if (attr.kind === 'expression') return extractSimpleStringLiteral(attr.value)
+	if (attr.kind === 'template-literal') return attr.value.includes('${') ? null : attr.value
+	return null
+}
+
+function addPassed(template: string, { lines }: CachedParsedFile, attr: PassedAttribute, found: Places): void {
+	const line = attr.position?.start.line ?? 0
+	found.add({
+		file: path.relative(getProjectRoot(), template),
+		line,
+		snippet: invocationSnippet(lines, line),
+		type: 'prop',
+		variableName: attr.name,
+	}, attr.position?.start.column)
+}
+
+/** The names a template uses a component under. One imported from elsewhere under the same name is another component. */
+async function localNamesOf(componentFile: string, template: string, { imports }: CachedParsedFile): Promise<Set<string>> {
+	const componentName = path.basename(componentFile, '.astro')
+	const candidates = imports.filter(({ localName, importedName, source }) =>
+		localName === componentName || importedName === componentName || path.basename(source, '.astro') === componentName
+	)
+	if (candidates.length === 0) return new Set([componentName])
+	const names = new Set<string>()
+	for (const { localName, source } of candidates) {
+		const resolved = await resolveImportPath(source, template)
+		// What is not a template re-exports the component, or cannot be resolved: the name decides.
+		if (!resolved?.endsWith('.astro') || path.normalize(resolved) === path.normalize(componentFile)) names.add(localName)
+	}
+	return names
+}
+
+/** The places that pass the value, spelled out, to a prop of any component. */
+export async function passedLiteralPlaces(search: ValueSearch): Promise<Places> {
+	const found = new Places()
+	for (const template of search.templates) {
+		const cached = await getCachedParsedFile(template)
+		if (!cached) continue
+		for (const { node } of componentUses(cached.ast)) {
+			for (const attr of node.attributes) {
+				if (attr.type !== 'attribute') continue
+				const literal = literalValue(attr)
+				if (literal !== null && search.holds(literal)) addPassed(template, cached, attr, found)
+			}
+		}
+	}
+	return found
+}
+
+/** The source of a component's opening tag from the given line on. */
+function invocationSnippet(lines: string[], line: number): string {
+	const snippet: string[] = []
+	for (const text of lines.slice(line - 1, line + 9)) {
+		snippet.push(text)
+		if (text.includes('>')) break
+	}
+	return snippet.join('\n')
 }
 
 // ============================================================================
@@ -346,418 +320,32 @@ export async function searchForPropInParents(
 // ============================================================================
 
 /**
- * Find the actual source location for a dynamic attribute value.
- * Uses the resolved VALUE to search for where it's defined (handles loop variables, etc.)
+ * Find where the value of a dynamic attribute is written, when that is certain.
  *
  * @param expression - The source expression (e.g., "component.githubUrl")
- * @param resolvedValue - The actual resolved value from the rendered HTML
- * @param sourceFilePath - The source file path where the attribute is used (relative to project root)
- * @returns Source location with file, line, and snippet for the actual value definition
+ * @param resolvedValue - The value from the rendered HTML
+ * @param sourceFilePath - The file the attribute is in (relative to project root)
+ * @param templates - The templates of the page (absolute) a prop is followed in; every template of the project without it
  */
 export async function findAttributeSourceLocation(
 	expression: string,
 	resolvedValue: string,
 	sourceFilePath: string,
+	templates?: readonly string[],
 ): Promise<SourceLocation | undefined> {
-	// Parse the expression to get property name (e.g., "githubUrl" from "component.githubUrl")
-	const exprPath = parseExpressionPath(expression)
-	if (!exprPath) return undefined
-
-	// Get the property name (last part of the expression)
-	const propName = exprPath.includes('.') ? exprPath.split('.').pop()! : exprPath
-
 	const filePath = resolveSourcePath(sourceFilePath)
-
 	const cached = await getCachedParsedFile(filePath)
-	if (!cached) return undefined
+	if (!cached || !parseExpressionPath(expression)) return undefined
 
-	// 1. Search local variable definitions by VALUE (handles loop variables)
-	// Look for definitions where: the property name matches AND the value matches
-	for (const def of cached.variableDefinitions) {
-		if (def.name === propName && def.value === resolvedValue) {
-			return {
-				file: path.relative(getProjectRoot(), filePath),
-				line: def.line,
-				snippet: cached.lines[def.line - 1] || '',
-				type: 'variable',
-				variableName: buildDefinitionPath(def),
-				definitionLine: def.line,
-			}
-		}
-	}
-
-	// 2. Search by exact expression path match
-	const baseVar = exprPath.match(/^(\w+)/)?.[1]
-	if (baseVar) {
-		for (const def of cached.variableDefinitions) {
-			const defPath = buildDefinitionPath(def)
-			if (defPath === exprPath && def.value === resolvedValue) {
-				return {
-					file: path.relative(getProjectRoot(), filePath),
-					line: def.line,
-					snippet: cached.lines[def.line - 1] || '',
-					type: 'variable',
-					variableName: defPath,
-					definitionLine: def.line,
-				}
-			}
-		}
-
-		// 3. Check if the base variable comes from props
-		const actualPropName = cached.propAliases.get(baseVar)
-		if (actualPropName) {
-			const componentFileName = path.basename(filePath)
-			const result = await searchForExpressionPropAttributeByValue(
-				componentFileName,
-				propName,
-				resolvedValue,
-			)
-			if (result) return result
-		}
-
-		// 4. Check if the base variable comes from an import
-		const importInfo = cached.imports.find((imp) => imp.localName === baseVar)
-		if (importInfo) {
-			const result = await searchForImportedAttributeByValue(
-				filePath,
-				importInfo,
-				propName,
-				resolvedValue,
-			)
-			if (result) return result
-		}
-	}
-
-	// 5. Fallback: search all variable definitions by value only
-	for (const def of cached.variableDefinitions) {
-		if (def.value === resolvedValue) {
-			return {
-				file: path.relative(getProjectRoot(), filePath),
-				line: def.line,
-				snippet: cached.lines[def.line - 1] || '',
-				type: 'variable',
-				variableName: buildDefinitionPath(def),
-				definitionLine: def.line,
-			}
-		}
-	}
-
-	return undefined
+	const holds = (value: string) => value === resolvedValue
+	const places = await expressionPlaces(filePath, expression, { holds, templates: templates ?? await astroFilesUnder(templateSearchDirs()) })
+	if (places.size > 0 || comesFromOutside(cached, expression)) return places.only
+	return definitionsHolding(filePath, cached, holds).only
 }
 
-/**
- * Search for attribute value in parent components by matching the resolved value.
- */
-async function searchForExpressionPropAttributeByValue(
-	componentFileName: string,
-	propName: string,
-	resolvedValue: string,
-	depth: number = 0,
-): Promise<SourceLocation | undefined> {
-	if (depth > 5) return undefined
-
-	const srcDir = path.join(getProjectRoot(), 'src')
-	const searchDirs = [
-		path.join(srcDir, 'pages'),
-		path.join(srcDir, 'components'),
-		path.join(srcDir, 'layouts'),
-	]
-
-	for (const dir of searchDirs) {
-		try {
-			const result = await searchDirForAttributeByValue(dir, propName, resolvedValue, depth)
-			if (result) return result
-		} catch {
-			// Directory doesn't exist
-		}
-	}
-
-	return undefined
-}
-
-async function searchDirForAttributeByValue(
-	dir: string,
-	propName: string,
-	resolvedValue: string,
-	depth: number,
-): Promise<SourceLocation | undefined> {
-	try {
-		const entries = await projectFiles().readdir(dir)
-
-		for (const entry of entries) {
-			const fullPath = path.join(dir, entry.name)
-
-			if (entry.isDirectory()) {
-				const result = await searchDirForAttributeByValue(fullPath, propName, resolvedValue, depth)
-				if (result) return result
-			} else if (entry.isFile() && entry.name.endsWith('.astro')) {
-				const cached = await getCachedParsedFile(fullPath)
-				if (!cached) continue
-
-				// Search for variable definitions matching propName and value
-				for (const def of cached.variableDefinitions) {
-					if (def.name === propName && def.value === resolvedValue) {
-						return {
-							file: path.relative(getProjectRoot(), fullPath),
-							line: def.line,
-							snippet: cached.lines[def.line - 1] || '',
-							type: 'variable',
-							variableName: buildDefinitionPath(def),
-							definitionLine: def.line,
-						}
-					}
-				}
-			}
-		}
-	} catch {
-		// Error reading directory
-	}
-
-	return undefined
-}
-
-/**
- * Search for attribute value in imported files by matching the resolved value.
- */
-async function searchForImportedAttributeByValue(
-	fromFile: string,
-	importInfo: ImportInfo,
-	propName: string,
-	resolvedValue: string,
-): Promise<SourceLocation | undefined> {
-	const importedFilePath = await resolveImportPath(importInfo.source, fromFile)
-	if (!importedFilePath) return undefined
-
-	const exportedDefs = await getExportedDefinitions(importedFilePath)
-	if (exportedDefs.length === 0) return undefined
-
-	// Search for definitions matching propName and value
-	for (const def of exportedDefs) {
-		if (def.name === propName && def.value === resolvedValue) {
-			const importedFileContent = await projectFiles().readFile(importedFilePath)
-			const importedLines = importedFileContent.split('\n')
-
-			return {
-				file: path.relative(getProjectRoot(), importedFilePath),
-				line: def.line,
-				snippet: importedLines[def.line - 1] || '',
-				type: 'variable',
-				variableName: buildDefinitionPath(def),
-				definitionLine: def.line,
-			}
-		}
-	}
-
-	// Also try matching by value only as fallback
-	for (const def of exportedDefs) {
-		if (def.value === resolvedValue) {
-			const importedFileContent = await projectFiles().readFile(importedFilePath)
-			const importedLines = importedFileContent.split('\n')
-
-			return {
-				file: path.relative(getProjectRoot(), importedFilePath),
-				line: def.line,
-				snippet: importedLines[def.line - 1] || '',
-				type: 'variable',
-				variableName: buildDefinitionPath(def),
-				definitionLine: def.line,
-			}
-		}
-	}
-
-	return undefined
-}
-
-/**
- * Search for attribute value in parent components via expression props.
- * @deprecated Use searchForExpressionPropAttributeByValue instead
- */
-async function searchForExpressionPropAttribute(
-	componentFileName: string,
-	propName: string,
-	expressionPath: string,
-	depth: number = 0,
-): Promise<SourceLocation | undefined> {
-	if (depth > 5) return undefined
-
-	const srcDir = path.join(getProjectRoot(), 'src')
-	const searchDirs = [
-		path.join(srcDir, 'pages'),
-		path.join(srcDir, 'components'),
-		path.join(srcDir, 'layouts'),
-	]
-
-	const componentName = path.basename(componentFileName, '.astro')
-
-	for (const dir of searchDirs) {
-		try {
-			const result = await searchDirForAttributeProp(
-				dir,
-				componentName,
-				propName,
-				expressionPath,
-				depth,
-			)
-			if (result) return result
-		} catch {
-			// Directory doesn't exist
-		}
-	}
-
-	return undefined
-}
-
-async function searchDirForAttributeProp(
-	dir: string,
-	componentName: string,
-	propName: string,
-	expressionPath: string,
-	depth: number,
-): Promise<SourceLocation | undefined> {
-	try {
-		const entries = await projectFiles().readdir(dir)
-
-		for (const entry of entries) {
-			const fullPath = path.join(dir, entry.name)
-
-			if (entry.isDirectory()) {
-				const result = await searchDirForAttributeProp(
-					fullPath,
-					componentName,
-					propName,
-					expressionPath,
-					depth,
-				)
-				if (result) return result
-			} else if (entry.isFile() && entry.name.endsWith('.astro')) {
-				const cached = await getCachedParsedFile(fullPath)
-				if (!cached) continue
-
-				// Find expression prop usage: <Component prop={variable} />
-				const exprPropMatch = findExpressionProp(cached.ast, componentName, propName)
-
-				if (exprPropMatch) {
-					const exprText = exprPropMatch.expressionText
-					// Build the path in the parent's context
-					const parentPath = expressionPath.replace(/^[^.[]+/, exprText)
-
-					// Check local variable definitions
-					for (const def of cached.variableDefinitions) {
-						const defPath = buildDefinitionPath(def)
-						if (defPath === parentPath) {
-							return {
-								file: path.relative(getProjectRoot(), fullPath),
-								line: def.line,
-								snippet: cached.lines[def.line - 1] || '',
-								type: 'variable',
-								variableName: defPath,
-								definitionLine: def.line,
-							}
-						}
-					}
-
-					// Check if exprText is from props (multi-level drilling)
-					const baseVar = exprText.match(/^(\w+)/)?.[1]
-					if (baseVar && cached.propAliases.has(baseVar)) {
-						const actualPropName = cached.propAliases.get(baseVar)!
-						const result = await searchForExpressionPropAttribute(
-							entry.name,
-							actualPropName,
-							parentPath,
-							depth + 1,
-						)
-						if (result) return result
-					}
-				}
-
-				// Try spread prop usage
-				const spreadMatch = findSpreadProp(cached.ast, componentName)
-				if (spreadMatch) {
-					// When spread is inside a .map() call, search for array element definitions
-					if (spreadMatch.mapSourceArray) {
-						const mapSourceArray = spreadMatch.mapSourceArray
-						for (const def of cached.variableDefinitions) {
-							if (
-								def.name === propName
-								&& def.parentName?.startsWith(mapSourceArray + '[')
-							) {
-								return {
-									file: path.relative(getProjectRoot(), fullPath),
-									line: def.line,
-									snippet: cached.lines[def.line - 1] || '',
-									type: 'variable',
-									variableName: buildDefinitionPath(def),
-									definitionLine: def.line,
-								}
-							}
-						}
-					}
-
-					const spreadPropPath = `${spreadMatch.spreadVarName}.${propName}`
-					for (const def of cached.variableDefinitions) {
-						const defPath = buildDefinitionPath(def)
-						if (defPath === spreadPropPath) {
-							return {
-								file: path.relative(getProjectRoot(), fullPath),
-								line: def.line,
-								snippet: cached.lines[def.line - 1] || '',
-								type: 'variable',
-								variableName: defPath,
-								definitionLine: def.line,
-							}
-						}
-					}
-				}
-			}
-		}
-	} catch {
-		// Error reading directory
-	}
-
-	return undefined
-}
-
-/**
- * Search for attribute value in an imported file.
- */
-async function searchForImportedAttribute(
-	fromFile: string,
-	importInfo: ImportInfo,
-	expressionPath: string,
-): Promise<SourceLocation | undefined> {
-	const importedFilePath = await resolveImportPath(importInfo.source, fromFile)
-	if (!importedFilePath) return undefined
-
-	const exportedDefs = await getExportedDefinitions(importedFilePath)
-	if (exportedDefs.length === 0) return undefined
-
-	// Build the target path in the imported file
-	let targetPath: string
-	if (importInfo.importedName === 'default' || importInfo.importedName === importInfo.localName) {
-		targetPath = expressionPath
-	} else {
-		targetPath = expressionPath.replace(
-			new RegExp(`^${escapeRegex(importInfo.localName)}`),
-			importInfo.importedName,
-		)
-	}
-
-	for (const def of exportedDefs) {
-		const defPath = buildDefinitionPath(def)
-		if (defPath === targetPath) {
-			const importedFileContent = await projectFiles().readFile(importedFilePath)
-			const importedLines = importedFileContent.split('\n')
-
-			return {
-				file: path.relative(getProjectRoot(), importedFilePath),
-				line: def.line,
-				snippet: importedLines[def.line - 1] || '',
-				type: 'variable',
-				variableName: defPath,
-				definitionLine: def.line,
-			}
-		}
-	}
-
-	return undefined
+/** The definitions of a file that hold a value, whatever they are called. */
+export function definitionsHolding(filePath: string, cached: CachedParsedFile, holds: (value: string) => boolean): Places {
+	const found = new Places()
+	for (const def of cached.variableDefinitions) if (holds(def.value)) found.add(definitionPlace(filePath, cached.lines, def))
+	return found
 }
