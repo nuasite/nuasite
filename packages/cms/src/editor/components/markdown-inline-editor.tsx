@@ -417,8 +417,8 @@ export function MarkdownInlineEditor({
 			data-cms-ui
 			data-element-id={elementId}
 		>
-			{/* Formatting Toolbar */}
-			<div class="flex items-center gap-1 px-4 py-3 border-b border-white/10 bg-cms-dark/50 flex-wrap shrink-0 sticky top-0 z-50 backdrop-blur-md">
+			{/* Formatting Toolbar. No backdrop blur here: inside the blurred overlay, Chrome left the whole bar unpainted. */}
+			<div class="flex items-center gap-1 px-4 py-3 border-b border-white/10 bg-cms-dark/50 flex-wrap shrink-0 sticky top-0 z-50">
 				{/* Text Formatting */}
 				<div class="flex items-center gap-0.5 mr-2">
 					<ToolbarButton
