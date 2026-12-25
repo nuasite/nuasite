@@ -4,7 +4,7 @@ import { projectFiles } from '../project/context.ts'
 import type { CmsManifest } from '../types.ts'
 import { acquireFileLock, escapeRegex, normalizePagePath, resolveAndValidatePath } from '../utils.ts'
 import { findFrontmatterEnd, getIndentation, uncertainPlace } from './component-ops.ts'
-import { placeComponent } from './component-placement.ts'
+import { placeComponent, type SeenComponent } from './component-placement.ts'
 
 /**
  * Parse an inline array component name like `__array:varName` or `__array:varName#1`.
@@ -40,7 +40,7 @@ export function buildMapPattern(varName?: string): string {
 	return `\\{${prefix}${name}\\??\\.map\\s*\\(`
 }
 
-export interface AddArrayItemRequest {
+export interface AddArrayItemRequest extends SeenComponent {
 	referenceComponentId: string
 	position: 'before' | 'after'
 	props: Record<string, unknown>
@@ -54,7 +54,7 @@ export interface AddArrayItemResponse {
 	error?: string
 }
 
-export interface RemoveArrayItemRequest {
+export interface RemoveArrayItemRequest extends SeenComponent {
 	componentId: string
 	meta?: { source: string; url: string }
 }
@@ -333,7 +333,7 @@ export async function handleRemoveArrayItem(
 	}
 
 	try {
-		const place = await placeComponent(manifest.components, componentId, pagePath)
+		const place = await placeComponent(manifest.components, componentId, pagePath, request)
 		if (place?.kind !== 'array-item') return { success: false, error: uncertainPlace(component) }
 
 		const arrayIndex = place.index
@@ -411,7 +411,7 @@ export async function handleAddArrayItem(
 	}
 
 	try {
-		const place = await placeComponent(manifest.components, referenceComponentId, pagePath)
+		const place = await placeComponent(manifest.components, referenceComponentId, pagePath, request)
 		if (place?.kind !== 'array-item') return { success: false, error: uncertainPlace(referenceComponent) }
 
 		const arrayIndex = place.index

@@ -439,6 +439,8 @@ describe('createEditorHost', () => {
 			body: JSON.stringify({
 				position: 'after',
 				referenceComponentId: card.id,
+				renderHash: card.renderHash,
+				placementHash: card.placementHash,
 				componentName: 'Card',
 				props: {},
 				meta: { source: 'test', url: 'http://preview.test/' },

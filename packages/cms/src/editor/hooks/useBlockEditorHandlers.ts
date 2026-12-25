@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'preact/hooks'
-import { getComponentElements } from '../component-elements.ts'
+import { getComponentElements, seenComponent } from '../component-elements.ts'
 import { logDebug } from '../dom.ts'
 import * as signals from '../signals.ts'
 import { STRINGS } from '../strings.ts'
@@ -117,6 +117,7 @@ export function useBlockEditorHandlers({
 						credentials: 'include',
 						body: JSON.stringify({
 							referenceComponentId,
+							...seenComponent(referenceComponentId),
 							position,
 							props,
 							meta: {
@@ -141,6 +142,7 @@ export function useBlockEditorHandlers({
 						body: JSON.stringify({
 							position,
 							referenceComponentId,
+							...seenComponent(referenceComponentId),
 							componentName,
 							props,
 							meta: {
@@ -197,6 +199,7 @@ export function useBlockEditorHandlers({
 					credentials: 'include',
 					body: JSON.stringify({
 						componentId,
+						...seenComponent(componentId),
 						meta: {
 							source: 'inline-editor',
 							url: window.location.href,

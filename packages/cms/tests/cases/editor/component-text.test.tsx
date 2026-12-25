@@ -19,7 +19,7 @@ const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', deb
 const PAGE = `
 <main>
 	<h2 id="head" data-cms-component-id="title" data-cms-id="t-head">How it works</h2>
-	<p id="intro" data-cms-component-id="steps" data-cms-id="t-intro">First we look at the garden.</p>
+	<p id="intro" data-cms-component-id="steps" data-cms-render="shown" data-cms-id="t-intro">First we look at the garden.</p>
 	<ul id="list" data-cms-component-id="steps" data-cms-id="t-list"><li>Measure</li><li>Draw</li></ul>
 	<section id="card" data-cms-component-id="card" data-cms-id="t-card"><p id="inner" data-cms-id="t-inner">One card.</p></section>
 	<h2 id="plain" data-cms-component-id="plain" data-cms-id="t-plain">Heading</h2>
@@ -46,6 +46,9 @@ const instance = (id: string, componentName: string, placement?: ComponentInstan
 	id,
 	componentName,
 	placement,
+	placementHash: placement && 'file',
+	// The manifest may be of a newer render than the page.
+	renderHash: 'newer',
 	file: '/',
 	sourcePath: `src/components/${componentName}.astro`,
 	sourceLine: 1,
@@ -77,16 +80,15 @@ const manifestWith = (steps: ComponentInstance['placement'], card: ComponentInst
 let manifest: CmsManifest
 let requests: Array<{ url: string; body: Record<string, unknown> }> = []
 let outline: ReturnType<typeof useElementDetection>
+let editor: ReturnType<typeof useBlockEditorHandlers>
 let root: HTMLElement
 const realFetch = globalThis.fetch
 const realElementsFromPoint = document.elementsFromPoint
 
 function Editor() {
 	outline = useElementDetection()
-	const { handleComponentSelect, handleBlockEditorClose, handleInsertComponent, handleRemoveBlock, blockEditorCursor } = useBlockEditorHandlers({
-		config,
-		showToast: () => {},
-	})
+	editor = useBlockEditorHandlers({ config, showToast: () => {} })
+	const { handleComponentSelect, handleBlockEditorClose, handleInsertComponent, handleRemoveBlock, blockEditorCursor } = editor
 	useComponentClickHandler({ onComponentSelect: handleComponentSelect, onComponentDeselect: handleBlockEditorClose })
 	const { isOpen, currentComponentId } = signals.blockEditorState.value
 	return (
@@ -225,6 +227,26 @@ describe('the block editor', () => {
 		await press('Remove item')
 		await press('Confirm remove item')
 		expect(requests.map(({ url }) => url)).toEqual(['/_nua/cms/remove-array-item'])
+	})
+
+	test.each<['tag' | 'array-item', string]>([
+		['tag', 'remove-component'],
+		['array-item', 'remove-array-item'],
+	])('says which render the element on the page is from (%s)', async (placement, route) => {
+		await open(manifestWith(placement))
+		await click(300, 180)
+		await press('Remove')
+		await press('Confirm remove')
+		expect(requests).toMatchObject([{ url: `/_nua/cms/${route}`, body: { componentId: 'steps', renderHash: 'shown', placementHash: 'file' } }])
+	})
+
+	test.each<['tag' | 'array-item', string]>([
+		['tag', 'insert-component'],
+		['array-item', 'add-array-item'],
+	])('says it for a neighbour too (%s)', async (placement, route) => {
+		await open(manifestWith(placement))
+		await act(() => editor.handleInsertComponent('after', 'steps', 'Card', {}))
+		expect(requests).toMatchObject([{ url: `/_nua/cms/${route}`, body: { referenceComponentId: 'steps', renderHash: 'shown', placementHash: 'file' } }])
 	})
 
 	test('without a certain place shows properties only, and nothing when there are none', async () => {

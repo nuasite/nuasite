@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { listItemsOfHtml } from '../../src/editor/list-editing'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import type { ComponentInstance, ManifestEntry } from '../../src/types'
+import { generateSourceHash } from '../../src/utils'
 import { createMemoryFileSystem } from '../utils/memory-fs'
 
 const PAGE = 'src/pages/index.astro'
@@ -75,13 +76,17 @@ async function post(host: EditorHost, route: string, body: object): Promise<{ su
 	return await response!.json() as { success?: boolean; error?: string; updated?: number }
 }
 
+/** What the editor sends to name a component of its page. */
+const removal = ({ id, renderHash, placementHash }: ComponentInstance) => ({ componentId: id, renderHash, placementHash })
+const reference = ({ id, renderHash, placementHash }: ComponentInstance) => ({ referenceComponentId: id, renderHash, placementHash })
+
 /** What the page's source is after removing each instance of `name` on a page of its own. */
 async function removeEach(name: string, source: string, body: string, files?: Record<string, string>): Promise<string[]> {
 	const { named } = await open(source, body, files)
 	return Promise.all(
-		named(name).map(async ({ id, placement }) => {
+		named(name).map(async (instance) => {
 			const { fs, host } = await open(source, body, files)
-			const { success } = await post(host, placement === 'array-item' ? 'remove-array-item' : 'remove-component', { componentId: id })
+			const { success } = await post(host, instance.placement === 'array-item' ? 'remove-array-item' : 'remove-component', removal(instance))
 			return success ? fs.readFile(PAGE) : 'refused'
 		}),
 	)
@@ -200,7 +205,7 @@ describe('the place of a component', () => {
 		const { fs, host, named } = await open(page('\t<Steps />'), main(steps()))
 		const [heading] = named('Title')
 		expect(heading!.placement).toBe('tag')
-		expect(await post(host, 'remove-component', { componentId: heading!.id })).toMatchObject({ success: true, sourceFile: STEPS })
+		expect(await post(host, 'remove-component', removal(heading!))).toMatchObject({ success: true, sourceFile: STEPS })
 		expect(await fs.readFile(PAGE)).toBe(page('\t<Steps />'))
 		expect(await fs.readFile(STEPS)).not.toContain('<Title')
 	})
@@ -233,21 +238,81 @@ describe('the place of a component', () => {
 		['a property named as an array', '\t{data.items.map((item) => <Card {...item} />)}', card().repeat(3)],
 		['two tags in one loop', '\t{items.map((item) => <><Card /><Card /></>)}', card().repeat(3)],
 		['named slots', '\t<Box><Card /><Card slot="top" /></Box>', card() + card()],
+		['a named slot', '\t<Box><Card slot="top" /></Box>', card()],
+		['something else in the item', '\t{items.map((item) => <li><Card {...item} /> or not</li>)}', card().repeat(3)],
+		['a tag inside another one of the same component', '\t<Card><Card /></Card>\n\t<Card />', card().repeat(3)],
+		['a deferred component', '\t<Card server:defer />', card()],
 	])('is not certain with %s, and nothing is offered or written', async (_what, template, rendered) => {
 		const source = page(template, ITEMS)
 		const { named } = await open(source, main(rendered))
 		expect(named('Card').every(c => c.placement === undefined)).toBe(true)
-		for (const { id } of named('Card')) {
+		for (const instance of named('Card')) {
+			// The hash the file has: what is refused is the place, not the request.
+			const known = { ...instance, placementHash: generateSourceHash(source) }
 			const { fs, host } = await open(source, main(rendered))
 			for (const route of ['remove-component', 'remove-array-item']) {
-				expect((await post(host, route, { componentId: id })).success).toBe(false)
+				expect((await post(host, route, removal(known))).success).toBe(false)
 			}
 			for (const route of ['insert-component', 'add-array-item']) {
-				const request = { referenceComponentId: id, position: 'after', componentName: 'Card', props: {} }
+				const request = { ...reference(known), position: 'after', componentName: 'Card', props: {} }
 				expect((await post(host, route, request)).success).toBe(false)
 			}
 			expect(await fs.readFile(PAGE)).toBe(source)
 		}
+	})
+
+	test('with nothing but an element around it in an item is that item', async () => {
+		const source = page('\t{items.map((item) => <li>\n\t\t<Card {...item} />\n\t</li>)}', ITEMS)
+		const { named } = await open(source, main(el(PAGE, '15:24', 'li', card()).repeat(3)))
+		expect(named('Card').map(c => c.placement)).toEqual(['array-item', 'array-item', 'array-item'])
+	})
+
+	// A use that shows nothing could be made up for by an instance of unknown origin, and the count would still fit.
+	test.each<[string, Record<string, string>]>([
+		['the component can show nothing', { [CARD]: '{Astro.props.show && <article>\n\t<p>One card.</p>\n</article>}\n' }],
+		['the component can return early', { [CARD]: `---\nif (!Astro.props.show) return\n---\n${COMPONENTS[CARD]}` }],
+		['the component around it can leave its content out', { [BOX]: '<section>{Astro.props.open && <slot />}</section>\n' }],
+		['the component around it shows a named slot only', { [BOX]: '<section><slot name="top" /></section>\n' }],
+		['the component around it puts it into another one', {
+			[BOX]: "---\nimport Card from './Card.astro'\n---\n<section><Card><slot /></Card></section>\n",
+		}],
+	])('is not certain when %s', async (_what, files) => {
+		const { named } = await open(page('\t<Box>\n\t\t<Card />\n\t</Box>'), main(box(card())), files)
+		expect(named('Card').map(c => c.placement)).toEqual([undefined])
+	})
+
+	test('is found through a component that hands its content over to another one', async () => {
+		const frame = 'src/components/Frame.astro'
+		const files = {
+			[BOX]: "---\nimport Frame from './Frame.astro'\nconst twice = (n) => { return n * 2 }\n---\n<Frame><slot /></Frame>\n",
+			[frame]: '<section><slot /></section>\n',
+		}
+		const { named } = await open(page('\t<Box>\n\t\t<Card />\n\t</Box>'), main(el(frame, '1:1', 'section', card())), files)
+		expect(named('Card').map(c => c.placement)).toEqual(['tag'])
+	})
+
+	const group = 'src/components/Group.astro'
+	const withGroup = (template: string) => page(template).replace('---\n', "---\nimport Group from '../components/Group.astro'\n")
+
+	test('is not certain in a component without an element around it that holds another one of itself', async () => {
+		const template = `---\nimport Card from './Card.astro'\n---\n<h3>Group</h3>\n<Card id="a" />\n<slot />\n<Card id="b" />\n`
+		const heading = el(group, '4:1', 'h3', 'Group')
+		// The outer one shows its first card, the whole inner one, and then its second card.
+		const nested = heading + card() + heading + card() + card() + card()
+		const { named } = await open(withGroup('\t<Group><Group /></Group>'), main(nested), { [group]: template })
+		expect(named('Card').map(c => c.placement)).toEqual([undefined, undefined, undefined, undefined])
+
+		const { named: apart } = await open(withGroup('\t<Group />\n\t<Group />'), main((heading + card() + card()).repeat(2)), {
+			[group]: template.replace('<slot />\n', ''),
+		})
+		expect(apart('Card').map(c => [c.placement, c.parentId])).toEqual([0, 0, 1, 1].map(i => ['tag', apart('Group')[i]!.id]))
+	})
+
+	test('is not certain when a component on the page uses it with no element around', async () => {
+		// The card of the page shows nothing here, and the one of the group has the page's element around it.
+		const files = { [group]: `---\nimport Card from './Card.astro'\n---\n<Card id="b" />\n` }
+		const { named } = await open(withGroup('\t<Card id="a" />\n\t<Group />'), main(card()), files)
+		expect(named('Card').map(c => c.placement)).toEqual([undefined])
 	})
 
 	test('with tags in several files is told by the element around it', async () => {
@@ -257,7 +322,7 @@ describe('the place of a component', () => {
 		const body = main(el(banner, '4:1', 'header', card()) + card() + card())
 		const { fs, host, named } = await open(source, body, { [banner]: template })
 		expect(named('Card').map(c => c.placement)).toEqual(['tag', 'tag', 'tag'])
-		await post(host, 'remove-component', { componentId: named('Card')[1]!.id })
+		await post(host, 'remove-component', removal(named('Card')[1]!))
 		expect(await fs.readFile(PAGE)).toBe(source.replace('\t<Card id="a" />\n', ''))
 		expect(await fs.readFile(banner)).toBe(template)
 	})
@@ -285,8 +350,60 @@ describe('the place of a component', () => {
 		const swapped = page('\t<Card id="b" />\n\t<Card id="a" />')
 		await fs.writeFile(PAGE, swapped)
 		host.invalidate([PAGE])
-		expect((await post(host, 'remove-component', { componentId: named('Card')[0]!.id })).success).toBe(false)
+		expect((await post(host, 'remove-component', removal(named('Card')[0]!))).success).toBe(false)
 		expect(await fs.readFile(PAGE)).toBe(swapped)
+	})
+
+	describe('on a page rendered again since', () => {
+		const looped = page('\t{items.map((item) => <Card {...item} />)}', ITEMS)
+		const numbered = (...ids: string[]) => main(ids.map(id => el(CARD, '1:1', 'article', id)).join(''))
+		const render = async (host: EditorHost, body: string) => {
+			const marked = await host.processPage('/', `<html><head></head><body>${body}</body></html>`)
+			const { components } = await (await host.fetch(new Request('http://preview.test/index.json')))!.json() as Manifest
+			return { marked, cards: Object.values(components).filter(c => c.componentName === 'Card') }
+		}
+
+		test('is refused for an element of the first render, with the hashes of either', async () => {
+			const { fs, host, named } = await open(looped, numbered('a', 'b', 'c'))
+			const before = named('Card')
+			expect((await post(host, 'remove-array-item', removal(before[0]!))).success).toBe(true)
+			const removed = await fs.readFile(PAGE)
+			host.invalidate([PAGE])
+			const { cards: after } = await render(host, numbered('b', 'c'))
+			expect(after[1]!.id).toBe(before[1]!.id)
+
+			// The second card of the old page is the first one now, and its ID is the third's.
+			const { renderHash, placementHash } = before[1]!
+			for (const seen of [{ renderHash, placementHash }, { renderHash, placementHash: after[1]!.placementHash }, {}]) {
+				const request = { ...seen, position: 'after', componentName: 'Card', props: {} }
+				for (const route of ['remove-array-item', 'remove-component', 'add-array-item', 'insert-component']) {
+					expect((await post(host, route, { ...request, componentId: before[1]!.id, referenceComponentId: before[1]!.id })).success).toBe(false)
+				}
+			}
+			expect(await fs.readFile(PAGE)).toBe(removed)
+			expect((await post(host, 'remove-array-item', removal(after[0]!))).success).toBe(true)
+		})
+
+		test('is taken when the page shows the same as before, which its elements say', async () => {
+			const { host, marked, named } = await open(looped, numbered('a', 'b', 'c'))
+			const again = await render(host, numbered('a', 'b', 'c'))
+			expect(again.marked).toBe(marked)
+			expect([...marked.matchAll(/data-cms-render="([^"]+)"/g)].map(match => match[1])).toEqual(named('Card').map(c => c.renderHash))
+			expect((await post(host, 'remove-array-item', removal(named('Card')[2]!))).success).toBe(true)
+		})
+	})
+
+	test('that was not certain at the render is refused when the file fits later', async () => {
+		const { fs, host, named } = await open(page('\t<Card />'), main(card() + card()))
+		const [first] = named('Card')
+		expect(first!.placementHash).toBeUndefined()
+		const fits = page('\t<Card id="a" />\n\t<Card id="b" />')
+		await fs.writeFile(PAGE, fits)
+		host.invalidate([PAGE])
+		for (const placementHash of [undefined, generateSourceHash(fits)]) {
+			expect((await post(host, 'remove-component', removal({ ...first!, placementHash }))).success).toBe(false)
+		}
+		expect(await fs.readFile(PAGE)).toBe(fits)
 	})
 
 	test('of an item of a plain loop in a component is the array in that component', async () => {
@@ -298,7 +415,7 @@ describe('the place of a component', () => {
 		expect(named('Rows')).toEqual([])
 		const items = named('__array:items')
 		expect(items.map(c => c.placement)).toEqual(['array-item', 'array-item', 'array-item'])
-		await post(host, 'remove-array-item', { componentId: items[1]!.id })
+		await post(host, 'remove-array-item', removal(items[1]!))
 		expect(await fs.readFile(rows)).toBe(template.replace("\t{ id: 'b' },\n", ''))
 	})
 })
@@ -306,7 +423,7 @@ describe('the place of a component', () => {
 describe('a neighbour of a component', () => {
 	const insert = async (position: 'before' | 'after') => {
 		const { fs, host, named } = await open(page('\t<Steps id="a" />\n\t<Steps id="b" />'), main(steps() + steps()))
-		await post(host, 'insert-component', { position, referenceComponentId: named('Steps')[1]!.id, componentName: 'Card', props: { size: 2 } })
+		await post(host, 'insert-component', { position, ...reference(named('Steps')[1]!), componentName: 'Card', props: { size: 2 } })
 		return fs.readFile(PAGE)
 	}
 
@@ -318,7 +435,7 @@ describe('a neighbour of a component', () => {
 	test('in a loop is an item next to its own', async () => {
 		const source = page('\t{items.map((item) => <Steps {...item} />)}', ITEMS)
 		const { fs, host, named } = await open(source, main(steps().repeat(3)))
-		await post(host, 'add-array-item', { position: 'after', referenceComponentId: named('Steps')[1]!.id, props: { id: 'n' } })
+		await post(host, 'add-array-item', { position: 'after', ...reference(named('Steps')[1]!), props: { id: 'n' } })
 		expect([...(await fs.readFile(PAGE)).matchAll(/id: '(\w)'/g)].map(match => match[1]).join('')).toBe('abnc')
 	})
 })

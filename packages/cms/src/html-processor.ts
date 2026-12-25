@@ -5,6 +5,7 @@ import { getProjectRoot } from './config.ts'
 import { decodeEntities } from './handlers/element-span.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
 import { findTemplateLists, locateTemplateList, templateListKey, templateListText } from './handlers/template-list.ts'
+import { RENDER_HASH_ATTRIBUTE } from './page-revision.ts'
 import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
 import type { MarkdownRegionLookup } from './source-finder/markdown-region.ts'
@@ -23,7 +24,7 @@ import type {
 	PageSeoData,
 	SeoOptions,
 } from './types.ts'
-import { generateStableId, resolveSourcePath } from './utils.ts'
+import { generateSourceHash, generateStableId, resolveSourcePath } from './utils.ts'
 
 /** Type for parsed HTML element nodes from node-html-parser */
 type HTMLNode = ParsedHTMLElement
@@ -139,6 +140,11 @@ export interface ProcessHtmlOptions {
 	 * instead of one per item. Reads the template, so it is for the dev server; defaults to false.
 	 */
 	plainLists?: boolean
+	/**
+	 * Put what tells this render from others on the components' elements and instances. IDs start over
+	 * with each render, so a write needs it to know that a page still open means this one.
+	 */
+	markRender?: boolean
 }
 
 export interface ProcessHtmlResult {
@@ -370,6 +376,7 @@ export async function processHtml(
 		collectionDefinitions,
 		editing = 'auto',
 		plainLists = false,
+		markRender = false,
 	} = options
 
 	const root = parse(html, {
@@ -1283,6 +1290,15 @@ export async function processHtml(
 		node.removeAttribute('data-astro-source-loc')
 		node.removeAttribute('data-astro-source-line')
 	})
+
+	if (markRender) {
+		const elements = root.querySelectorAll('[data-cms-component-id]')
+		// Nothing outside of the components counts, so a page that shows the time there is not another one with each render.
+		const outermost = elements.filter(el => !(el.parentNode as HTMLNode | null)?.closest?.('[data-cms-component-id]'))
+		const renderHash = generateSourceHash(JSON.stringify([Object.values(components), outermost.map(el => el.toString())]))
+		for (const el of elements) el.setAttribute(RENDER_HASH_ATTRIBUTE, renderHash)
+		for (const component of Object.values(components)) component.renderHash = renderHash
+	}
 
 	// Get the current HTML for SEO processing
 	let finalHtml = root.toString()

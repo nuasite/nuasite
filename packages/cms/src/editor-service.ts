@@ -340,6 +340,7 @@ async function markHtml(
 			collectionDefinitions: manifestWriter.getCollectionDefinitions(),
 			editing: manifestWriter.getEditingMode(),
 			plainLists: true,
+			markRender: true,
 		},
 		idGenerator,
 	)

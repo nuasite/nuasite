@@ -4,12 +4,12 @@ import type { ManifestWriter } from '../manifest-writer.ts'
 import { projectFiles } from '../project/context.ts'
 import type { CmsManifest, ComponentDefinition, ComponentInstance } from '../types.ts'
 import { acquireFileLock, escapeHtml, escapeRegex, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
-import { placeComponent } from './component-placement.ts'
+import { placeComponent, type SeenComponent } from './component-placement.ts'
 import { lineEnd, lineOf } from './element-span.ts'
 
 export type InsertPosition = 'before' | 'after'
 
-export interface InsertComponentRequest {
+export interface InsertComponentRequest extends SeenComponent {
 	position: InsertPosition
 	referenceComponentId: string
 	componentName: string
@@ -24,7 +24,7 @@ export interface InsertComponentResponse {
 	error?: string
 }
 
-export interface RemoveComponentRequest {
+export interface RemoveComponentRequest extends SeenComponent {
 	componentId: string
 	meta?: { source: string; url: string }
 }
@@ -71,7 +71,7 @@ export async function handleInsertComponent(
 	}
 
 	try {
-		const place = await placeComponent(manifest.components, referenceComponentId, pagePath)
+		const place = await placeComponent(manifest.components, referenceComponentId, pagePath, request)
 		if (place?.kind !== 'tag') return { success: false, error: uncertainPlace(referenceComponent) }
 
 		const filePath = place.file
@@ -135,7 +135,7 @@ export async function handleRemoveComponent(
 	}
 
 	try {
-		const place = await placeComponent(manifest.components, componentId, pagePath)
+		const place = await placeComponent(manifest.components, componentId, pagePath, request)
 		if (place?.kind !== 'tag') return { success: false, error: uncertainPlace(component) }
 
 		const filePath = place.file

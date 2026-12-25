@@ -953,6 +953,8 @@ export interface ComponentInstance {
 	placement?: 'tag' | 'array-item'
 	/** Hash of the file `placement` was found in; a write is refused once the file differs. */
 	placementHash?: string
+	/** What tells the render its ID belongs to from others; its elements on the page carry it as `data-cms-render`. */
+	renderHash?: string
 }
 
 /** Manifest metadata for versioning and conflict detection */

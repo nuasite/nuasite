@@ -1,3 +1,4 @@
+import { RENDER_HASH_ATTRIBUTE } from '../page-revision.ts'
 import { CSS, LAYOUT } from './constants.ts'
 import { isComponentBlock, isElementVisible, isNearElementEdge } from './dom.ts'
 import { getComponentInstances } from './manifest.ts'
@@ -15,6 +16,15 @@ export function getComponentElements(componentId: string): HTMLElement[] {
 	const own = `[${CSS.COMPONENT_ID_ATTRIBUTE}]`
 	const elements = [...document.querySelectorAll<HTMLElement>(own)].filter(el => ids.has(el.getAttribute(CSS.COMPONENT_ID_ATTRIBUTE) ?? ''))
 	return elements.filter(el => !elements.some(other => other !== el && other.contains(el)))
+}
+
+/** What the server needs to know that a component's ID means the same component to it as on this page. */
+export function seenComponent(componentId: string): { renderHash?: string; placementHash?: string } {
+	const element = document.querySelector(`[${CSS.COMPONENT_ID_ATTRIBUTE}="${componentId}"]`)
+	return {
+		renderHash: element?.getAttribute(RENDER_HASH_ATTRIBUTE) ?? undefined,
+		placementHash: manifest.value.components[componentId]?.placementHash,
+	}
 }
 
 /** The box around everything a component shows, `null` when it is not on the page. */
