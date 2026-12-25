@@ -78,11 +78,13 @@ async function post(host: EditorHost, route: string, body: object): Promise<{ su
 /** What the page's source is after removing each instance of `name` on a page of its own. */
 async function removeEach(name: string, source: string, body: string, files?: Record<string, string>): Promise<string[]> {
 	const { named } = await open(source, body, files)
-	return Promise.all(named(name).map(async ({ id, placement }) => {
-		const { fs, host } = await open(source, body, files)
-		const { success } = await post(host, placement === 'array-item' ? 'remove-array-item' : 'remove-component', { componentId: id })
-		return success ? fs.readFile(PAGE) : 'refused'
-	}))
+	return Promise.all(
+		named(name).map(async ({ id, placement }) => {
+			const { fs, host } = await open(source, body, files)
+			const { success } = await post(host, placement === 'array-item' ? 'remove-array-item' : 'remove-component', { componentId: id })
+			return success ? fs.readFile(PAGE) : 'refused'
+		}),
+	)
 }
 
 describe('a component without an element around it', () => {
@@ -209,7 +211,8 @@ describe('the place of a component', () => {
 	})
 
 	test('reached through a layout is the page', async () => {
-		const source = `---\nimport Base from '../layouts/Base.astro'\nimport Card from '../components/Card.astro'\n---\n<Base>\n\t<Card id="a" />\n\t<Card id="b" />\n</Base>\n`
+		const source =
+			`---\nimport Base from '../layouts/Base.astro'\nimport Card from '../components/Card.astro'\n---\n<Base>\n\t<Card id="a" />\n\t<Card id="b" />\n</Base>\n`
 		const body = el(LAYOUT, '1:1', 'main', card() + card())
 		const left = await removeEach('Card', source, body, { [LAYOUT]: '<main><slot /></main>\n' })
 		expect(left).toEqual([source.replace('\t<Card id="a" />\n', ''), source.replace('\t<Card id="b" />\n', '')])
