@@ -426,6 +426,19 @@ export function forgetHistory(cmsIds: ReadonlySet<string>): void {
 	redoStack.value = redoStack.value.filter(action => !cmsIds.has(action.cmsId))
 }
 
+/** Point every step at the element that has its ID now, after a page update replaced some. */
+export function moveHistory(elementOf: (cmsId: string) => HTMLElement | undefined): void {
+	flushPendingText()
+	const move = (action: UndoAction): UndoAction => {
+		const element = elementOf(action.cmsId)
+		if (action.type === 'seo' || !element || element === action.element) return action
+		if (action.type === 'image') return element instanceof HTMLImageElement ? { ...action, element } : action
+		return { ...action, element }
+	}
+	undoStack.value = undoStack.value.map(move)
+	redoStack.value = redoStack.value.map(move)
+}
+
 export function clearHistory(): void {
 	undoStack.value = []
 	redoStack.value = []
