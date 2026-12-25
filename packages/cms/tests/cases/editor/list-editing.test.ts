@@ -103,6 +103,13 @@ describe('typing in a list', () => {
 		expect(shown(list)).toEqual(['|', 'Rake', 'Hose'])
 	})
 
+	test('with only the gap between two items selected, deleting joins them', () => {
+		const list = listWith('<ul><li>Spade|\n</li><li>\n\t|Rake</li><li>Hose</li></ul>')
+		expect(selectsSeveralItems(list)).toBe(true)
+		expect(deleteAcrossItems(list, 'backward')).toBe(true)
+		expect(shown(list)).toEqual(['Spade|Rake', 'Hose'])
+	})
+
 	test('deleting everything leaves one empty item to type in', () => {
 		const list = listWith('<ul><li>Spade</li><li>Hose</li></ul>')
 		const all = document.createRange()

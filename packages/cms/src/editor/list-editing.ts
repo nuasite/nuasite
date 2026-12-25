@@ -74,8 +74,13 @@ function rangeInItems(list: HTMLElement, range?: Range | null): { range: Range; 
 	reached.setEnd(wanted.endContainer, wanted.endOffset)
 	const before = items[items.indexOf(last) - 1]
 	if (first !== last && before && !isBlank(last) && !reached.toString().trim()) {
-		last = before
-		wanted.setEnd(last, last.childNodes.length)
+		const shorter = wanted.cloneRange()
+		shorter.setEnd(before, before.childNodes.length)
+		// With no text left in it, the selection is only the gap between items: deleting it joins them.
+		if (shorter.toString().trim()) {
+			last = before
+			wanted.setEnd(last, last.childNodes.length)
+		}
 	}
 	return { range: wanted, first, last }
 }
