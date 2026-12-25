@@ -270,12 +270,12 @@ export interface ChangeOrigin {
 	text?: string
 	variableName?: string
 	allowStyling?: boolean
-	/** Hash of the source file as it was when the element was read. */
-	sourceFileHash?: string
 }
 
 export interface ChangePayload {
 	cmsId: string
+	/** Hash of the file `sourceLine` counts in, as it was when that line was read. */
+	sourceFileHash?: string
 	origin?: ChangeOrigin
 	newValue: string
 	/** Original value to find and replace within the source snippet */

@@ -38,8 +38,8 @@ export function movedOrigins(newId: (id: string) => string | undefined): EditOri
 
 /** What a change says of its element, for the server. */
 export function changeOrigin({ page, entry }: EditOrigin): ChangeOrigin {
-	const { tag, text, variableName, allowStyling, sourceFileHash } = entry
-	return { page, tag, text, variableName, allowStyling, sourceFileHash }
+	const { tag, text, variableName, allowStyling } = entry
+	return { page, tag, text, variableName, allowStyling }
 }
 
 /**

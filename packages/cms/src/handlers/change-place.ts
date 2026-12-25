@@ -66,7 +66,7 @@ export function placeOf(content: string, change: ChangePayload, pageUrl: string)
 		const range = source.path === change.sourcePath ? linesHolding(content, source) : null
 		if (!range || isAmbiguous(content.slice(range.start, range.end), change)) return null
 		const isRepeated = source.snippet !== undefined && content.indexOf(source.snippet) !== content.lastIndexOf(source.snippet)
-		if (isRepeated && origin?.sourceFileHash !== generateSourceHash(content)) return null
+		if (isRepeated && change.sourceFileHash !== generateSourceHash(content)) return null
 		ranges.push(range)
 	}
 	// A class to replace has to be there; one that is only added says nothing of what was there before.

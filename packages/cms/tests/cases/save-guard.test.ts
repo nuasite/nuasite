@@ -19,7 +19,8 @@ const manifest: CmsManifest = {
 function edit(file: string, line: number, text: string, newValue: string, more: Partial<ChangePayload> = {}): ChangePayload {
 	return {
 		cmsId: 'cms-0',
-		origin: { page: '/about', tag: 'p', text, sourceFileHash: generateSourceHash(file) },
+		origin: { page: '/about', tag: 'p', text },
+		sourceFileHash: generateSourceHash(file),
 		newValue,
 		originalValue: text,
 		sourcePath: FILE,
@@ -92,7 +93,8 @@ describe('a change is written only where its source still is what the editor rea
 	test('an image whose source is not on its line is not replaced further on', async () => {
 		const file = '<img src={hero} alt="">\n<hr>\n<img src="/a.jpg" alt="">'
 		const image = (content: string) => ({
-			origin: { page: '/about', tag: 'img', sourceFileHash: generateSourceHash(content) },
+			origin: { page: '/about', tag: 'img' },
+			sourceFileHash: generateSourceHash(content),
 			imageChange: { newSrc: '/new.jpg' },
 		})
 		expect((await save(file, edit(file, 1, '/a.jpg', '/new.jpg', image(file)))).file).toBe(file)

@@ -826,6 +826,8 @@ export interface Attribute {
 	sourceLine?: number
 	/** The exact source snippet that can be replaced for git diff */
 	sourceSnippet?: string
+	/** SHA256 hash of the whole file `sourceLine` counts in */
+	sourceFileHash?: string
 }
 
 /** Available colors palette from Tailwind config */

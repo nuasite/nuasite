@@ -3,7 +3,7 @@ import { handleColorChange, handlePageChange, saveAllChanges, startEditMode, sto
 import { canUndo, clearHistory } from '../../../src/editor/history'
 import { notePageShown } from '../../../src/editor/shown-page'
 import * as signals from '../../../src/editor/signals'
-import { loadColorEditsFromStorage, loadEditsFromStorage, loadImageEditsFromStorage } from '../../../src/editor/storage'
+import { loadColorEditsFromStorage, loadEditsFromStorage, loadImageEditsFromStorage, saveAttributeEditsToStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
 import type { ChangePayload, CmsConfig, ManifestEntry } from '../../../src/editor/types'
 
@@ -279,6 +279,46 @@ describe('where a save writes', () => {
 			expect(tracked).toEqual([[i, true, 'See {{cms:cms-1}} now', 'Look at {{cms:cms-1}} now'], [i, true, 'this', 'that']])
 		}
 		expect(messages()).toEqual([])
+	})
+
+	test('of a class or an attribute is its line and file of the current render, after a reload and after edit mode was off', async () => {
+		const template = 'src/components/Card.astro'
+		const render = (line: number): Page => {
+			const at = (value: string) => ({ value, sourcePath: template, sourceLine: line, sourceSnippet: '<p>', sourceFileHash: `template ${line}` })
+			return {
+				html: '<p data-cms-id="cms-0" class="text-red-500" title="Old">Welcome</p>',
+				entries: {
+					'cms-0': { text: 'Welcome', sourceFileHash: 'texts', colorClasses: { text: at('text-red-500') }, attributes: { title: at('Old') } },
+				},
+			}
+		}
+		for (const again of ['reload', 'restart']) {
+			sent = []
+			await open(render(5))
+			handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+			const { title } = render(5).entries['cms-0']!.attributes!
+			el('cms-0').setAttribute('title', 'New')
+			signals.setPendingAttributeChange('cms-0', {
+				element: el('cms-0'),
+				cmsId: 'cms-0',
+				originalAttributes: { title: title! },
+				newAttributes: { title: { ...title!, value: 'New' } },
+				isDirty: true,
+			})
+			saveAttributeEditsToStorage(signals.pendingAttributeChanges.value)
+			if (again === 'reload') {
+				await open(render(7))
+			} else {
+				stopEditMode()
+				page = render(7)
+				await startEditMode(config)
+			}
+			await saveAllChanges(config)
+			expect(sent.map(change => [change.sourcePath, change.sourceLine, change.sourceFileHash])).toEqual([
+				[template, 7, 'template 7'],
+				[template, 7, 'template 7'],
+			])
+		}
 	})
 
 	test('an attribute the page does not show any more is forgotten', async () => {

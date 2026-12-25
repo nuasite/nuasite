@@ -497,11 +497,36 @@ function wirePage(session: EditSession): void {
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
 		if (id) session.wired.set(el, id)
 	})
+	placeTrackedEdits()
 	setEditPlaces(placesOf(session.page))
 	if (session.handedOver.size > 0) {
 		removeStoredEdits(session.handedOver)
 		forgetHistory(session.handedOver)
 	}
+}
+
+/**
+ * Edits of classes and attributes say themselves where they are written. One that was stored, or tracked while
+ * edit mode was off, gets the lines its element has now. Where someone else changed the same value it keeps the
+ * old ones, and the server refuses it.
+ */
+function placeTrackedEdits(): void {
+	signals.batch(() => {
+		for (const [id, change] of signals.pendingColorChanges.value) {
+			const fresh = change.isDirty && originOf(id)?.entry.colorClasses
+			const placed = fresh && rebaseAttributes(change.originalClasses, change.newClasses, fresh)
+			if (placed && placed.isDirty && !placed.overwrites) {
+				signals.setPendingColorChange(id, { ...change, originalClasses: placed.original, newClasses: placed.edited })
+			}
+		}
+		for (const [id, change] of signals.pendingAttributeChanges.value) {
+			const fresh = change.isDirty && originOf(id)?.entry.attributes
+			const placed = fresh && rebaseAttributes(change.originalAttributes, change.newAttributes, fresh)
+			if (placed && placed.isDirty && !placed.overwrites) {
+				signals.setPendingAttributeChange(id, { ...change, originalAttributes: placed.original, newAttributes: placed.edited })
+			}
+		}
+	})
 }
 
 /** What the server rendered in an element, where an unsaved edit is painted over it. */
@@ -1661,9 +1686,11 @@ async function saveDirtyChanges(
 	try {
 		const manifest = signals.manifest.value
 		const entryOf = (cmsId: string): ManifestEntry | undefined => originOf(cmsId)?.entry
-		const originFor = (cmsId: string): Pick<ChangePayload, 'origin'> => {
+		/** `places` say where a class or an attribute is written; the hash has to be of the render its line is from. */
+		const originFor = (cmsId: string, ...places: Array<Attribute | undefined>): Pick<ChangePayload, 'origin' | 'sourceFileHash'> => {
 			const origin = originOf(cmsId)
-			return origin ? { origin: changeOrigin(origin) } : {}
+			const place = places.find(candidate => candidate?.sourceLine) ?? origin?.entry
+			return origin ? { origin: changeOrigin(origin), sourceFileHash: place?.sourceFileHash } : {}
 		}
 
 		// An element marked with a field address is written through it; everything else by its source snippet.
@@ -1766,7 +1793,7 @@ async function saveDirtyChanges(
 					const bestSourceSnippet = newAttr.sourceSnippet ?? origAttr?.sourceSnippet ?? sharedSourceSnippet
 					changes.push({
 						cmsId,
-						...originFor(cmsId),
+						...originFor(cmsId, newAttr, origAttr, ...classTypes.flatMap(name => [newClasses[name], originalClasses[name]])),
 						newValue: '',
 						originalValue: '',
 						sourcePath: bestSourcePath ?? entry?.sourcePath ?? '',
@@ -1830,9 +1857,10 @@ async function saveDirtyChanges(
 			const entry = entryOf(cmsId)
 			// One change each: the values of two attributes can come from two files.
 			for (const attributeChange of buildAttributeChangePayload(originalAttributes, newAttributes)) {
+				const { attributeName } = attributeChange
 				changes.push({
 					cmsId,
-					...originFor(cmsId),
+					...originFor(cmsId, newAttributes[attributeName], originalAttributes[attributeName]),
 					newValue: '',
 					originalValue: '',
 					sourcePath: attributeChange.sourcePath ?? entry?.sourcePath ?? '',
