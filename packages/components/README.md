@@ -100,6 +100,7 @@ const f = fieldsOf(await getEntry('home', 'home'))
 ```
 
 - `Text` renders the value in `as` (default `span`) with `data-nua-field="<collection>/<id>#<path>"`, and `data-nua-fallback="<locale>"` when the value is the fallback locale's. An absent value renders an empty element that still carries its address.
+- `Text` also takes a prop of the component it is used in, so that a text given in a page's tag is edited there: `const p = propsOf(Astro)`, then `<Text field={p.title} as="h2" />`. For an element with something beside its text (an icon, a link to the heading) spread `editable(p.title)` on the element instead. See [Prop References](../cms/README.md#prop-references); it needs `@nuasite/nua` 0.73.0.
 - `List` renders `as` (default `div`) with `data-nua-list`, and calls its child once per item with the item's field tree and its index. Each item is wrapped in `itemAs` (`li` inside `ul`/`ol`, `div` otherwise) carrying `data-nua-item="<list address>.<index>"`; `itemAs={false}` leaves the items unwrapped.
 - `Image` with `field` takes `src` from the field when `src` is not given (a path, or the `src` of an `image()` field) and adds `data-nua-field`.
 
