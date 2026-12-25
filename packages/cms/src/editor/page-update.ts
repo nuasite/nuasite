@@ -62,7 +62,22 @@ function ownAttributes(el: Element): string[] {
 
 /** Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements. */
 export function showsTheSame(html: string, other: string): boolean {
-	return textOfHtml(html) === textOfHtml(other) && formattingOf(html) === formattingOf(other)
+	const [one, two] = [spaceItems(html), spaceItems(other)]
+	return textOfHtml(one) === textOfHtml(two) && formattingOf(one) === formattingOf(two)
+}
+
+/** The spaces between the items of a list are the source's: an item added in the editor has none around it. */
+function spaceItems(html: string): string {
+	return html.replace(/<li\b|<\/li>/gi, tag => tag.startsWith('</') ? `${tag} ` : ` ${tag}`)
+}
+
+/** The text a person sees in some HTML, each item of a list and each broken line on a line of its own. */
+export function readableText(html: string): string {
+	const template = document.createElement('template')
+	template.innerHTML = html.replace(/\s+/g, ' ')
+	for (const br of template.content.querySelectorAll('br')) br.replaceWith('\n')
+	for (const item of template.content.querySelectorAll('li')) item.append('\n')
+	return (template.content.textContent ?? '').split('\n').map(collapse).filter(Boolean).join('\n')
 }
 
 function collapse(text: string | null): string {
@@ -199,7 +214,7 @@ export function rebaseAttributes(
 }
 
 /** Edited content with the IDs of the CMS elements nested in it replaced by those of the new render. */
-export function renameNestedIds(content: string, matched: ReadonlyMap<string, PageElement>): string {
+export function renameNestedIds(content: string, matched: ReadonlyMap<string, { id: string }>): string {
 	return content.replace(/(data-cms-id="|\{\{cms:)([^"}]+)/g, (whole, prefix: string, id: string) => {
 		const next = matched.get(id)
 		return next ? prefix + next.id : whole

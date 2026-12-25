@@ -37,6 +37,7 @@ import {
 	listPageElements,
 	matchPageElements,
 	type PageElement,
+	readableText,
 	readTextSelection,
 	rebaseAttributes,
 	renameNestedIds,
@@ -64,7 +65,7 @@ import {
 	saveImageEditsToStorage,
 	setEditPlaces,
 } from './storage.ts'
-import { dropChangedEdits, placesOf, takeStoredEdits } from './stored-edits.ts'
+import { bgClasses, dropChangedEdits, dropUntrackedEdits, editsToLocate, placesOf, takeStoredEdits } from './stored-edits.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
@@ -323,7 +324,12 @@ export async function startEditMode(
 	}
 
 	try {
-		const manifest = await fetchManifest()
+		let manifest = await fetchManifest()
+		// An element located on demand (see `handleLockedClick`) has to be located again, or its stored edit has nowhere to go.
+		for (const id of editsToLocate(taken, manifest)) {
+			if (editModeSignal.aborted) return
+			manifest = await fetchPageManifest(id).catch(() => manifest)
+		}
 		// Edit mode was stopped or started again while the manifest loaded, maybe on another page.
 		if (editModeSignal.aborted) return
 		signals.setManifest(manifest)
@@ -336,14 +342,17 @@ export async function startEditMode(
 		if (!editModeSignal.aborted) undoEarlyPaint()
 		return
 	}
-	dropChangedEdits(taken, signals.manifest.value)
-	for (const cmsId of taken.gone.savedEdits) {
+	const showRendered = (cmsId: string) => {
 		const painted = preEagerPaintDomState.get(cmsId)
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`)
-		if (painted && el) el.innerHTML = painted.html
+		if (painted && el) showOwnContent(el, painted.html)
 	}
+	// Without the page's entries (only the site's manifest loaded) nothing can be told of the edits: they stay stored.
+	const isPageKnown = getManifestEntryCount(signals.manifest.value) > 0
+	if (isPageKnown) dropChangedEdits(taken, signals.manifest.value).forEach(showRendered)
+	else undoEarlyPaint()
 	earlyPaint = []
-	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
+	const handedOver = new Set<string>()
 	wirePage({
 		config,
 		manifest: signals.manifest.value,
@@ -351,7 +360,7 @@ export async function startEditMode(
 		onStateChange,
 		...stored,
 		preEagerPaintDomState,
-		handedOver: new Set<string>(),
+		handedOver,
 		page: rendered,
 		// An edit still tracked from before edit mode was off began on what the page was then.
 		origins: movedOrigins(id => isTracked(id) ? id : undefined),
@@ -359,6 +368,8 @@ export async function startEditMode(
 		guessed: new Set(),
 		isManifestOld: false,
 	})
+	if (isPageKnown) dropUntrackedEdits(taken, handedOver).forEach(showRendered)
+	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
 	stopWatchingPage = watchPageUpdates(() => editSession?.wired ?? new Map(), handlePageUpdate)
 	document.addEventListener('selectionchange', trackCaret)
 
@@ -446,6 +457,18 @@ function ownContent(html: string): string {
 	return template.innerHTML
 }
 
+/** Put HTML in an element, leaving the CMS elements in it as they are: they are set up and may show edits of their own. */
+function showOwnContent(el: Element, html: string): void {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	for (const inner of template.content.querySelectorAll(`[${CSS.ID_ATTRIBUTE}]`)) {
+		if (inner.parentElement?.closest(`[${CSS.ID_ATTRIBUTE}]`)) continue
+		const shown = el.querySelector(`[${CSS.ID_ATTRIBUTE}="${inner.getAttribute(CSS.ID_ATTRIBUTE)}"]`)
+		if (shown) inner.replaceWith(shown)
+	}
+	el.replaceChildren(template.content)
+}
+
 /** Whether some unsaved edit of the element is tracked. */
 function isTracked(id: string): boolean {
 	return Object.values(signals.changeRegistry).some(({ mapSignal }) => mapSignal.value.has(id))
@@ -509,21 +532,30 @@ function wirePage(session: EditSession): void {
 /**
  * Edits of classes and attributes say themselves where they are written. One that was stored, or tracked while
  * edit mode was off, gets the lines its element has now. Where someone else changed the same value it keeps the
- * old ones, and the server refuses it.
+ * old ones, and the server refuses it. An element without an edit gets its lines too: the first one starts from them.
  */
 function placeTrackedEdits(): void {
+	const place = (
+		original: Record<string, Attribute>,
+		edited: Record<string, Attribute>,
+		isDirty: boolean,
+		fresh: Record<string, Attribute> | undefined,
+	) => {
+		if (!fresh) return undefined
+		if (!isDirty && Object.keys({ ...original, ...fresh }).some(name => original[name]?.value !== fresh[name]?.value)) return undefined
+		const placed = rebaseAttributes(original, edited, fresh)
+		return placed.isDirty === isDirty && !placed.overwrites ? placed : undefined
+	}
 	signals.batch(() => {
 		for (const [id, change] of signals.pendingColorChanges.value) {
-			const fresh = change.isDirty && originOf(id)?.entry.colorClasses
-			const placed = fresh && rebaseAttributes(change.originalClasses, change.newClasses, fresh)
-			if (placed && placed.isDirty && !placed.overwrites) {
+			const placed = place(change.originalClasses, change.newClasses, change.isDirty, originOf(id)?.entry.colorClasses)
+			if (placed) {
 				signals.setPendingColorChange(id, { ...change, originalClasses: placed.original, newClasses: placed.edited })
 			}
 		}
 		for (const [id, change] of signals.pendingAttributeChanges.value) {
-			const fresh = change.isDirty && originOf(id)?.entry.attributes
-			const placed = fresh && rebaseAttributes(change.originalAttributes, change.newAttributes, fresh)
-			if (placed && placed.isDirty && !placed.overwrites) {
+			const placed = place(change.originalAttributes, change.newAttributes, change.isDirty, originOf(id)?.entry.attributes)
+			if (placed) {
 				signals.setPendingAttributeChange(id, { ...change, originalAttributes: placed.original, newAttributes: placed.edited })
 			}
 		}
@@ -644,11 +676,16 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	disableAllInteractiveElements()
 
 	let lost = 0
+	const lostTexts: string[] = []
+	const keepText = ({ currentHTML }: PendingChange) => {
+		lostTexts.push(readableText(currentHTML))
+	}
 	/** The unsaved changes of one kind, each with the element it belongs to now. One that belongs to none is taken off the page. */
 	type Carried<C> = Array<[id: string, element: PageElement, change: C]>
 	const carry = <C extends { isDirty: boolean; element: HTMLElement }>(
 		changes: ReadonlyMap<string, C>,
 		showOriginal: (change: C) => void,
+		onLost?: (change: C) => void,
 	): Carried<C> => {
 		const carried: Carried<C> = []
 		for (const [id, change] of changes) {
@@ -661,6 +698,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 				continue
 			}
 			lost++
+			onLost?.(change)
 			if (isIntact(change.element, id)) showOriginal(change)
 		}
 		return carried
@@ -668,7 +706,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 	signals.batch(() => {
 		// The first element is read, and painted, before those inside it.
-		const texts = carry(signals.pendingChanges.value, showOriginalText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
+		const texts = carry(signals.pendingChanges.value, showOriginalText, keepText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
 		const images = carry(signals.pendingImageChanges.value, showOriginalImage)
 		const colors = carry(signals.pendingColorChanges.value, showOriginalColors)
 		const bgImages = carry(signals.pendingBgImageChanges.value, showOriginalBgImage)
@@ -685,7 +723,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
-			if (!intact && !change.hasStyledContent && base.text === newText) continue
+			// With formatting still there it does not: the edit took that off.
+			if (!intact && !change.hasStyledContent && base.text === newText && !hasStyledContent(el)) continue
 			if (!intact && !showsTheSame(base.html, change.originalHTML)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {
@@ -748,17 +787,11 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 		const savedBgImageEdits: SavedBackgroundImageEdits = {}
 		for (const [id, , change] of bgImages) {
 			const bg = freshManifest?.entries[id]?.backgroundImage
-			const classes = (image: string, size = '', position = '', repeat = '') => ({
-				image: { value: image },
-				size: { value: size },
-				position: { value: position },
-				repeat: { value: repeat },
-			})
 			const { original, edited, isDirty } = rebase(
 				id,
-				classes(change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat),
-				classes(change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat),
-				bg && classes(bg.bgImageClass, bg.bgSize, bg.bgPosition, bg.bgRepeat),
+				bgClasses(change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat),
+				bgClasses(change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat),
+				bg && bgClasses(bg.bgImageClass, bg.bgSize, bg.bgPosition, bg.bgRepeat),
 			)
 			if (!isDirty) continue
 			savedBgImageEdits[id] = {
@@ -801,11 +834,13 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			saved: Record<string, unknown>,
 			tracked: ReadonlyMap<string, unknown>,
 			showOriginal: (change: C) => void,
+			onLost?: (change: C) => void,
 		) => {
 			for (const [id, { el }, change] of carried) {
 				if (!saved[id] || tracked.has(id) || next.handedOver.has(id)) continue
 				showOriginal({ ...change, element: el })
 				lost++
+				onLost?.(change)
 			}
 		}
 		dropUnwired(
@@ -813,6 +848,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			savedEdits,
 			signals.pendingChanges.value,
 			showOriginalText,
+			keepText,
 		)
 		dropUnwired(images, savedImageEdits, signals.pendingImageChanges.value, showOriginalImage)
 		dropUnwired(colors, savedColorEdits, signals.pendingColorChanges.value, showOriginalColors)
@@ -830,7 +866,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	})
 
 	saveUnsavedEditsToStorage()
-	if (lost > 0) signals.showToast(STRINGS.editor.editLostToUpdate, 'error')
+	if (lost > 0) signals.showToast(STRINGS.editor.editLostToUpdate, 'error', lostTexts.join('\n\n'))
 	else if (isOverOther) signals.showToast(STRINGS.editor.editedElsewhere, 'info')
 
 	restoreCaret(session, matched)

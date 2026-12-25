@@ -1574,9 +1574,9 @@ export function resetAttributeEditorState(): void {
 // Toast Mutations
 // ============================================================================
 
-export function showToast(message: string, type: ToastType = 'info'): string {
+export function showToast(message: string, type: ToastType = 'info', copyText = ''): string {
 	const id = `toast-${++toastIdCounter}`
-	toasts.value = [...toasts.value, { id, message, type }]
+	toasts.value = [...toasts.value, { id, message, type, ...(copyText && { copyText }) }]
 	return id
 }
 

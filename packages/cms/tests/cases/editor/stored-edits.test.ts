@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { handleAttributeChange, handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { canUndo, clearHistory } from '../../../src/editor/history'
 import { notePageShown } from '../../../src/editor/shown-page'
 import * as signals from '../../../src/editor/signals'
-import { loadColorEditsFromStorage, loadEditsFromStorage, loadImageEditsFromStorage, saveAttributeEditsToStorage } from '../../../src/editor/storage'
+import {
+	loadColorEditsFromStorage,
+	loadEditsFromStorage,
+	loadImageEditsFromStorage,
+	saveAttributeEditsToStorage,
+	saveBgImageEditsToStorage,
+} from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
 import type { ChangePayload, CmsConfig, ManifestEntry } from '../../../src/editor/types'
 
@@ -24,6 +30,8 @@ let isSaveRefused = false
 let beforeManifest: () => Promise<void> | void = () => {}
 let beforeAnswer: () => Promise<void> | void = () => {}
 let sent: ChangePayload[] = []
+/** An element whose source the server finds only when asked for it. */
+let locatable = 'none'
 
 /** Put a page in the document, as a full load or a client router does. */
 function show(next: Page): void {
@@ -71,6 +79,7 @@ beforeEach(() => {
 	beforeManifest = () => {}
 	beforeAnswer = () => {}
 	sent = []
+	locatable = 'none'
 	const respond = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = input instanceof Request ? input.url : input.toString()
 		if (url.includes('/update')) {
@@ -84,7 +93,9 @@ beforeEach(() => {
 		await beforeManifest()
 		if (isManifestDown || !url.includes('.json')) return new Response('Down', { status: 503 })
 		const file = `src/pages${shown.path ?? '/index'}.astro`
-		const entries = Object.entries(shown.entries).map(([id, entry]) => [id, { id, tag: 'p', text: '', sourcePath: file, sourceLine: 1, ...entry }])
+		const entries = Object.entries(shown.entries).map((
+			[id, entry],
+		) => [id, { id, tag: 'p', text: '', sourcePath: file, sourceLine: 1, ...entry, ...(url.includes(`locate=${locatable}`) && { sourcePath: file }) }])
 		return Response.json({ entries: Object.fromEntries(entries), components: {}, componentDefinitions: {} })
 	}
 	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
@@ -125,8 +136,43 @@ describe('an unsaved edit after the page was loaded again', () => {
 			expect(document.body.textContent).not.toContain('Edited')
 			expect(signals.totalDirtyCount.value).toBe(0)
 			expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+			expect(signals.toasts.value[0]?.copyText).toBe('Edited')
 			expect(loadEditsFromStorage()).toEqual({})
 		}
+	})
+
+	test('follows its element when something was added above it, with what is inside', async () => {
+		const linked = (id: number) => `See <a data-cms-id="cms-${id + 1}">this</a> now`
+		const nested = (above: string[]): Page => {
+			const id = above.length
+			const top = paragraphs(...above)
+			return {
+				html: `${top.html}<p data-cms-id="cms-${id}">${linked(id)}</p>`,
+				entries: { ...top.entries, [`cms-${id}`]: { text: `See {{cms:cms-${id + 1}}} now` }, [`cms-${id + 1}`]: { tag: 'a', text: 'this' } },
+			}
+		}
+		await open(nested([]))
+		type('cms-1', 'that')
+		type('cms-0', 'Look at <a data-cms-id="cms-1">that</a> now')
+		for (const above of [['One'], ['One', 'Two']]) {
+			await open(nested(above))
+			const [outer, inner] = [`cms-${above.length}`, `cms-${above.length + 1}`]
+			expect(document.body.textContent).toBe(`${above.join('')}Look at that now`)
+			const texts = [outer, inner].map(id => signals.getPendingChange(id)).map(change => [change?.isDirty, change?.originalText, change?.newText])
+			expect(texts).toEqual([[true, `See {{cms:${inner}}} now`, `Look at {{cms:${inner}}} now`], [true, 'this', 'that']])
+			expect(Object.keys(loadEditsFromStorage()).sort()).toEqual([outer, inner])
+			expect(messages()).toEqual([])
+		}
+	})
+
+	test('takes the ID of an element whose own edit is dropped', async () => {
+		await open(paragraphs('Welcome', 'More'))
+		type('cms-0', 'Welcome, edited')
+		type('cms-1', 'More, edited')
+		await open(paragraphs('New', 'Welcome'))
+		expect(document.body.textContent).toBe('NewWelcome, edited')
+		expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-1'])
+		expect(signals.toasts.value.map(toast => toast.copyText)).toEqual(['More, edited'])
 	})
 
 	test('is not put on another element with the same text', async () => {
@@ -213,7 +259,165 @@ describe('an unsaved edit after the page was loaded again', () => {
 		await open(paragraphs('Welcome'))
 		type('cms-0', 'Edited')
 		await open(paragraphs('Edited', 'Welcome'))
+		expect(signals.totalDirtyCount.value).toBe(0)
 		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('is not put on a text that another edit wrote', async () => {
+		const edit = async (first: string, second: string) => {
+			await open(paragraphs('Dig', 'Sow'))
+			type('cms-0', first)
+			type('cms-1', second)
+		}
+		const shown = () => [...document.querySelectorAll('p')].map(p => p.textContent)
+		// Both written, one text further or swapped: nothing is left to save.
+		for (const [first, second] of [['Sow', 'Water'], ['Sow', 'Dig']] as const) {
+			await edit(first, second)
+			await open(paragraphs(first, second))
+			expect(shown()).toEqual([first, second])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(loadEditsFromStorage()).toEqual({})
+			expect(messages()).toEqual([])
+
+			// With a text added above, an edit can even find its old text under its old ID.
+			await edit(first, second)
+			await open(paragraphs('New', first, second))
+			expect(shown()).toEqual(['New', first, second])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(signals.toasts.value.map(toast => toast.copyText)).toEqual([`${first}\n\n${second}`])
+
+			// Not written: both come back.
+			await edit(first, second)
+			await open(paragraphs('Dig', 'Sow'))
+			expect(shown()).toEqual([first, second])
+			expect(signals.totalDirtyCount.value).toBe(2)
+			expect(messages()).toEqual([])
+		}
+	})
+
+	test('of a colour stays off an element that got its text or address from another edit', async () => {
+		interface Shown {
+			text: string
+			href?: string
+			color?: string
+		}
+		const links = (...shown: Shown[]): Page => ({
+			html: shown.map(({ text, href = '/x', color = 'text-red-500' }, i) => `<a data-cms-id="cms-${i}" href="${href}" class="${color}">${text}</a>`)
+				.join(''),
+			entries: Object.fromEntries(shown.map(({ text, href = '/x', color = 'text-red-500' }, i) => [`cms-${i}`, {
+				tag: 'a',
+				text,
+				attributes: { href: { value: href } },
+				colorClasses: { text: { value: color } },
+			}])),
+		})
+		const colors = () => [...document.querySelectorAll('a')].map(link => link.className)
+		const [red, blue] = ['text-red-500', 'text-blue-500']
+		const paint = () => handleColorChange(config, 'cms-1', 'text', red, blue)
+		const texts = async () => {
+			await open(links({ text: 'Dig' }, { text: 'Sow' }))
+			type('cms-0', 'Sow')
+			type('cms-1', 'Water')
+			paint()
+		}
+		const addresses = async () => {
+			await open(links({ text: 'Read', href: '/a' }, { text: 'Read', href: '/b' }))
+			handleAttributeChange(config, 'cms-0', 'href', '/b')
+			handleAttributeChange(config, 'cms-1', 'href', '/c')
+			paint()
+		}
+		const cases: Array<[edit: () => Promise<void>, first: Shown, second: Shown]> = [
+			[texts, { text: 'Sow' }, { text: 'Water' }],
+			[addresses, { text: 'Read', href: '/b' }, { text: 'Read', href: '/c' }],
+		]
+		for (const [edit, first, second] of cases) {
+			// The colour was written along with the rest.
+			await edit()
+			await open(links(first, { ...second, color: blue }))
+			expect(colors()).toEqual([red, blue])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(loadColorEditsFromStorage()).toEqual({})
+			expect(messages()).toEqual([])
+
+			// It was refused: it stays on its own element, also after another reload.
+			await edit()
+			for (let i = 0; i < 2; i++) {
+				await open(links(first, second))
+				expect(colors()).toEqual([red, blue])
+				expect(signals.dirtyColorChanges.value.map(([id]) => id)).toEqual(['cms-1'])
+				expect(messages()).toEqual([])
+			}
+
+			// Something was added above as well: which element is which is not certain.
+			await edit()
+			await open(links({ text: 'New' }, first, second))
+			expect(colors()).toEqual([red, red, red])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+		}
+	})
+
+	test('of a background is not put on an element with another one', async () => {
+		const box = (id: number, image: string) => `<div data-cms-id="cms-${id}" data-cms-bg-img="true" class="${image}"></div>`
+		const page = (above: string, image: string): Page => {
+			const id = above ? 1 : 0
+			return {
+				html: `${above && `<p data-cms-id="cms-0">${above}</p>`}${box(id, image)}`,
+				entries: {
+					...(above && { 'cms-0': { text: above } }),
+					[`cms-${id}`]: { tag: 'div', backgroundImage: { bgImageClass: image, imageUrl: '/a.jpg' } },
+				},
+			}
+		}
+		const [garden, shed] = ["bg-[url('/garden.jpg')]", "bg-[url('/shed.jpg')]"]
+		for (const [image, kept] of [[garden, true], [shed, false]] as const) {
+			await open(page('', garden))
+			const change = signals.getPendingBgImageChange('cms-0')
+			signals.setPendingBgImageChange('cms-0', { ...change!, newBgSize: 'bg-cover', isDirty: true })
+			saveBgImageEditsToStorage(signals.pendingBgImageChanges.value)
+			await open(page('Above', image))
+			expect(el('cms-1').classList.contains('bg-cover')).toBe(kept)
+			expect(signals.totalDirtyCount.value).toBe(kept ? 1 : 0)
+			expect(messages()).toEqual(kept ? [] : [STRINGS.editor.unsavedEditDropped])
+		}
+	})
+
+	test('is dropped with a message where its element can not be edited any more, and what is inside stays', async () => {
+		const linked = (entry: Partial<ManifestEntry>): Page => ({
+			html: '<p data-cms-id="cms-0">See <a data-cms-id="cms-1">this</a> now</p>',
+			entries: { 'cms-0': { text: 'See {{cms:cms-1}} now', ...entry }, 'cms-1': { tag: 'a', text: 'this' } },
+		})
+		for (const entry of [{ sourcePath: undefined }, { textResolved: false }]) {
+			await open(linked({}))
+			type('cms-1', 'that')
+			type('cms-0', 'Look at <a data-cms-id="cms-1">that</a> now')
+			await open(linked(entry))
+			expect(el('cms-0').textContent).toBe('See that now')
+			expect(signals.getPendingChange('cms-1')?.element).toBe(el('cms-1'))
+			expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-1'])
+			expect(signals.toasts.value.map(toast => toast.copyText)).toEqual(['Look at that now'])
+		}
+	})
+
+	test('stays stored when the manifest has nothing of the page', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		await open({ ...paragraphs('Welcome'), entries: {} })
+		expect(el('cms-0').textContent).toBe('Welcome')
+		expect(messages()).toEqual([])
+		await open(paragraphs('Welcome'))
+		expect(el('cms-0').textContent).toBe('Edited')
+	})
+
+	test('comes back where the source has to be looked up again', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		locatable = 'cms-0'
+		const hidden = paragraphs('Welcome')
+		hidden.entries['cms-0']!.sourcePath = undefined
+		await open(hidden)
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, newText: 'Edited' })
+		expect(messages()).toEqual([])
 	})
 
 	test('comes back in a paragraph and in the link inside it', async () => {
@@ -268,9 +472,10 @@ describe('where a save writes', () => {
 		page = lines('New', 'Welcome', 'More')
 		document.body.innerHTML = page.html
 		await startEditMode(config)
+		expect(el('cms-0').textContent).toBe('New')
 		await saveAllChanges(config)
-		expect(sent).toEqual([])
-		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+		expect(places()).toEqual([[2, 'Welcome', 'Edited', 'Welcome']])
+		expect(messages()).toEqual([])
 	})
 
 	test('stays with an edit around another element, or of any attribute, when edit mode is switched off and on', async () => {
@@ -331,6 +536,23 @@ describe('where a save writes', () => {
 				[template, 7, 'template 7'],
 			])
 		}
+	})
+
+	test('of the first colour change is the current line when that moved while edit mode was off', async () => {
+		const colored = (line: number): Page => ({
+			html: '<p data-cms-id="cms-0" class="text-red-500">Welcome</p>',
+			entries: {
+				'cms-0': { text: 'Welcome', colorClasses: { text: { value: 'text-red-500', sourcePath: 'src/pages/index.astro', sourceLine: line } } },
+			},
+		})
+		await open(colored(5))
+		stopEditMode()
+		page = colored(7)
+		await startEditMode(config)
+		expect(signals.totalDirtyCount.value).toBe(0)
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		await saveAllChanges(config)
+		expect(sent.map(change => change.sourceLine)).toEqual([7])
 	})
 
 	test('an attribute the page does not show any more is forgotten', async () => {

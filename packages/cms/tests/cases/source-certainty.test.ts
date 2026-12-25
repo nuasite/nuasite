@@ -39,8 +39,9 @@ describe('text and images without a source annotation', () => {
 
 	test('a markdown list is not attributed to another page that spells out the same list', async () => {
 		const files = { ...HOME, 'src/pages/index.astro': MARKDOWN_PAGE, 'src/pages/literal.astro': `<main>\n${LIST}\n</main>\n` }
+		// With a heading next to it the body is not one region, so the list itself is looked at.
 		for (const rendered of [LIST, LIST.replace('<ul>', '<ul data-cms-markdown-content="">')]) {
-			expect(sourceOf(await entriesOf(files, `<main>${rendered}</main>`), 'Sow in spring')).toEqual([undefined])
+			expect(sourceOf(await entriesOf(files, `<main><h2>This year</h2>${rendered}</main>`), 'Sow in spring')).toEqual([undefined])
 		}
 		// The page that does spell it out keeps its source.
 		expect(sourceOf(await entriesOf(files, `<main>${LIST}</main>`, '/literal'), 'Sow in spring\nHarvest in autumn')).toEqual([
@@ -50,7 +51,7 @@ describe('text and images without a source annotation', () => {
 
 	test('a markdown list is not attributed to an equal one its page did not render', async () => {
 		const files = { ...HOME, 'src/pages/index.astro': `${MARKDOWN_PAGE}{isOpen && ${LIST}}\n` }
-		const entries = await entriesOf(files, `<main>${LIST.replace('<ul>', '<ul data-cms-markdown-content="">')}</main>`)
+		const entries = await entriesOf(files, `<main><h2>This year</h2>${LIST.replace('<ul>', '<ul data-cms-markdown-content="">')}</main>`)
 		expect(entries.filter(entry => entry.isList)).toEqual([])
 		expect(sourceOf(entries, 'Sow in spring')).toEqual([undefined])
 	})
