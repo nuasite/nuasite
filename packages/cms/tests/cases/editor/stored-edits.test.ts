@@ -162,6 +162,17 @@ describe('an unsaved edit after the page was loaded again', () => {
 		expect(messages()).toEqual([])
 	})
 
+	test('is dropped when only an attribute inside its element was changed', async () => {
+		const opening = (time: string, added = '') => `Open from <time datetime="${time}"${added}>nine</time>`
+		await open(paragraphs(opening('09:00')))
+		type('cms-0', `${opening('09:00')} on`)
+		await open(paragraphs(opening('09:00', ' data-astro-source-loc="4:1"')))
+		expect(el('cms-0').textContent).toBe('Open from nine on')
+		await open(paragraphs(opening('21:00')))
+		expect(el('cms-0').innerHTML).toBe(opening('21:00'))
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
 	test('comes back when an earlier text was refused, or saved with formatting', async () => {
 		await open(paragraphs('Welcome'))
 		type('cms-0', 'Refused')

@@ -37,15 +37,27 @@ export function textOfHtml(html: string): string {
 }
 
 /**
- * The elements in some HTML, such as bold text or the items of a list, each with its class and text. Of a
+ * The elements in some HTML, such as bold text or the items of a list, each with its attributes and text. Of a
  * CMS element only that it is there: it has edits of its own.
  */
 function formattingOf(html: string): string {
 	const template = document.createElement('template')
 	template.innerHTML = html
 	return Array.from(template.content.querySelectorAll('*'), el => {
-		return el.closest(`[${CSS.ID_ATTRIBUTE}]`) ? el.tagName : `${el.tagName}.${el.className}:${collapse(el.textContent)}`
+		return el.closest(`[${CSS.ID_ATTRIBUTE}]`) ? el.tagName : `${[el.tagName, ...ownAttributes(el)].join(' ')}:${collapse(el.textContent)}`
 	}).join('|')
+}
+
+/** The attributes of an element in a fixed order, without those the renderer and the editor put on it. */
+function ownAttributes(el: Element): string[] {
+	const isStyled = el.hasAttribute('data-cms-styled')
+	return Array.from(el.attributes)
+		.filter(({ name }) => !name.startsWith('data-astro-') && !name.startsWith('data-cms-') && name !== 'contenteditable')
+		// A styled text has its class shown by a style of the editor's.
+		.filter(({ name }) => !isStyled || name !== 'style')
+		.map(({ name, value }) => `${name}=${value}`)
+		.filter(attribute => attribute !== 'class=')
+		.sort()
 }
 
 /** Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements. */
