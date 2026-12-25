@@ -270,6 +270,7 @@ describe('an image an expression shows is not given an equal one written in its 
 		['with another one on its line', '<img src={hero.a} /><img src={hero.b} />'],
 		['next to a written one', '<img src={hero} /><img src="/other.jpg" />'],
 		['from a spread', '<img {...hero} />'],
+		['from a spread after a written one', '<img src="/other.jpg" {...hero} />'],
 		['from code', '<img src={hero?.image ?? pick(hero)} />'],
 		['from a template literal', '<img src={`/${hero}.jpg`} />'],
 		['in a component given an expression', '<p><Picture src={hero} /></p>'],
@@ -282,6 +283,82 @@ describe('an image an expression shows is not given an equal one written in its 
 		expect(await shown('<p><img src="/garden.jpg" /></p>')).toMatchObject({ sourcePath: FILE, sourceLine: 4 })
 		expect(await shown('<img src="/garden.jpg" /><img src="/other.jpg" />', '')).toMatchObject({ sourcePath: FILE, sourceLine: 4 })
 		expect(await shown('<p><img src={hero ?? ""} /></p>', '<p>Text</p>', "'/garden.jpg'")).toMatchObject({ sourceLine: 2, variableName: 'hero' })
+	})
+})
+
+describe('an image without its own annotation, inside an annotated element', () => {
+	const PAGE = 'src/pages/index.astro'
+	const PHOTO = 'src/components/Photo.tsx'
+	const LITERAL = '<img src="/garden.jpg" />'
+	const importing = "---\nimport Photo from '../components/Photo.tsx'\nconst html = await load()\n---\n"
+	const inherited = (inner: string) => `<div data-astro-source-file="/project/${PAGE}" data-astro-source-loc="5:1">${inner}</div>`
+	const shown = async (body: string, photo = 'export default ({ photo }) => <img src={photo} />\n', rendered = '<img src="/garden.jpg">') => {
+		const entries = await entriesOf({ [PAGE]: `${importing}${body}\n`, [PHOTO]: photo }, inherited(rendered))
+		return entries.find(entry => entry.imageMetadata || entry.backgroundImage)
+	}
+
+	test.each([
+		['a component that writes it', '<Photo />', `export default () => ${LITERAL}\n`],
+		['a component given it in a prop', '<Photo photo="/garden.jpg" />', undefined],
+		['set:html', '<Fragment set:html={html} />', undefined],
+	])('of %s is not given an equal one of the page', async (_from, use, photo) => {
+		for (const other of [`<div>${use}</div>\n${LITERAL}`, `${LITERAL}\n<div>${use}</div>`, `<div>${use}${LITERAL}</div>`]) {
+			const entry = await shown(other, photo)
+			expect(entry?.sourcePath).toBeUndefined()
+			expect(entry?.sourceLine).toBeUndefined()
+		}
+	})
+
+	test('given in a prop is not given an equal one of another component', async () => {
+		const files = {
+			[PAGE]: importing.replace('---\n', "---\nimport Logo from '../components/Logo.tsx'\n") + '<div><Photo photo="/garden.jpg" /><Logo /></div>\n',
+			[PHOTO]: 'export default ({ photo }) => <img src={photo} />\n',
+			'src/components/Logo.tsx': `export default () => ${LITERAL}\n`,
+		}
+		const entries = await entriesOf(files, inherited('<img src="/garden.jpg">'))
+		expect(entries.find(entry => entry.imageMetadata)?.sourcePath).toBeUndefined()
+	})
+
+	test('is found in the only place of the page that writes it', async () => {
+		expect(await shown('<div><Photo /></div>', `export default () => ${LITERAL}\n`)).toMatchObject({ sourcePath: PHOTO, sourceLine: 1 })
+	})
+
+	test('as a background gets no line of the element around it', async () => {
+		const background = '<div class="bg-[url(/garden.jpg)]"></div>'
+		const entry = await shown(`<div class="bg-[url(/garden.jpg)]"><Photo /></div>`, undefined, background)
+		expect(entry?.backgroundImage).toBeDefined()
+		expect(entry?.sourcePath).toBeUndefined()
+		expect(entry?.sourceLine).toBeUndefined()
+	})
+
+	test('while an <Image> is annotated in its own file and found where the page writes it', async () => {
+		const page = '---\nimport { Image } from \'astro:assets\'\n---\n<Image src="/garden.jpg" alt="" />\n'
+		const component = 'node_modules/astro/components/Image.astro'
+		const files = {
+			[component]: '---\nconst image = await getImage(Astro.props)\nconst { class: className, ...attributes } = image.attributes\n---\n'
+				+ '<img src={image.src} {...attributes} class={className} />\n',
+			'src/assets/hero.jpg': '',
+		}
+		const image = (src: string) => `<img data-astro-source-file="/project/${component}" data-astro-source-loc="5:6" src="${src}">`
+		const [written] = await entriesOf({ ...files, [PAGE]: page }, image('/garden.jpg'))
+		expect(written).toMatchObject({ sourcePath: PAGE, sourceLine: 4 })
+
+		const importing = page.replace('\n---\n<', "\nimport hero from '../assets/hero.jpg'\n---\n<").replace('"/garden.jpg"', '{hero}')
+		const [imported] = await entriesOf({ ...files, [PAGE]: importing }, image('/_image?href=%2Fproject%2Fsrc%2Fassets%2Fhero.jpg'))
+		expect(imported).toMatchObject({ sourcePath: PAGE, sourceLine: 5 })
+
+		// A component given the same import can be the one that shows it.
+		const [shared] = await entriesOf(
+			{ ...files, [PAGE]: `${importing}<Card image={hero} />\n` },
+			image('/_image?href=%2Fproject%2Fsrc%2Fassets%2Fhero.jpg'),
+		)
+		expect(shared?.sourcePath).toBeUndefined()
+	})
+
+	test('on a page without annotations is not given an equal one next to a prop', async () => {
+		const page = `${importing}<Photo photo="/garden.jpg" />\n${LITERAL}\n`
+		const entries = await entriesOf({ [PAGE]: page, [PHOTO]: 'export default ({ photo }) => <img src={photo} />\n' }, `${LITERAL}${LITERAL}`)
+		expect(entries.map(entry => entry.sourcePath)).toEqual([undefined, undefined])
 	})
 })
 

@@ -736,6 +736,15 @@ function isImported(expression: string, { imports }: CachedParsedFile): boolean 
 	return imports.some(({ localName }) => localName === name)
 }
 
+/** How often an Astro file uses an imported name: anywhere in its code, and in the expressions of its template. */
+function countUses(content: string, name: string): number {
+	const frontmatter = content.match(/^\s*---\r?\n[\s\S]*?\r?\n---/)?.[0] ?? ''
+	const code = frontmatter.replace(/^\s*import\b.*$/gm, '')
+	const inCode = code.match(new RegExp(`\\b${escapeRegex(name)}\\b`, 'g')) ?? []
+	const inTemplate = content.slice(frontmatter.length).match(new RegExp(`\\{[^{}"'\`]*\\b${escapeRegex(name)}\\b`, 'g')) ?? []
+	return inCode.length + inTemplate.length
+}
+
 /** An entry whose source is not certain: without one it cannot be edited. */
 function withoutSource(entry: ManifestEntry): ManifestEntry {
 	const { sourcePath: _path, sourceLine: _line, sourceSnippet: _snippet, ...rest } = entry
@@ -852,6 +861,18 @@ export async function enhanceManifestWithSourceSnippets(
 		return result
 	}
 
+	/**
+	 * Whether nothing else in the `files` can show the image found at `location`. The image index does not know
+	 * every prop, so a second place that names the image, or its import, can be the one an element shows.
+	 */
+	const isOnlyUse = async (location: SourceLocation, src: string, files: ReadonlySet<string>): Promise<boolean> => {
+		const read = (file: string) => readFileWithCache(resolveSourcePath(file)).then(({ content }) => content, () => '')
+		const contents = await Promise.all([...files].map(read))
+		if (contents.reduce((count, content) => count + content.split(path.basename(src)).length - 1, 0) > 1) return false
+		const imported = location.snippet?.match(/\bsrc=\{\s*(\w+)/)?.[1]
+		return !imported || countUses(await read(location.file), imported) === 1
+	}
+
 	// Built lazily on first need — most entry sets don't have any astroImage <Image> tags
 	// rendered outside `<Content />`, in which case we never iterate the collections.
 	let astroImageIndex: AstroImageCollectionIndex | undefined
@@ -925,10 +946,17 @@ export async function enhanceManifestWithSourceSnippets(
 			let imageLocation: SourceLocation | undefined
 			let held = false
 			if (behindPage) {
-				const annotation = { file: entry.sourcePath, line: entry.sourceLine }
+				const hasOwnLine = entry.sourceLine !== undefined
+				// A file without a line is not where the image is written. See `imageAnnotation` in the marking.
+				const isInherited = !hasOwnLine && entry.sourcePath !== undefined
+				const annotation = isInherited ? { isInherited } : { file: entry.sourcePath, line: entry.sourceLine }
 				const only = findOnlyImageSource(src, srcSet, annotation, readableEntryFiles, behindPage.files)
 				imageLocation = only.location
 				held = only.held
+				if (!hasOwnLine) {
+					entry = withoutSource(entry)
+					if (only.location && only.src && !await isOnlyUse(only.location, only.src, behindPage.withEntries)) return [id, entry] as const
+				}
 			} else {
 				// Always pass preferredLocation when srcOccurrence is set, even if
 				// entry.sourcePath is missing: html-processor populates srcOccurrence

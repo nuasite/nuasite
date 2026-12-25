@@ -5,7 +5,7 @@ import { getProjectRoot } from '../config.ts'
 import { projectFiles } from '../project/context.ts'
 import { getCachedParsedFile } from './ast-parser.ts'
 import { isSearchIndexInitialized } from './cache.ts'
-import { findInImageIndex, findOnlyImage, type OnlyImage } from './search-index.ts'
+import { findInImageIndex, findOnlyImage, type ImageAnnotation, type OnlyImage } from './search-index.ts'
 import { extractImageSnippet } from './snippet-utils.ts'
 import type { ImageMatch, ImagesNearLine, SourceLocation } from './types.ts'
 
@@ -70,13 +70,12 @@ export function findImageElement(
 	return visit(ast)
 }
 
-/** The source of an element's image when it is not a plain string: that of its `src`, or of a spread that can hold one. */
+/** The source of an element's image when it is not a plain string: that of its `src`, or of a spread that can hold or replace one. */
 function imageExpression({ attributes }: ElementNode | ComponentNode): string | undefined {
 	const src = attributes.find(({ name, kind }) => name === 'src' && kind !== 'spread')
-	if (!src) {
-		const spread = attributes.find(({ kind }) => kind === 'spread')
-		return spread && `{...${spread.name}}`
-	}
+	const spread = attributes.slice(src ? attributes.indexOf(src) + 1 : 0).findLast(({ kind }) => kind === 'spread')
+	if (spread) return `{...${spread.name}}`
+	if (!src) return undefined
 	if (src.kind === 'quoted' || src.kind === 'empty') return undefined
 	if (src.kind === 'shorthand') return '{src}'
 	return src.kind === 'template-literal' ? `{\`${src.value}\`}` : `{${src.value}}`
@@ -137,7 +136,7 @@ function parseSrcsetUrls(srcSet: string): string[] {
 export function findOnlyImageSource(
 	imageSrc: string,
 	imageSrcSet: string | undefined,
-	annotation: { file?: string; line?: number },
+	annotation: ImageAnnotation,
 	readableEntryFiles: ReadonlySet<string>,
 	within: ReadonlySet<string>,
 ): OnlyImage {

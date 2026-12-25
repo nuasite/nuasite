@@ -35,19 +35,21 @@ function hasAncestorSourceFile(node: HTMLNode): boolean {
 	return false
 }
 
-/** Walk ancestors of `node` (inclusive) to find the nearest source file and line. */
-function findAncestorSourceLocation(node: HTMLNode): { sourceFile?: string; sourceLine?: number } {
+/**
+ * The source file and line `node` is annotated with. A node without an annotation of its own (from a framework
+ * component or `set:html`) gets the file of the nearest annotated element around it, and no line: that
+ * element's template is not known to write it. The same goes for a package's component, like `<Image>`: what
+ * it shows is written where the project uses it.
+ */
+function imageAnnotation(node: HTMLNode): { sourceFile?: string; sourceLine?: number } {
 	let current: HTMLNode | null = node
 	while (current) {
-		const file = current.getAttribute?.('data-astro-source-file')
-		if (file) {
-			const line = current.getAttribute?.('data-astro-source-loc') || current.getAttribute?.('data-astro-source-line')
-			let sourceLine: number | undefined
-			if (line) {
-				const parsed = parseInt(line.split(':')[0] ?? '1', 10)
-				if (!Number.isNaN(parsed)) sourceLine = parsed
-			}
-			return { sourceFile: file, sourceLine }
+		const sourceFile = current.getAttribute?.('data-astro-source-file')
+		if (sourceFile) {
+			const isOwn = current === node && !sourceFile.includes('/node_modules/')
+			const line = isOwn && (node.getAttribute('data-astro-source-loc') || node.getAttribute('data-astro-source-line'))
+			const sourceLine = line ? parseInt(line, 10) : Number.NaN
+			return { sourceFile, sourceLine: Number.isNaN(sourceLine) ? undefined : sourceLine }
 		}
 		current = current.parentNode as HTMLNode | null
 	}
@@ -843,7 +845,7 @@ export async function processHtml(
 		node.setAttribute(attributeName, id)
 		node.setAttribute('data-cms-img', 'true')
 
-		const { sourceFile, sourceLine } = findAncestorSourceLocation(node)
+		const { sourceFile, sourceLine } = imageAnnotation(node)
 
 		const occurrenceKey = `${sourceFile ?? ''}\0${src}`
 		const srcOccurrence = srcOccurrenceCounts.get(occurrenceKey) ?? 0
@@ -892,13 +894,9 @@ export async function processHtml(
 		node.setAttribute(attributeName, id)
 		node.setAttribute('data-cms-bg-img', 'true')
 
-		const { sourceFile, sourceLine } = findAncestorSourceLocation(node)
+		const { sourceFile, sourceLine } = imageAnnotation(node)
 
-		bgImageEntries.set(id, {
-			metadata: bgMeta,
-			sourceFile,
-			sourceLine,
-		})
+		bgImageEntries.set(id, { metadata: bgMeta, ...(sourceLine !== undefined && { sourceFile, sourceLine }) })
 	})
 
 	// List pass: a list its template spells out is one element, so its items can be added, removed and moved.

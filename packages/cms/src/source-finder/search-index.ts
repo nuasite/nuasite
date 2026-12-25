@@ -715,6 +715,7 @@ function indexExpressionImageSrc(
 	parentExpression: AstroNode,
 	cached: CachedParsedFile,
 	relFile: string,
+	isTemplateImg: boolean,
 ): void {
 	// Collect text content from the expression node (contains the .map() calls)
 	const exprTexts: string[] = []
@@ -747,6 +748,7 @@ function indexExpressionImageSrc(
 				line: def.line,
 				snippet,
 				src: def.value,
+				isTemplateImg,
 			})
 		}
 	}
@@ -822,16 +824,16 @@ export function indexFileImages(cached: CachedParsedFile, relFile: string): void
 							const importedAbs = importedAssetAbsPath.get(attr.value)
 							if (importedAbs) {
 								const snippet = extractImageSnippet(cached.lines, srcLine - 1)
-								addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: importedAbs })
+								addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: importedAbs, isTemplateImg: isImg })
 							}
 							if (currentExpr) {
 								// `.map()`-driven src={item.foo} — trace through to data source
-								indexExpressionImageSrc(attr.value, currentExpr, cached, relFile)
+								indexExpressionImageSrc(attr.value, currentExpr, cached, relFile, isImg)
 							}
 						} else {
 							// Static src="..." — index directly
 							const snippet = extractImageSnippet(cached.lines, srcLine - 1)
-							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value })
+							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value, isTemplateImg: isImg })
 						}
 					}
 				}
@@ -1499,10 +1501,20 @@ function isTransformedFrom(rendered: string, authored: string): boolean {
 	return authoredPath.length > 5 && (renderedPath.endsWith(authoredPath) || authoredPath.endsWith(renderedPath))
 }
 
+/** What Astro says of an image's source. */
+export interface ImageAnnotation {
+	file?: string
+	line?: number
+	/** Only an element around the image is annotated, not the image. */
+	isInherited?: boolean
+}
+
 /** Where an image of a page is written. */
 export interface OnlyImage {
 	/** Its place, when it is certain. */
 	location?: SourceLocation
+	/** The image as that place writes it. */
+	src?: string
 	/** Some file of the page, or an entry it reads, holds the image. Without a `location` which one it is cannot be told. */
 	held: boolean
 }
@@ -1511,10 +1523,12 @@ export interface OnlyImage {
  * The one place an image of a page is written in, among the files the page is built from (`within`) and
  * the entries it may show (`readableEntryFiles`). An annotated image is the one on its line, or the only
  * one in its file; a file that does not hold it passes it on from elsewhere, where only a single place counts.
+ * With only an annotated ancestor (`isInherited`) it comes from a component or loaded HTML, never from an
+ * `<img>` of a template: when one shows an equal image, the source cannot be told.
  */
 export function findOnlyImage(
 	imageSrc: string,
-	annotation: { file?: string; line?: number },
+	annotation: ImageAnnotation,
 	readableEntryFiles: ReadonlySet<string>,
 	within: ReadonlySet<string>,
 ): OnlyImage {
@@ -1523,6 +1537,7 @@ export function findOnlyImage(
 	const exact = inReach.filter(({ src }) => src === imageSrc || src === decoded)
 	const matching = exact.length > 0 ? exact : inReach.filter(({ src }) => isTransformedFrom(imageSrc, src))
 	if (matching.length === 0) return { held: false }
+	if (annotation.isInherited && matching.some(({ isTemplateImg }) => isTemplateImg)) return { held: true }
 
 	const annotatedFile = annotation.file ? toProjectRelativePath(annotation.file) : undefined
 	const inFile = matching.filter(({ file }) => file === annotatedFile)
@@ -1530,7 +1545,7 @@ export function findOnlyImage(
 	const candidates = onLine.length > 0 ? onLine : inFile.length > 0 ? inFile : matching
 	const [first, ...others] = candidates
 	const certain = first && others.every(({ file, line }) => file === first.file && line === first.line) && !holdsImageTwice(first)
-	return { held: true, ...(certain ? { location: imageEntryToLocation(first) } : {}) }
+	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : {}) }
 }
 
 /** Whether the source an image was found in gives the same image to two elements: the line does not tell them apart. */

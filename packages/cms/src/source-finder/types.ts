@@ -82,6 +82,8 @@ export interface ImageIndexEntry {
 	line: number
 	snippet: string
 	src: string
+	/** An `<img>` of an Astro template shows it. Astro annotates such an element with its own source. */
+	isTemplateImg?: boolean
 }
 
 // ============================================================================
