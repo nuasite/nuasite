@@ -501,7 +501,7 @@ An address of an entry the scan does not know, or a path the collection's fields
 
 ## Lists
 
-A `<ul>` or `<ol>` that a template spells out is edited as a whole: <kbd>Enter</kbd> adds an item, <kbd>Backspace</kbd> at the start of one joins it to the one before, <kbd>Alt</kbd> with an arrow key moves it. Its items hold text and inline formatting, and can have plain attributes. An item keeps its opening tag as written; a new one gets the tag of the item it was made from, without an `id` or another attribute that belongs to one item only (`value`, `data-*-id`, `aria-labelledby` and the like).
+A `<ul>` or `<ol>` that a template spells out is edited as a whole: <kbd>Enter</kbd> adds an item, <kbd>Backspace</kbd> at the start of one joins it to the one before, <kbd>Alt</kbd> with an arrow key moves it. Its items hold text and inline formatting, and can have plain attributes. An item keeps its opening tag as written; a new one gets the tag of the item it was made from, without an `id` or another attribute that belongs to one item only (`title`, `value`, `data-*-id`, `aria-label` and the like).
 
 Any other list keeps its items as separate elements, each edited on its own, and <kbd>Enter</kbd> says why: a link, a nested list, an image or a component in an item, an expression or a directive (`class:list`) in the list, other text in the same block, or no certain place in the source.
 

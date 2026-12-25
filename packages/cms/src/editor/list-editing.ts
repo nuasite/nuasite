@@ -276,6 +276,19 @@ export function insertLines(list: HTMLElement, text: string, range: Range | null
 		putCaret(inserted, inserted.length)
 		return true
 	}
+	const last = parts.at(-1)!
+	if (!isBlank(item) && isAtStart(item, at.caret)) {
+		// As with Enter there: the text stays in its item, and the lines before it are the new ones.
+		for (const part of parts.slice(0, -1)) {
+			const content = document.createDocumentFragment()
+			content.append(document.createTextNode(part))
+			item.before(newItemFrom(item, content))
+		}
+		const joined = document.createTextNode(last)
+		at.caret.insertNode(joined)
+		putCaret(joined, joined.length)
+		return true
+	}
 	const rest = contentAfter(item, at.caret)
 	const restIsFiller = !rest.textContent
 	dropFillers(item)
@@ -344,6 +357,11 @@ export function listTextOfHtml(html: string): string {
 /** {@link getListItems} of the list `html` is the content of. */
 export function listItemsOfHtml(html: string): string[] {
 	return getListItems(listOfHtml(html))
+}
+
+/** {@link getListItemMarks} of the list `html` is the content of. */
+export function listItemMarksOfHtml(html: string): string[] {
+	return getListItemMarks(listOfHtml(html))
 }
 
 function listOfHtml(html: string): HTMLElement {

@@ -966,8 +966,8 @@ export function applyTextChange(
 	const { sourceSnippet: recordedSnippet, originalValue, newValue, htmlValue } = change
 
 	if (change.listItems) {
-		const { listItems: items, listItemMarks: marks = [], originalListItems: originalItems = [] } = change
-		return applyListChange(content, change, { items, marks, originalItems }, isInlineFormatting)
+		const { listItems: items, listItemMarks: marks = [], originalListItems: originalItems = [], originalListItemMarks: originalMarks = [] } = change
+		return applyListChange(content, change, { items, marks, originalItems, originalMarks }, isInlineFormatting)
 	}
 	// An editor older than the site does not know the list is one element: its plain text would merge the items.
 	if (manifest.entries[change.cmsId]?.isList) {

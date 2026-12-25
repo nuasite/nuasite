@@ -295,6 +295,8 @@ export interface ChangePayload {
 	listItemMarks?: string[]
 	/** The items the list had when the edit began: the server writes only over those */
 	originalListItems?: string[]
+	/** What those were marked with */
+	originalListItemMarks?: string[]
 	/** Whether this change contains styled inline text */
 	hasStyledContent?: boolean
 	/** Image change details when replacing an image */

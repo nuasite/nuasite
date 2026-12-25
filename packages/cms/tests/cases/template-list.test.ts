@@ -41,8 +41,11 @@ const title = 'Garden'
 const RENDERED = '<ul class="tools"><li>Spade</li><li><strong>Sharp</strong> shears</li><li>Hose &amp; reel</li></ul>'
 
 withTempDir('A list its template spells out', getCtx => {
-	async function save(template: string, rendered: string, line: number, items: string[], marks?: string[]): Promise<string> {
-		const { entries } = await render(getCtx(), template, rendered, line)
+	/** `original` are the marks of the page the edit began on, when that is not this render. */
+	async function save(template: string, rendered: string, line: number, items: string[], marks?: string[], original?: string[]): Promise<string> {
+		const { entries, html } = await render(getCtx(), template, rendered, line)
+		const page = document.createElement('div')
+		page.innerHTML = html
 		const entry = listOf(entries)!
 		const change: ChangePayload = {
 			cmsId: entry.id,
@@ -55,6 +58,7 @@ withTempDir('A list its template spells out', getCtx => {
 			listItems: items,
 			listItemMarks: marks,
 			originalListItems: itemsOf(rendered),
+			originalListItemMarks: original ?? getListItemMarks(page.querySelector('ul, ol')!),
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
 		const result = await applyChanges(template, [change], manifest, FILE, 'http://localhost/')
@@ -148,9 +152,11 @@ withTempDir('A list its template spells out', getCtx => {
 			const { entries } = await render(getCtx(), SAME, SAME.trim(), 1)
 			expect(Object.values(entries)).toHaveLength(1)
 			expect(getListItemMarks(await open(SAME))).toEqual(['', ''])
-			expect(getListItemMarks(await open(MIXED)).map(mark => mark.replace(/-.*/, ''))).toEqual(['0', '1', '2'])
+			const marks = getListItemMarks(await open(MIXED)).map(decodeURIComponent)
+			expect(marks).toHaveLength(3)
+			expect(marks.every(mark => MIXED.includes(mark))).toBe(true)
 			// A tag no copy may repeat counts too, however alone.
-			expect(getListItemMarks(await open('<ul><li id="a">Spade</li></ul>'))[0]).toStartWith('0-')
+			expect(getListItemMarks(await open('<ul><li id="a">Spade</li></ul>'))).toEqual([encodeURIComponent('<li id="a">')])
 		})
 
 		test('the same on all of them: a new item has it, at the start, in the middle and at the end', async () => {
@@ -235,10 +241,36 @@ withTempDir('A list its template spells out', getCtx => {
 			const marks = getListItemMarks(await open(MIXED))
 			const changed = MIXED.replace('class="last"', 'class="end"')
 			const items = ['Spade', 'Rake', 'Hose', 'Pot']
-			expect(save(changed, changed.trim(), 1, items, [...marks, `+${marks[2]}`])).rejects.toThrow('no longer in the file')
-			expect(save(MIXED, MIXED.trim(), 1, items)).rejects.toThrow('no longer in the file')
-			// All alike by now: which is which does not matter.
-			expect(await save(SAME, SAME.trim(), 1, ['TypeScript', 'Go'], marks)).toContain('<li class="mb-2">Go</li>')
+			await expect(save(changed, changed.trim(), 1, items, [...marks, `+${marks[2]}`], marks)).rejects.toThrow('no longer in the file')
+			await expect(save(MIXED, MIXED.trim(), 1, items)).rejects.toThrow('no longer in the file')
+			const others = ['%', encodeURIComponent('<li {...props}>'), encodeURIComponent('<li>Pot</li><li>'), encodeURIComponent('<li onclick="go()">')]
+			for (const mark of others) await expect(save(MIXED, MIXED.trim(), 1, ['Spade'], [mark])).rejects.toThrow('no longer in the file')
+		})
+
+		test('an edit that goes on after a save, or takes back what was saved, is written again', async () => {
+			const list = await open(MIXED)
+			caret(list.children[0]!.firstChild!, 5)
+			splitItem(list)
+			list.children[1]!.textContent = 'Fork'
+			const first = await saveList(MIXED, list)
+
+			// The page still holds the items as they were edited, or put back over the new render.
+			list.children[1]!.textContent = 'Fork two'
+			const second = await save(first, first.trim(), 1, getListItems(list), getListItemMarks(list))
+			expect(body(second)).toEqual([`${FIRST}Spade</li>`, '<li class="first">Fork two</li>', `${SECOND}Rake</li>`, `${LAST}Hose</li>`])
+
+			// With the item it was made from gone, the new one still has its tag.
+			list.children[0]!.remove()
+			const third = await save(second, second.trim(), 1, getListItems(list), getListItemMarks(list))
+			expect(body(third)).toEqual(['<li class="first">Fork two</li>', `${SECOND}Rake</li>`, `${LAST}Hose</li>`])
+
+			// Undo after the save: the removed item comes back as it was.
+			const before = await open(MIXED)
+			expect(body(await save(third, third.trim(), 1, getListItems(before), getListItemMarks(before)))).toEqual([
+				`${FIRST}Spade</li>`,
+				`${SECOND}Rake</li>`,
+				`${LAST}Hose</li>`,
+			])
 		})
 
 		test('of two lists with the same items the one on its own line is written', async () => {

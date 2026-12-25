@@ -7,12 +7,11 @@
  * expression means more than its text, so such a list keeps its items as separate elements.
  *
  * An item keeps its opening tag as written, wherever it goes. Where the tags of a list differ, the page
- * says which item of the source each one is (see `LIST_ITEM_ATTRIBUTE`): its text would not tell.
+ * says which one each item has (see `LIST_ITEM_ATTRIBUTE`): its text would not tell.
  */
 
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
 import { belongsToOneItem, type SplitListReason } from '../list-item.ts'
-import { generateSourceHash } from '../utils.ts'
 import { type ElementSpan, findElements, lineEnd, lineOf, lineStart, locateSnippet } from './element-span.ts'
 import { escapeTemplateText } from './template-text.ts'
 
@@ -45,7 +44,7 @@ export interface RenderedListItem {
 export interface LocatedTemplateList {
 	line: number
 	source: string
-	/** What to mark each rendered item with, when the save has to know which one of the source it is. */
+	/** What to mark each rendered item with, when the save has to know the tag it has in the source. */
 	itemMarks?: string[]
 }
 
@@ -141,7 +140,8 @@ function listsRendering(
 		const list = parseTemplateList(source, isInline)
 		if (typeof list === 'string' || templateListKey(list.items.map(item => item.inner)) !== text) return []
 		if (list.items.map(({ open }) => attributesKey(parse(open).querySelector('li')?.attributes ?? {})).join('\u0004') !== tags) return []
-		return [{ line: lineOf(content, element.start), source, itemMarks: sharedTag(list) === null ? itemMarksOf(list) : undefined }]
+		const itemMarks = sharedTag(list) === null ? list.items.map(({ open }) => encodeURIComponent(open)) : undefined
+		return [{ line: lineOf(content, element.start), source, itemMarks }]
 	})
 }
 
@@ -151,10 +151,16 @@ function sharedTag({ items }: TemplateList): string | null {
 	return items.every(item => item.open === open) && copiedTag(open) === open ? open : null
 }
 
-/** What the page marks each item with. With all the tags in it, a mark of a list whose tags changed since is not taken for one of this list. */
-function itemMarksOf({ items }: TemplateList): string[] {
-	const hash = generateSourceHash(items.map(item => item.open).join('\n')).slice(0, 12)
-	return items.map((_, i) => `${i}-${hash}`)
+/** The opening tag a mark says the item has, `null` when it is none of a plain item. */
+function markedTag(mark: string): string | null {
+	let open: string
+	try {
+		open = decodeURIComponent(mark.replace(/^\+/, ''))
+	} catch {
+		return null
+	}
+	if (!PLAIN_ITEM_TAG.test(open) || /\sdata-nua-/.test(open)) return null
+	return mark.startsWith('+') ? copiedTag(open) : open
 }
 
 /** The opening tag of a new item made from one with this tag. */
@@ -177,14 +183,14 @@ const LIST_CHANGED = 'The list is no longer in the file as the page showed it. R
 /**
  * Write the list's items as the editor sent them. An item that says what the source already
  * says keeps its source text, wherever it moved, so a save changes only the lines it has to.
- * `marks` are the items' `LIST_ITEM_ATTRIBUTE`. `originalItems` are those the edit began on. What the
- * source has besides them (an item or bold text someone added since) would be removed unseen, so then
- * nothing is written.
+ * `marks` are the items' `LIST_ITEM_ATTRIBUTE`. `originalItems` and `originalMarks` are those the edit
+ * began on. What the source has besides them (an item, bold text or a class someone added since) would be
+ * removed unseen, so then nothing is written.
  */
 export function applyListChange(
 	content: string,
 	change: { sourceSnippet: string; sourceLine: number },
-	{ items, marks, originalItems }: { items: string[]; marks: string[]; originalItems: string[] },
+	{ items, marks, originalItems, originalMarks }: { items: string[]; marks: string[]; originalItems: string[]; originalMarks: string[] },
 	isInline: IsInlineFormatting,
 ): { success: true; content: string } | { success: false; error: string } {
 	const source = change.sourceSnippet
@@ -201,19 +207,27 @@ export function applyListChange(
 		return { success: false, error: 'A list item can hold only text and inline formatting' }
 	}
 
+	const seen = new Set([...originalMarks, ...marks].flatMap(mark => mark ? [markedTag(mark), markedTag(`+${mark}`)] : []))
+	if (seen.size > 0 && list.items.some(({ open }) => !seen.has(open))) return { success: false, error: LIST_CHANGED }
+
 	const unused = new Set(list.items)
 	const shared = sharedTag(list)
-	const known = itemMarksOf(list)
+	const given = new Set<string>()
 	const written: string[] = []
 	for (const { html, mark } of wanted) {
-		const key = itemKey(html)
-		const saysTheSame = (item: TemplateListItem) => itemKey(item.inner) === key
-		const from = shared === null ? list.items[known.indexOf(mark.replace(/^\+/, ''))] : [...unused].find(saysTheSame)
-		if (shared === null && !from) return { success: false, error: LIST_CHANGED }
+		const own = mark ? markedTag(mark) : shared
+		if (own === null) return { success: false, error: LIST_CHANGED }
 		// Of two items that say they are the same one, the second is a copy.
-		const isKept = !!from && !mark.startsWith('+') && unused.delete(from)
-		if (isKept && saysTheSame(from)) written.push(source.slice(from.start, from.end))
-		else written.push(`${shared ?? (isKept ? from!.open : copiedTag(from!.open))}${escapeTemplateText(html, true)}</li>`)
+		const open = given.has(own) ? copiedTag(own) : own
+		// A mark comes with the request: a script is taken only from the file.
+		if (/\son[a-z]+\s*=/i.test(open) && !list.items.some(item => item.open === open || copiedTag(item.open) === open)) {
+			return { success: false, error: LIST_CHANGED }
+		}
+		given.add(open)
+		const key = itemKey(html)
+		const from = [...unused].find(item => item.open === open && itemKey(item.inner) === key)
+		if (from) unused.delete(from)
+		written.push(from ? source.slice(from.start, from.end) : `${open}${escapeTemplateText(html, true)}</li>`)
 	}
 
 	const before = source.slice(list.openEnd, list.items[0]!.start)

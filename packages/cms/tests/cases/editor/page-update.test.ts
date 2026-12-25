@@ -12,7 +12,7 @@ import {
 import * as signals from '../../../src/editor/signals'
 import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
-import type { CmsConfig, CmsManifest, ManifestEntry } from '../../../src/editor/types'
+import type { ChangePayload, CmsConfig, CmsManifest, ManifestEntry } from '../../../src/editor/types'
 
 const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
 
@@ -534,6 +534,47 @@ describe('the dev server patches the page in edit mode', () => {
 		expect([...el('cms-0').children].map(item => item.textContent)).toEqual(['Spade', 'Rake', 'Hose', 'Pot', 'Seeds'])
 		expect(signals.totalDirtyCount.value).toBe(1)
 		expect(toasts()).toEqual([])
+	})
+
+	test('typing on in a list with different items while its save runs sends tags the server knows, with an update, without one and after a reload', async () => {
+		const [own, plain, copy] = ['<li id="spade" class="first">', '<li class="last">', '<li class="first">'].map(encodeURIComponent) as [string, string, string]
+		const marked = (marks: string[], items: string[]) => {
+			const rendered = withList(items, 'A')
+			for (const mark of marks) rendered.html = rendered.html.replace('<li>', `<li data-cms-list-item="${mark}">`)
+			return rendered
+		}
+		for (const after of ['update', 'nothing', 'reload'] as const) {
+			sentUpdates = []
+			sessionStorage.clear()
+			page = marked([own, plain], ['Spade', 'Hose'])
+			await open()
+			const fork = addItem('Fork')
+			el('cms-0').children[0]!.after(fork)
+			fork.setAttribute('data-cms-list-item', `+${own}`)
+			el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			beforeSaveAnswer = async () => {
+				page = marked([own, copy, plain], ['Spade', 'Fork', 'Hose'])
+				if (after === 'update') updatePage()
+				await settle()
+				el('cms-0').children[1]!.append(' two')
+				el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			}
+			await saveAllChanges(config)
+			beforeSaveAnswer = () => {}
+			await settle()
+			if (after === 'reload') await open()
+
+			expect(await saveAllChanges(config)).toMatchObject({ success: true })
+			const [{ listItems, listItemMarks, originalListItems, originalListItemMarks } = {}] = sentUpdates.at(-1) as unknown as ChangePayload[]
+			expect({ after, listItems, listItemMarks, originalListItems }).toEqual({
+				after,
+				listItems: ['Spade', 'Fork two', 'Hose'],
+				listItemMarks: after === 'update' ? [own, copy, plain] : [own, `+${own}`, plain],
+				originalListItems: ['Spade', 'Fork', 'Hose'],
+			})
+			// The new item goes by the tag it was made from, or by the one it has now: the server takes both for the same.
+			expect(originalListItemMarks?.map(mark => mark === `+${own}` ? copy : mark)).toEqual([own, copy, plain])
+		}
 	})
 
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {

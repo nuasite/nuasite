@@ -157,6 +157,17 @@ describe('typing in a list', () => {
 		expect(getListItems(phrase)).toEqual(['A <strong>new - sharp</strong> spade'])
 	})
 
+	test('lines pasted at the start of an item leave its text in the item, with what belongs to it only', () => {
+		const list = listWith('<ul><li id="hose" class="last" aria-label="The hose">|Hose</li></ul>')
+		insertLines(list, 'Alpha\nBeta\nGamma ', null)
+		expect(shown(list)).toEqual(['Alpha', 'Beta', 'Gamma|Hose'])
+		expect([...list.children].map(item => [item.id, item.className, item.getAttribute('aria-label')])).toEqual([
+			['', 'last', null],
+			['', 'last', null],
+			['hose', 'last', 'The hose'],
+		])
+	})
+
 	test('an item moves up and down with its caret, and stops at the ends', () => {
 		const list = listWith('<ul><li>Spade</li><li>Ra|ke</li><li>Hose</li></ul>')
 		expect(moveItem(list, 'up')).toBe(true)

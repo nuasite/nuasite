@@ -33,7 +33,16 @@ import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, t
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
-import { getListItemMarks, getListItems, getListText, insertLines, listItemsOfHtml, listTextOfHtml, setupListEditing } from './list-editing.ts'
+import {
+	getListItemMarks,
+	getListItems,
+	getListText,
+	insertLines,
+	listItemMarksOfHtml,
+	listItemsOfHtml,
+	listTextOfHtml,
+	setupListEditing,
+} from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -1765,6 +1774,7 @@ async function saveDirtyChanges(
 				payload.listItems = getListItems(change.element)
 				payload.listItemMarks = getListItemMarks(change.element)
 				payload.originalListItems = listItemsOfHtml(change.originalHTML)
+				payload.originalListItemMarks = listItemMarksOfHtml(change.originalHTML)
 				return payload
 			}
 
