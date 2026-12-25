@@ -30,7 +30,8 @@ const sourceOf = (entries: ManifestEntry[], text: string) => entries.filter(entr
 
 describe('text and images without a source annotation', () => {
 	const LIST = '<ul>\n<li>Sow in spring</li>\n<li>Harvest in autumn</li>\n</ul>'
-	const MARKDOWN_PAGE = "---\nimport { getEntry, render } from 'astro:content'\nconst { Content } = await render(await getEntry('pages', 'home'))\n---\n"
+	const MARKDOWN_PAGE =
+		"---\nimport { getEntry, render } from 'astro:content'\nconst { Content } = await render(await getEntry('pages', 'home'))\n---\n"
 		+ '<main><Content /></main>\n'
 	const HOME = { 'src/content/pages/home.md': '---\ntitle: Home\n---\n\n- Sow in spring\n- Harvest in autumn\n' }
 
@@ -57,7 +58,7 @@ describe('text and images without a source annotation', () => {
 		const files = {
 			'src/i18n/en.json': '{ "cta": "Order a box" }\n',
 			'src/components/index.ts': "export { default as Card } from './Card.astro'\n",
-			'src/components/Card.astro': "---\nimport en from '../i18n/en.json'\n---\n<h2>Our garden</h2>\n<p>{en.cta}</p>\n<img src=\"/garden.jpg\" />\n",
+			'src/components/Card.astro': '---\nimport en from \'../i18n/en.json\'\n---\n<h2>Our garden</h2>\n<p>{en.cta}</p>\n<img src="/garden.jpg" />\n',
 			'src/pages/[...slug].astro': "---\nimport { Card } from '../components'\n---\n<Card />\n",
 			'src/pages/other.astro': '<h2>Our garden</h2>\n<img src="/garden.jpg" />\n',
 		}
@@ -71,7 +72,7 @@ describe('text and images without a source annotation', () => {
 		const files = {
 			'src/components/Footer.astro': '<footer>\n<a>Contact</a>\n<img src="/logo.svg" />\n</footer>\n',
 			'src/pages/index.astro':
-				"---\nimport Footer from '../components/Footer.astro'\n---\n<a>Contact</a>\n<img src=\"/logo.svg\" />\n<p>More</p>\n<p>More</p>\n<Footer />\n",
+				'---\nimport Footer from \'../components/Footer.astro\'\n---\n<a>Contact</a>\n<img src="/logo.svg" />\n<p>More</p>\n<p>More</p>\n<Footer />\n',
 		}
 		const entries = await entriesOf(
 			files,
@@ -94,7 +95,7 @@ test('a prop of an annotated component is not traced to a page that passes the s
 		'src/components/Card.astro': '---\nconst { title } = Astro.props\n---\n<h2>{title}</h2>\n',
 		'src/pages/index.astro':
 			"---\nimport Card from '../components/Card.astro'\nconst title = await (await fetch('https://api.test')).text()\n---\n<Card title={title} />\n",
-		'src/pages/other.astro': "---\nimport Card from '../components/Card.astro'\n---\n<Card title=\"Our garden\" />\n",
+		'src/pages/other.astro': '---\nimport Card from \'../components/Card.astro\'\n---\n<Card title="Our garden" />\n',
 	}
 	const heading = '<h2 data-astro-source-file="/project/src/components/Card.astro" data-astro-source-loc="4:1">Our garden</h2>'
 	const [entry] = await entriesOf(files, heading)
