@@ -1011,7 +1011,7 @@ export async function enhanceManifestWithSourceSnippets(
 			if (held && !imageLocation) return [id, withoutSource(entry)] as const
 
 			if (imageLocation) {
-				const sourceHash = generateSourceHash(imageLocation.snippet || entry.imageMetadata.src)
+				const sourceHash = generateSourceHash(imageLocation.snippet || src)
 				const updated: ManifestEntry = {
 					...entry,
 					sourcePath: imageLocation.file,
@@ -1058,7 +1058,7 @@ export async function enhanceManifestWithSourceSnippets(
 			if (throughExpression) return [id, throughExpression] as const
 
 			// Final fallback: the one entry of a collection the page reads that holds the image URL
-			const collectionResult = lookupCollectionImage(entry.imageMetadata.src, referenceIndex, await readableCollections())
+			const collectionResult = lookupCollectionImage(src, referenceIndex, await readableCollections())
 			if (collectionResult) {
 				return [id, applyCollectionSource(entry, collectionResult, referenceIndex)] as const
 			}

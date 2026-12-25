@@ -73,7 +73,7 @@ export function findImageElement(
 /** The source of an element's image when it is not a plain string: that of its `src`, or of a spread that can hold or replace one. */
 function imageExpression({ attributes }: ElementNode | ComponentNode): string | undefined {
 	const src = attributes.find(({ name, kind }) => name === 'src' && kind !== 'spread')
-	const spread = attributes.slice(src ? attributes.indexOf(src) + 1 : 0).findLast(({ kind }) => kind === 'spread')
+	const spread = attributes.slice(src ? attributes.indexOf(src) + 1 : 0).filter(({ kind }) => kind === 'spread').at(-1)
 	if (spread) return `{...${spread.name}}`
 	if (!src) return undefined
 	if (src.kind === 'quoted' || src.kind === 'empty') return undefined
