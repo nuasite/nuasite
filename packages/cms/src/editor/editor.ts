@@ -37,6 +37,7 @@ import {
 	listPageElements,
 	matchPageElements,
 	type PageElement,
+	readableText,
 	readTextSelection,
 	rebaseAttributes,
 	renameNestedIds,
@@ -336,14 +337,13 @@ export async function startEditMode(
 		if (!editModeSignal.aborted) undoEarlyPaint()
 		return
 	}
-	dropChangedEdits(taken, signals.manifest.value)
-	for (const cmsId of taken.gone.savedEdits) {
+	for (const cmsId of dropChangedEdits(taken, signals.manifest.value)) {
 		const painted = preEagerPaintDomState.get(cmsId)
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`)
 		if (painted && el) el.innerHTML = painted.html
 	}
 	earlyPaint = []
-	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
+	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
 	wirePage({
 		config,
 		manifest: signals.manifest.value,
@@ -653,11 +653,16 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	disableAllInteractiveElements()
 
 	let lost = 0
+	const lostTexts: string[] = []
+	const keepText = ({ currentHTML }: PendingChange) => {
+		lostTexts.push(readableText(currentHTML))
+	}
 	/** The unsaved changes of one kind, each with the element it belongs to now. One that belongs to none is taken off the page. */
 	type Carried<C> = Array<[id: string, element: PageElement, change: C]>
 	const carry = <C extends { isDirty: boolean; element: HTMLElement }>(
 		changes: ReadonlyMap<string, C>,
 		showOriginal: (change: C) => void,
+		onLost?: (change: C) => void,
 	): Carried<C> => {
 		const carried: Carried<C> = []
 		for (const [id, change] of changes) {
@@ -670,6 +675,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 				continue
 			}
 			lost++
+			onLost?.(change)
 			if (isIntact(change.element, id)) showOriginal(change)
 		}
 		return carried
@@ -677,7 +683,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 	signals.batch(() => {
 		// The first element is read, and painted, before those inside it.
-		const texts = carry(signals.pendingChanges.value, showOriginalText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
+		const texts = carry(signals.pendingChanges.value, showOriginalText, keepText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
 		const images = carry(signals.pendingImageChanges.value, showOriginalImage)
 		const colors = carry(signals.pendingColorChanges.value, showOriginalColors)
 		const bgImages = carry(signals.pendingBgImageChanges.value, showOriginalBgImage)
@@ -811,11 +817,13 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			saved: Record<string, unknown>,
 			tracked: ReadonlyMap<string, unknown>,
 			showOriginal: (change: C) => void,
+			onLost?: (change: C) => void,
 		) => {
 			for (const [id, { el }, change] of carried) {
 				if (!saved[id] || tracked.has(id) || next.handedOver.has(id)) continue
 				showOriginal({ ...change, element: el })
 				lost++
+				onLost?.(change)
 			}
 		}
 		dropUnwired(
@@ -823,6 +831,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			savedEdits,
 			signals.pendingChanges.value,
 			showOriginalText,
+			keepText,
 		)
 		dropUnwired(images, savedImageEdits, signals.pendingImageChanges.value, showOriginalImage)
 		dropUnwired(colors, savedColorEdits, signals.pendingColorChanges.value, showOriginalColors)
@@ -840,7 +849,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	})
 
 	saveUnsavedEditsToStorage()
-	if (lost > 0) signals.showToast(STRINGS.editor.editLostToUpdate, 'error')
+	if (lost > 0) signals.showToast(STRINGS.editor.editLostToUpdate, 'error', lostTexts.join('\n\n'))
 	else if (isOverOther) signals.showToast(STRINGS.editor.editedElsewhere, 'info')
 
 	restoreCaret(session, matched)

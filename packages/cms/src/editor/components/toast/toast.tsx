@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useState } from 'preact/hooks'
 import { TIMING } from '../../constants.ts'
+import { STRINGS } from '../../strings.ts'
 import type { ToastMessage } from './types.ts'
 
 interface ToastProps extends ToastMessage {
 	onRemove: (id: string) => void
 }
 
-export const Toast = ({ id, message, type, onRemove }: ToastProps) => {
+export const Toast = ({ id, message, type, copyText, onRemove }: ToastProps) => {
 	const [isVisible, setIsVisible] = useState(true)
-	const persistent = type === 'error'
+	const [isCopied, setIsCopied] = useState(false)
+	const persistent = type === 'error' || !!copyText
+
+	const copy = () => {
+		// Without access to the clipboard the text can still be selected in the toast.
+		navigator.clipboard?.writeText(copyText ?? '').then(() => setIsCopied(true), () => {})
+	}
 
 	const dismiss = useCallback(() => {
 		setIsVisible(false)
@@ -51,7 +58,23 @@ export const Toast = ({ id, message, type, onRemove }: ToastProps) => {
 			{type === 'success' && <span class="text-cms-primary text-lg">✓</span>}
 			{type === 'error' && <span class="text-cms-error text-lg">✕</span>}
 			{type === 'info' && <span class="w-2.5 h-2.5 rounded-full bg-white/50 shrink-0" />}
-			{message}
+			{copyText
+				? (
+					<div class="min-w-0 flex flex-col items-start gap-2">
+						{message}
+						<div class="self-stretch max-w-md max-h-32 overflow-y-auto px-2.5 py-2 bg-white/10 rounded-cms-sm font-normal whitespace-pre-wrap break-words select-text">
+							{copyText}
+						</div>
+						<button
+							type="button"
+							onClick={copy}
+							class="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-cms-pill transition-colors cursor-pointer"
+						>
+							{isCopied ? STRINGS.editor.textCopied : STRINGS.editor.copyText}
+						</button>
+					</div>
+				)
+				: message}
 			{persistent && (
 				<button
 					onClick={dismiss}

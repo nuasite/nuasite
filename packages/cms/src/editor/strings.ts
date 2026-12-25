@@ -43,6 +43,8 @@ export const STRINGS = {
 		editedElsewhere: 'Something you are editing was also changed elsewhere. Saving will replace that change with yours',
 		manifestNotLoaded: 'The page changed and could not be loaded again. Your edits are kept, try saving once more',
 		unsavedEditDropped: 'An unsaved change was dropped: this page has changed since you made it',
+		copyText: 'Copy your text',
+		textCopied: 'Copied',
 		markdownNotInManifest: 'Markdown element not found in manifest',
 		noMarkdownPath: 'No markdown file path configured for this element',
 		markdownContentMissing: 'Markdown content not found',

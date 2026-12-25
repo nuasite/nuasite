@@ -125,8 +125,43 @@ describe('an unsaved edit after the page was loaded again', () => {
 			expect(document.body.textContent).not.toContain('Edited')
 			expect(signals.totalDirtyCount.value).toBe(0)
 			expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+			expect(signals.toasts.value[0]?.copyText).toBe('Edited')
 			expect(loadEditsFromStorage()).toEqual({})
 		}
+	})
+
+	test('follows its element when something was added above it, with what is inside', async () => {
+		const linked = (id: number) => `See <a data-cms-id="cms-${id + 1}">this</a> now`
+		const nested = (above: string[]): Page => {
+			const id = above.length
+			const top = paragraphs(...above)
+			return {
+				html: `${top.html}<p data-cms-id="cms-${id}">${linked(id)}</p>`,
+				entries: { ...top.entries, [`cms-${id}`]: { text: `See {{cms:cms-${id + 1}}} now` }, [`cms-${id + 1}`]: { tag: 'a', text: 'this' } },
+			}
+		}
+		await open(nested([]))
+		type('cms-1', 'that')
+		type('cms-0', 'Look at <a data-cms-id="cms-1">that</a> now')
+		for (const above of [['One'], ['One', 'Two']]) {
+			await open(nested(above))
+			const [outer, inner] = [`cms-${above.length}`, `cms-${above.length + 1}`]
+			expect(document.body.textContent).toBe(`${above.join('')}Look at that now`)
+			const texts = [outer, inner].map(id => signals.getPendingChange(id)).map(change => [change?.isDirty, change?.originalText, change?.newText])
+			expect(texts).toEqual([[true, `See {{cms:${inner}}} now`, `Look at {{cms:${inner}}} now`], [true, 'this', 'that']])
+			expect(Object.keys(loadEditsFromStorage()).sort()).toEqual([outer, inner])
+			expect(messages()).toEqual([])
+		}
+	})
+
+	test('takes the ID of an element whose own edit is dropped', async () => {
+		await open(paragraphs('Welcome', 'More'))
+		type('cms-0', 'Welcome, edited')
+		type('cms-1', 'More, edited')
+		await open(paragraphs('New', 'Welcome'))
+		expect(document.body.textContent).toBe('NewWelcome, edited')
+		expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-1'])
+		expect(signals.toasts.value.map(toast => toast.copyText)).toEqual(['More, edited'])
 	})
 
 	test('is not put on another element with the same text', async () => {
@@ -213,6 +248,8 @@ describe('an unsaved edit after the page was loaded again', () => {
 		await open(paragraphs('Welcome'))
 		type('cms-0', 'Edited')
 		await open(paragraphs('Edited', 'Welcome'))
+		expect(signals.dirtyChanges.value.map(([id]) => id)).toEqual(['cms-1'])
+		await open(paragraphs('Edited', 'Welcome', 'Welcome'))
 		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
 	})
 
@@ -268,9 +305,10 @@ describe('where a save writes', () => {
 		page = lines('New', 'Welcome', 'More')
 		document.body.innerHTML = page.html
 		await startEditMode(config)
+		expect(el('cms-0').textContent).toBe('New')
 		await saveAllChanges(config)
-		expect(sent).toEqual([])
-		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+		expect(places()).toEqual([[2, 'Welcome', 'Edited', 'Welcome']])
+		expect(messages()).toEqual([])
 	})
 
 	test('stays with an edit around another element, or of any attribute, when edit mode is switched off and on', async () => {
@@ -333,6 +371,23 @@ describe('where a save writes', () => {
 		}
 	})
 
+	test('of the first colour change is the current line when that moved while edit mode was off', async () => {
+		const colored = (line: number): Page => ({
+			html: '<p data-cms-id="cms-0" class="text-red-500">Welcome</p>',
+			entries: {
+				'cms-0': { text: 'Welcome', colorClasses: { text: { value: 'text-red-500', sourcePath: 'src/pages/index.astro', sourceLine: line } } },
+			},
+		})
+		await open(colored(5))
+		stopEditMode()
+		page = colored(7)
+		await startEditMode(config)
+		expect(signals.totalDirtyCount.value).toBe(0)
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		await saveAllChanges(config)
+		expect(sent.map(change => change.sourceLine)).toEqual([7])
+	})
+
 	test('an attribute the page does not show any more is forgotten', async () => {
 		await open(lines('Welcome'))
 		const change = (label: string) =>
@@ -371,23 +426,6 @@ describe('where a save writes', () => {
 	})
 
 	test('comes from the render the edit began on, not from a manifest that came later', async () => {
-	test('of the first colour change is the current line when that moved while edit mode was off', async () => {
-		const colored = (line: number): Page => ({
-			html: '<p data-cms-id="cms-0" class="text-red-500">Welcome</p>',
-			entries: {
-				'cms-0': { text: 'Welcome', colorClasses: { text: { value: 'text-red-500', sourcePath: 'src/pages/index.astro', sourceLine: line } } },
-			},
-		})
-		await open(colored(5))
-		stopEditMode()
-		page = colored(7)
-		await startEditMode(config)
-		expect(signals.totalDirtyCount.value).toBe(0)
-		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
-		await saveAllChanges(config)
-		expect(sent.map(change => change.sourceLine)).toEqual([7])
-	})
-
 		await open(lines('Welcome', 'More'))
 		type('cms-1', 'Edited')
 		page = lines('New', 'Welcome', 'More')

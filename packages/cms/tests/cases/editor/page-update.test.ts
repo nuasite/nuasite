@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { handleAttributeChange, handleColorChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { canUndo, clearHistory, performUndo } from '../../../src/editor/history'
-import { listPageElements, matchPageElements, readTextSelection, renameNestedIds, writeTextSelection } from '../../../src/editor/page-update'
+import {
+	listPageElements,
+	matchPageElements,
+	readableText,
+	readTextSelection,
+	renameNestedIds,
+	writeTextSelection,
+} from '../../../src/editor/page-update'
 import * as signals from '../../../src/editor/signals'
 import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
@@ -231,7 +238,7 @@ describe('the dev server patches the page in edit mode', () => {
 
 		expect(el('cms-1').textContent).toBe('Third')
 		expect(signals.totalDirtyCount.value).toBe(0)
-		expect(signals.toasts.value).toHaveLength(1)
+		expect(signals.toasts.value).toMatchObject([{ message: STRINGS.editor.editLostToUpdate, copyText: 'Second, longer' }])
 	})
 
 	test('an edit that only takes formatting off stays', async () => {
@@ -514,13 +521,6 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(toasts()).toEqual([STRINGS.editor.editedElsewhere])
 	})
 
-	test('a saved list is not taken for another element, and its next edit is kept', async () => {
-		page = withList(['Spade', 'Rake'], 'A')
-		await open()
-		addItem('Hose')
-		expect(await saveAllChanges(config)).toMatchObject({ success: true })
-		page = withList(['Spade', 'Rake', 'Hose'], 'A')
-		updatePage()
 	test('typing in a list between a save and its update is not taken for a change elsewhere', async () => {
 		page = withList(['Spade', 'Rake'], 'A')
 		await open()
@@ -536,6 +536,13 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(toasts()).toEqual([])
 	})
 
+	test('a saved list is not taken for another element, and its next edit is kept', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		expect(await saveAllChanges(config)).toMatchObject({ success: true })
+		page = withList(['Spade', 'Rake', 'Hose'], 'A')
+		updatePage()
 		await settle()
 		expect(signals.totalDirtyCount.value).toBe(0)
 		addItem('Pot')
@@ -636,6 +643,11 @@ describe('matchPageElements', () => {
 			fields(['a/x#title', 'X'], ['a/x#tags.0', 'One'], ['a/x#tags.1', 'Two']),
 			fields(['a/y#title', 'X'], ['a/x#tags.0', 'New'], ['a/x#tags.1', 'One'], ['a/x#title', 'X changed'], ['a/x#tags.2', 'Two']),
 		)).toEqual({ 'cms-0': 'cms-3', 'cms-1': 'cms-2', 'cms-2': 'cms-4' })
+	})
+
+	test('the text to copy has each item and each broken line on its own line', () => {
+		expect(readableText('\n\t<li>Dig &amp;\n\t\t<b>sow</b></li><li>Water</li>\n')).toBe('Dig & sow\nWater')
+		expect(readableText('Open<br>daily ')).toBe('Open\ndaily')
 	})
 
 	test('renames the IDs nested in edited content', () => {

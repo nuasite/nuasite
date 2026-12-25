@@ -215,8 +215,13 @@ export function removeStoredEdits(cmsIds: ReadonlySet<string>): void {
 	removeStoredEditsOf(STORAGE_KEYS.PENDING_IMAGE_EDITS, cmsIds)
 }
 
+/** Store these edits as all the page has under one storage key. */
+export function writeStoredEdits(storageKey: string, edits: Record<string, StoredForSource>): void {
+	writeJson(sessionStorage, pageKey(storageKey), edits, 'Failed to save edits to storage')
+}
+
 /** Forget the edits one storage key of the page holds of these elements. */
-export function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): void {
+function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): void {
 	const edits = readJson<Record<string, unknown>>(sessionStorage, pageKey(storageKey), {}, 'Failed to load edits from storage')
 	const kept = Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
 	writeJson(sessionStorage, pageKey(storageKey), kept, 'Failed to save edits to storage')

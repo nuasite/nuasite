@@ -5,8 +5,8 @@
  */
 
 import type { ReadonlySignal } from '@preact/signals'
-import { STORAGE_KEYS } from './constants.ts'
-import { type PageElement, showsTheSame } from './page-update.ts'
+import { CSS, STORAGE_KEYS } from './constants.ts'
+import { type PageElement, readableText, renameNestedIds, showsTheSame } from './page-update.ts'
 import * as signals from './signals.ts'
 import {
 	loadAttributeEditsFromStorage,
@@ -14,7 +14,7 @@ import {
 	loadColorEditsFromStorage,
 	loadEditsFromStorage,
 	loadImageEditsFromStorage,
-	removeStoredEditsOf,
+	writeStoredEdits,
 } from './storage.ts'
 import type {
 	Attribute,
@@ -66,12 +66,14 @@ function isSamePlace(before: EditPlace | undefined, now: EditPlace | undefined):
 
 /** The page's stored edits, sorted by what to do with each. */
 export interface TakenEdits {
-	/** The edits that still have their place. */
+	/** The edits that still have their place, by the ID their element has now. */
 	stored: StoredEdits
-	/** The IDs of those that lost it, and of those the page has by now: a save can reload the page before its answer comes. */
-	gone: Record<Kind, Set<string>>
-	/** Whether one that lost its place is not in the page either, so the person has to be told. */
+	/** The kinds whose storage holds something else than `stored`: one edit was dropped or got another ID. */
+	changed: Set<Kind>
+	/** Whether one that lost its place is not in the page either, so the person has to be told. A save can reload the page before its answer comes. */
 	isLost: boolean
+	/** The texts of those, for the person to copy. */
+	lostTexts: string[]
 }
 
 /** Read the stored edits. `page` is the page as the server rendered it, so call this before any edit is painted. Nothing is removed from the storage yet. */
@@ -83,20 +85,12 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 		savedAttributeEdits: loadAttributeEditsFromStorage(),
 		savedBgImageEdits: loadBgImageEditsFromStorage(),
 	}
-	const taken: TakenEdits = {
-		stored,
-		gone: {
-			savedEdits: new Set(),
-			savedImageEdits: new Set(),
-			savedColorEdits: new Set(),
-			savedAttributeEdits: new Set(),
-			savedBgImageEdits: new Set(),
-		},
-		isLost: false,
-	}
+	const taken: TakenEdits = { stored, changed: new Set(), isLost: false, lostTexts: [] }
 	const places = placesOf(page)
 	const elements = new Map(page.map(({ id, el }) => [id, el]))
+	const moves = findMoves(stored, places, elements)
 	drop(taken, (kind, id, edit) => {
+		if (moves[kind].has(id)) return 'keep'
 		const isSame = isSamePlace(edit.place, places.get(id))
 		// What the element was edited from is gone from the page when the edit was written. While it is still
 		// there, an element with the edit's content is another one that got the ID.
@@ -104,16 +98,65 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 		if ((isSame || isReplaced) && isInPage(stored, kind, id, elements.get(id))) return 'saved'
 		return isSame ? 'keep' : 'lost'
 	})
+	for (const kind of KIND_NAMES) {
+		if (moves[kind].size === 0) continue
+		taken.changed.add(kind)
+		const edits: Record<string, StoredForSource> = stored[kind]
+		const moved = [...moves[kind]].map(([id, to]) => [to, edits[id]!] as const)
+		for (const id of moves[kind].keys()) delete edits[id]
+		for (const [to, edit] of moved) edits[to] = edit
+	}
 	return taken
 }
 
-/** Once the manifest is known: sort out also the edits made for another file or on other classes and attributes, and clean the storage. */
-export function dropChangedEdits(taken: TakenEdits, manifest: CmsManifest): void {
+type Moves = Record<Kind, Map<string, string>>
+
+/**
+ * The edits whose element got another ID, as when something was added above it, each with that ID. Only an
+ * element nothing else on the page renders the same as is found: of several equal ones another may be gone.
+ */
+function findMoves(stored: StoredEdits, places: ReadonlyMap<string, EditPlace>, elements: ReadonlyMap<string, HTMLElement>): Moves {
+	const moves: Moves = {
+		savedEdits: new Map(),
+		savedImageEdits: new Map(),
+		savedColorEdits: new Map(),
+		savedAttributeEdits: new Map(),
+		savedBgImageEdits: new Map(),
+	}
+	const alone = new Map([...places].filter(([, { count }]) => count === 1).map(([id, { key }]) => [key, id]))
+	for (const kind of KIND_NAMES) {
+		const tracked = KINDS[kind].tracked.value
+		for (const [id, edit] of Object.entries<StoredForSource>(stored[kind])) {
+			const to = edit.place?.count === 1 ? alone.get(edit.place.key) : undefined
+			if (to === undefined || to === id || tracked.has(id) || tracked.has(to)) continue
+			const text = kind === 'savedEdits' ? stored.savedEdits[id] : undefined
+			if (text) {
+				// The elements inside have other IDs as well.
+				const before = [...text.originalText.matchAll(/\{\{cms:([^}]+)\}\}/g)].map(match => match[1]!)
+				const now = [...elements.get(to)?.querySelectorAll(`[${CSS.ID_ATTRIBUTE}]`) ?? []].map(el => el.getAttribute(CSS.ID_ATTRIBUTE) ?? '')
+				if (before.length !== now.length) continue
+				const renamed = new Map(before.map((old, i) => [old, { id: now[i]! }]))
+				text.originalText = renameNestedIds(text.originalText, renamed)
+				text.newText = renameNestedIds(text.newText, renamed)
+				text.currentHTML = renameNestedIds(text.currentHTML, renamed)
+			}
+			moves[kind].set(id, to)
+		}
+	}
+	return moves
+}
+
+/**
+ * Once the manifest is known: sort out also the edits made for another file or on other classes and attributes,
+ * and bring the storage up to date. Returns the elements that lose an edit of their text here.
+ */
+export function dropChangedEdits(taken: TakenEdits, manifest: CmsManifest): string[] {
 	const { stored } = taken
 	const holds = (now: Record<string, Attribute> | undefined, values: Record<string, Attribute> | undefined) =>
 		Object.entries(values ?? {}).every(([name, { value }]) => (now?.[name]?.value ?? '') === (value ?? ''))
 	const judge = (now: Record<string, Attribute> | undefined, original: Record<string, Attribute>, edited: Record<string, Attribute>) =>
 		holds(now, original) ? 'keep' : holds(now, edited) ? 'saved' : 'lost'
+	const textsBefore = Object.keys(stored.savedEdits)
 	drop(taken, (kind, id, edit) => {
 		const entry = manifest.entries[id]
 		if (edit.sourcePath && entry?.sourcePath && edit.sourcePath !== entry.sourcePath) return 'lost'
@@ -123,9 +166,8 @@ export function dropChangedEdits(taken: TakenEdits, manifest: CmsManifest): void
 		if (attributes) return judge(entry?.attributes, attributes.originalAttributes, attributes.newAttributes)
 		return 'keep'
 	})
-	for (const kind of KIND_NAMES) {
-		if (taken.gone[kind].size > 0) removeStoredEditsOf(KINDS[kind].storageKey, taken.gone[kind])
-	}
+	for (const kind of taken.changed) writeStoredEdits(KINDS[kind].storageKey, stored[kind])
+	return textsBefore.filter(id => !stored.savedEdits[id])
 }
 
 /** Take out the edits `judge` does not keep. One still tracked from the last edit mode is on the page already. */
@@ -136,8 +178,11 @@ function drop(taken: TakenEdits, judge: (kind: Kind, id: string, edit: StoredFor
 			if (KINDS[kind].tracked.value.has(id)) continue
 			const verdict = judge(kind, id, edit)
 			if (verdict === 'keep') continue
-			if (verdict === 'lost') taken.isLost = true
-			taken.gone[kind].add(id)
+			if (verdict === 'lost') {
+				taken.isLost = true
+				if (kind === 'savedEdits') taken.lostTexts.push(readableText(taken.stored.savedEdits[id]!.currentHTML))
+			}
+			taken.changed.add(kind)
 			delete edits[id]
 		}
 	}
