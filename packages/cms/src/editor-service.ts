@@ -31,6 +31,7 @@ import {
 	readableCollectionsHoldText,
 	reindexDirtyFiles,
 } from './source-finder/index.ts'
+import { markdownRegionLookup } from './source-finder/markdown-region.ts'
 import { pageRouteFile, projectRelativeSource } from './source-finder/source-files.ts'
 import type { PageSources } from './source-finder/types.ts'
 import type {
@@ -316,6 +317,7 @@ async function markHtml(
 
 	const bodyFirstLine = firstNonEmptyLine(mdContent?.body)
 
+	const pageFiles = await headLookupFiles(pagePath, config)
 	const result = await processHtml(
 		html,
 		pagePath,
@@ -331,8 +333,9 @@ async function markHtml(
 			collectionInfo: collectionInfo
 				? { name: collectionInfo.name, slug: collectionInfo.slug, bodyFirstLine, bodyText: mdContent?.body, contentPath: collectionInfo.file }
 				: undefined,
+			findMarkdownRegion: markdownRegionLookup(pageFiles, manifestWriter.getCollectionDefinitions()),
 			seo: config.seo,
-			pageFiles: await headLookupFiles(pagePath, config),
+			pageFiles,
 			collectionDefinitions: manifestWriter.getCollectionDefinitions(),
 			editing: manifestWriter.getEditingMode(),
 			plainLists: true,
