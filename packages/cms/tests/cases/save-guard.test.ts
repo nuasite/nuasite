@@ -101,6 +101,16 @@ describe('changes of one save do not refuse each other', () => {
 		expect(await save(file, ...changes)).toEqual({ file: '<p>First\nline</p><p>Second</p>\n<p>Third</p>', written: 3, errors: [] })
 	})
 
+	test('a text in the frontmatter whose snippet reaches down over another edited one', async () => {
+		const file = `---\nconst intro = 'Hi'\n---\n<h1>Title</h1>\n<p>{intro}</p>`
+		const intro = edit(file, 2, 'Hi', 'Hello', {
+			origin: { page: '/about', tag: 'p', text: 'Hi', variableName: 'intro' },
+			sourceSnippet: file.split('\n').slice(1).join('\n'),
+		})
+		const title = edit(file, 4, 'Title', 'New', { cmsId: 'cms-1', origin: { page: '/about', tag: 'h1', text: 'Title' } })
+		expect(await save(file, intro, title)).toEqual({ file: `---\nconst intro = 'Hello'\n---\n<h1>New</h1>\n<p>{intro}</p>`, written: 2, errors: [] })
+	})
+
 	test('the text and the colour of one element', async () => {
 		const file = '<p class="text-red-500">One</p>'
 		const color = { oldClass: 'text-red-500', newClass: 'text-blue-500', type: 'text', sourceLine: 1, sourceSnippet: file } as const

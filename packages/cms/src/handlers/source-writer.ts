@@ -149,7 +149,9 @@ export async function applyChanges(
 	for (const change of sortedChanges) {
 		const place = places.get(change)
 		if (!place) continue
-		const result = await applyChange(newContent, change)
+		// The snippet of a value in the frontmatter can reach down to where it is used, over what another change has just written.
+		const isRewritten = !newContent.includes(change.sourceSnippet)
+		const result = await applyChange(newContent, isRewritten ? { ...change, sourceSnippet: newContent.slice(place.start, place.end) } : change)
 		for (const failed of result.failed) refuse(change, failed)
 		if (result.content === undefined) continue
 		// The writers search on when a value is not where they look first. An import is where the image on the checked line gets its file.
