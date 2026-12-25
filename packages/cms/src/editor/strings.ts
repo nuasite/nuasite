@@ -67,7 +67,7 @@ export const STRINGS = {
 		markdownNotInManifest: 'Markdown element not found in manifest',
 		noMarkdownPath: 'No markdown file path configured for this element',
 		markdownPageUpdated: 'The page has just been updated. Click the content once more to edit it',
-		markdownContentMissing:'Markdown content not found',
+		markdownContentMissing: 'Markdown content not found',
 		markdownLoadFailed: (message: string) => `Failed to load markdown: ${message}`,
 	},
 
