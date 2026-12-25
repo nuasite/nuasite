@@ -1,9 +1,10 @@
-import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
+import { type EditingMode, parseFieldAddress, parsePropAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { decodeEntities } from './handlers/element-span.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
+import { markedTagPlace } from './handlers/marked-tag.ts'
 import {
 	findTemplateLists,
 	type LocatedTemplateList,
@@ -13,9 +14,11 @@ import {
 	templateListText,
 } from './handlers/template-list.ts'
 import { LIST_ITEM_ATTRIBUTE, SPLIT_LIST_ATTRIBUTE, type SplitListReason } from './list-item.ts'
+import { OWN_TEXT_ATTRIBUTE } from './own-text.ts'
 import { RENDER_HASH_ATTRIBUTE } from './page-revision.ts'
 import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
+import { getCachedParsedFile } from './source-finder/ast-parser.ts'
 import type { MarkdownRegionLookup } from './source-finder/markdown-region.ts'
 import { projectRelativeSource } from './source-finder/source-files.ts'
 import { pageTemplates } from './source-finder/source-lookup.ts'
@@ -437,16 +440,31 @@ export async function processHtml(
 			fieldTargets.set(id, { address, collection: parsed.collection, entryId: parsed.id, path: parsed.path })
 		}
 	}
+	// Prop pass: an element that says which prop of its component it shows is edited where the component is given it.
+	const propTargets = new Map<string, string>()
+	for (const node of root.querySelectorAll('[data-nua-prop]')) {
+		const address = node.getAttribute('data-nua-prop') ?? ''
+		if (!parsePropAddress(address)) continue
+		if (renderedFiles.size > 0) await annotateMarkedTag(node, address, renderedFiles)
+		const place = ownTextPlace(node)
+		if (place !== undefined) node.setAttribute(OWN_TEXT_ATTRIBUTE, String(place))
+		// A prop that was given a field reference is that field, and an image is not a text.
+		if (node.getAttribute(attributeName) || node.hasAttribute('data-nua-field') || node.tagName.toLowerCase() === 'img') continue
+		if (!getTextContent(node).trim()) continue
+		const id = getNextId()
+		node.setAttribute(attributeName, id)
+		propTargets.set(id, address)
+	}
 	/**
-	 * Whether matching should skip a node: `'explicit'` matches nothing, `'mixed'` nothing inside an
-	 * element the field pass marked. An element with a malformed address is matched as usual.
+	 * Whether matching should skip a node: `'explicit'` matches nothing, the others nothing inside an
+	 * element the passes above marked. An element with a malformed address is matched as usual.
 	 */
 	const leftToFields = (node: HTMLNode): boolean => {
 		if (editing === 'explicit') return true
-		if (fieldTargets.size === 0) return false
+		if (fieldTargets.size === 0 && propTargets.size === 0) return false
 		for (let current: HTMLNode | null = node; current; current = current.parentNode as HTMLNode | null) {
 			const id = current.getAttribute?.(attributeName)
-			if (id && fieldTargets.has(id)) return true
+			if (id && (fieldTargets.has(id) || propTargets.has(id))) return true
 		}
 		return false
 	}
@@ -1303,6 +1321,8 @@ export async function processHtml(
 			const field = fieldTargets.get(id)
 			if (!field && !entrySourcePath && isUnplacedMarkdown(node)) entries[id]!.textResolved = false
 			if (field) entries[id] = fieldEntry(entries[id]!, field, node, collectionDefinitions)
+			const propAddress = propTargets.get(id)
+			if (propAddress !== undefined) entries[id] = propEntry(entries[id]!, propAddress, node, components)
 		})
 	}
 
@@ -1398,6 +1418,71 @@ function fieldEntry(
 			? { src, alt: node.getAttribute('alt') || '', srcSet: node.getAttribute('srcset') || undefined, sizes: node.getAttribute('sizes') || undefined }
 			: undefined,
 		// No `attributes`: they live in the template, which the entry does not name, so the editor offers none to edit.
+	}
+}
+
+/**
+ * Astro does not note where an element comes from when its tag is held in a variable (`<Tag>`). The marker names
+ * the component, whose template has the tag in one place: the element then says it like any other, and a component
+ * with nothing else around counts as one on the page.
+ */
+async function annotateMarkedTag(node: HTMLNode, address: string, renderedFiles: ReadonlySet<string>): Promise<void> {
+	const { file, prop } = parsePropAddress(address) ?? {}
+	if (!file?.endsWith('.astro') || !prop) return
+	for (let current: HTMLNode | null = node; current; current = current.parentNode as HTMLNode | null) {
+		const annotated = current.getAttribute?.('data-astro-source-file')
+		if (annotated && (current === node || projectRelativeSource(annotated) === file)) return
+	}
+	const template = await getCachedParsedFile(path.join(getProjectRoot(), file))
+	const place = template && markedTagPlace(template, prop)
+	if (!place) return
+	const isAbsolute = [...renderedFiles].some(rendered => rendered.startsWith(`${getProjectRoot()}/`))
+	node.setAttribute('data-astro-source-file', isAbsolute ? path.join(getProjectRoot(), file) : file)
+	node.setAttribute('data-astro-source-loc', place)
+}
+
+/** The direct texts of an element. */
+function textPieces(node: HTMLNode): HTMLNode['childNodes'] {
+	return node.childNodes.filter(child => child.nodeType === 3 && child.text.trim() !== '')
+}
+
+/** How many elements stand before the text of an element that holds one text beside elements (`OWN_TEXT_ATTRIBUTE`). */
+function ownTextPlace(node: HTMLNode): number | undefined {
+	const [piece, ...others] = textPieces(node)
+	const elements = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
+	if (!piece || others.length > 0 || elements.length === 0) return undefined
+	if (elements.some(child => child.tagName.toLowerCase() === 'br')) return undefined
+	return node.childNodes.slice(0, node.childNodes.indexOf(piece)).filter(child => child.nodeType === 1).length
+}
+
+/**
+ * The manifest entry of an element marked with a prop: its own text, and the instance of the component it belongs
+ * to. Where the text is written is known once the page's components have a place (`handlers/prop-source.ts`).
+ */
+function propEntry(base: ManifestEntry, propAddress: string, node: HTMLNode, components: Record<string, ComponentInstance>): ManifestEntry {
+	const file = parsePropAddress(propAddress)?.file ?? projectRelativeSource(node.getAttribute('data-astro-source-file') ?? '')
+	const isOwner = (id: string | undefined) => {
+		const component = id ? components[id] : undefined
+		return component !== undefined && !component.isInlineArray && projectRelativeSource(component.sourcePath) === file
+	}
+	let propOwnerId: string | undefined
+	for (let current: HTMLNode | null = node; current && !propOwnerId; current = current.parentNode as HTMLNode | null) {
+		const id = current.getAttribute?.('data-cms-component-id')
+		if (isOwner(id)) propOwnerId = id
+	}
+	// Elements beside the text (an icon, a link to the heading) are the component's. Text in several pieces is not one prop.
+	const [piece, ...others] = textPieces(node)
+	return {
+		id: base.id,
+		tag: base.tag,
+		text: (piece && others.length === 0 ? piece.text : getTextContent(node)).trim(),
+		parentComponentId: base.parentComponentId,
+		propAddress,
+		propOwnerId,
+		...((!piece || others.length > 0) && { propLock: 'other-text' as const }),
+		// The value is a plain string.
+		allowStyling: false,
+		stableId: generateStableId(base.tag, propAddress, ''),
 	}
 }
 

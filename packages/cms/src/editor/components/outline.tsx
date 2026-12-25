@@ -30,6 +30,17 @@ const LABEL_OUTSIDE_THRESHOLD = 28
 // Padding from viewport edges for sticky label
 const STICKY_PADDING = 8
 
+/** Put the label above the element, inside of it where there is no room, and nowhere when the element is out of view. */
+function placeLabel(label: HTMLElement, { top, bottom, left }: DOMRect): void {
+	if (top > window.innerHeight || bottom < 0) {
+		label.style.display = 'none'
+		return
+	}
+	const place = top < STICKY_PADDING + 36 ? Math.max(STICKY_PADDING, Math.min(top + STICKY_PADDING, bottom - 36)) : top - 36
+	label.style.top = `${Math.max(STICKY_PADDING, Math.min(place, window.innerHeight - 36))}px`
+	label.style.left = `${Math.min(Math.max(STICKY_PADDING, left), window.innerWidth - 150)}px`
+}
+
 /**
  * Shadow DOM-based hover outline component.
  * Uses a custom element with Shadow DOM to avoid style conflicts.
@@ -327,41 +338,20 @@ export function Outline(
 				labelContent = 'COMPONENT'
 			}
 			labelRef.current.innerHTML = labelContent
-
-			// Calculate sticky label position
-			// The label should stay visible within the viewport, attached to the element
-			const elementTop = rect.top
-			const elementBottom = rect.bottom
-			const elementLeft = rect.left
-
-			// Ideal position is above the element
-			let labelTop = elementTop - 36 // Increased offset for thicker border/shadow
-			let labelLeft = Math.max(STICKY_PADDING, elementLeft)
-
-			// If element top is above viewport, stick label to top of viewport
-			if (elementTop < STICKY_PADDING + 36) {
-				// Element is partially scrolled up - stick label to visible portion
-				labelTop = Math.max(STICKY_PADDING, Math.min(elementTop + STICKY_PADDING, elementBottom - 36))
-			}
-
-			// If element is below viewport, position at bottom
-			if (elementTop > viewportHeight) {
-				labelRef.current.style.display = 'none'
-			} else if (elementBottom < 0) {
-				labelRef.current.style.display = 'none'
-			} else {
-				// Clamp label position to viewport
-				labelTop = Math.max(STICKY_PADDING, Math.min(labelTop, viewportHeight - 36))
-				labelLeft = Math.min(labelLeft, viewportWidth - 150) // Ensure label doesn't go off-screen right
-
-				labelRef.current.style.top = `${labelTop}px`
-				labelRef.current.style.left = `${labelLeft}px`
-			}
+			placeLabel(labelRef.current, rect)
 		} else {
 			overlayRef.current.style.border = `2px dashed ${outlineColor}`
 			overlayRef.current.style.backgroundColor = 'transparent'
 			overlayRef.current.style.boxShadow = 'none'
 			labelRef.current.style.display = 'none'
+			// A click edits this element, not the component it may belong to.
+			if (tagName) {
+				labelRef.current.style.display = 'flex'
+				labelRef.current.style.backgroundColor = dark ? '#FFFFFF' : '#1A1A1A'
+				labelRef.current.style.color = dark ? '#1A1A1A' : 'white'
+				labelRef.current.innerHTML = `<span class="tag">&lt;${tagName}&gt;</span>`
+				placeLabel(labelRef.current, rect)
+			}
 
 			// Check for color swatches and attribute button
 			const manifest = signals.manifest.value
@@ -370,8 +360,8 @@ export function Outline(
 
 			const hasColorSwatches = colorClasses && (colorClasses.bg?.value || colorClasses.text?.value) && onColorClick
 			const hasEditableAttributes = entry?.attributes && Object.keys(entry.attributes).length > 0
-			// An element marked with a field address is edited only through it: its classes live in a template the entry does not name.
-			const needsElementLevelStyling = entry?.allowStyling === false && !entry.fieldAddress && onTextStyleChange
+			// An element marked with a field address or a prop is edited only through it: its classes live in a template the entry does not name.
+			const needsElementLevelStyling = entry?.allowStyling === false && !entry.fieldAddress && !entry.propAddress && onTextStyleChange
 
 			// Show unified toolbar if there are swatches, attribute button, or element-level text styling
 			if ((hasColorSwatches || hasEditableAttributes || needsElementLevelStyling) && (onColorClick || onAttributeClick || onTextStyleChange)) {

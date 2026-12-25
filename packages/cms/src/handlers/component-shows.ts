@@ -13,6 +13,7 @@ import { filesBehind } from '../source-finder/collection-reach.ts'
 import { projectRelativeSource } from '../source-finder/source-files.ts'
 import type { CachedParsedFile } from '../source-finder/types.ts'
 import { resolveImportPath } from '../source-finder/variable-extraction.ts'
+import { isMarkedTag } from './marked-tag.ts'
 
 /** Elements whose content is not read as elements of the page. */
 const OPAQUE = new Set(['script', 'style', 'noscript', 'template', 'textarea', 'title', 'iframe', 'pre'])
@@ -53,8 +54,10 @@ function canReturnEarly({ frontmatterContent }: CachedParsedFile): boolean {
 export async function alwaysShows(file: string): Promise<boolean> {
 	const parsed = file.endsWith('.astro') ? await readTemplate(file) : null
 	if (!parsed || canReturnEarly(parsed)) return false
-	const shows = (node: AstroNode): boolean =>
-		isElement(node) ? !OPAQUE.has((node as { name: string }).name) : (node.type === 'root' || node.type === 'fragment') && childrenOf(node).some(shows)
+	const shows = (node: AstroNode): boolean => {
+		if (isElement(node)) return !OPAQUE.has((node as { name: string }).name)
+		return isMarkedTag(parsed, node) || ((node.type === 'root' || node.type === 'fragment') && childrenOf(node).some(shows))
+	}
 	return shows(parsed.ast)
 }
 
@@ -109,7 +112,7 @@ export async function rendersOnePiece(file: string): Promise<boolean> {
 	let isHandedOver = false
 	let isRepeatedInside = false
 	const walk = (node: AstroNode, inComponent: boolean, inCallback: boolean) => {
-		if (node.type === 'element' || node.type === 'custom-element') {
+		if (node.type === 'element' || node.type === 'custom-element' || isMarkedTag(parsed, node)) {
 			roots++
 			isHandedOver ||= inComponent
 			isRepeatedInside ||= inCallback
@@ -132,14 +135,30 @@ export async function canHoldItself(file: string): Promise<boolean> {
 	const parsed = await readTemplate(file)
 	if (!parsed || parsed.content.includes('Astro.slots')) return true
 	const holds = async (node: AstroNode): Promise<boolean> => {
-		if (isElement(node)) return false
-		if (node.type === 'element' || (node.type === 'component' && node.name === 'Astro.self')) return true
-		if (node.type === 'component') {
-			const template = await templateOf(parsed, file, node.name)
-			if (template && (template === file || (await filesBehind([template])).has(file))) return true
-		}
+		if (isElement(node) || isMarkedTag(parsed, node)) return false
+		if (node.type === 'element' || await leadsTo(parsed, file, node)) return true
 		for (const child of childrenOf(node)) if (await holds(child)) return true
 		return false
 	}
 	return holds(parsed.ast)
+}
+
+/** Whether a tag in the component's own template, wherever it is, can render the component again. */
+export async function usesItself(file: string): Promise<boolean> {
+	const parsed = await readTemplate(file)
+	if (!parsed) return true
+	const uses = async (node: AstroNode): Promise<boolean> => {
+		if (await leadsTo(parsed, file, node)) return true
+		for (const child of childrenOf(node)) if (await uses(child)) return true
+		return false
+	}
+	return uses(parsed.ast)
+}
+
+/** Whether `node`, a tag of `file`, renders a component of that file, itself or through others. */
+async function leadsTo(parsed: CachedParsedFile, file: string, node: AstroNode): Promise<boolean> {
+	if (node.type !== 'component') return false
+	if (node.name === 'Astro.self') return true
+	const template = await templateOf(parsed, file, node.name)
+	return template !== null && (template === file || (await filesBehind([template])).has(file))
 }

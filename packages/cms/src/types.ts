@@ -55,6 +55,7 @@ export type {
 	ManifestEntry,
 	ManifestMetadata,
 	PageEntry,
+	PropLock,
 	TailwindColor,
 	TextStyleValue,
 } from '@nuasite/cms-types'

@@ -11,7 +11,20 @@ import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
 import type { CmsManifest, ManifestEntry } from '../types.ts'
 import { acquireFileLock, escapeRegex, escapeReplacement, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
 import { isWithin, moveRange, placeOf, type Range, SOURCE_CHANGED } from './change-place.ts'
-import { elementOnLine, findElements, lineEnd, lineStart, locateSnippet, NAMED_ENTITIES, pickElement, selfClosingSlash } from './element-span.ts'
+import {
+	decodeEntities,
+	elementOnLine,
+	findElements,
+	lineEnd,
+	lineStart,
+	locateSnippet,
+	NAMED_ENTITIES,
+	pickElement,
+	selfClosingSlash,
+	tagEnd,
+} from './element-span.ts'
+import { showsValue } from './prop-source.ts'
+import { propLiteral, type TagAttribute } from './tag-attributes.ts'
 import { applyListChange } from './template-list.ts'
 import { escapeTemplateText } from './template-text.ts'
 
@@ -150,8 +163,8 @@ export async function applyChanges(
 		const place = places.get(change)
 		if (!place) continue
 		// The snippet of a value in the frontmatter can reach down to where it is used, over what another change has just written.
-		const isRewritten = !newContent.includes(change.sourceSnippet)
-		const result = await applyChange(newContent, isRewritten ? { ...change, sourceSnippet: newContent.slice(place.start, place.end) } : change)
+		const isRewritten = change.propName === undefined && !newContent.includes(change.sourceSnippet)
+		const result = await applyChange(newContent, isRewritten ? { ...change, sourceSnippet: newContent.slice(place.start, place.end) } : change, place)
 		for (const failed of result.failed) refuse(change, failed)
 		if (result.content === undefined) continue
 		// The writers search on when a value is not where they look first. An import is where the image on the checked line gets its file.
@@ -177,6 +190,7 @@ export async function applyChanges(
 	async function applyChange(
 		current: string,
 		change: ChangePayload,
+		place: Range,
 	): Promise<{ content?: string; failed: string[]; fileOp?: PendingFileOp; rewritesImport?: boolean }> {
 		if (change.attributeChanges?.length && !change.imageChange && !change.styleChange) {
 			const result = applyAttributeChanges(current, change, identityOf(change.cmsId))
@@ -190,6 +204,8 @@ export async function applyChanges(
 		// Style classes: colors, text styles, bg images
 		const result = change.styleChange
 			? applyColorChange(current, change, identityOf(change.cmsId))
+			: change.propName !== undefined
+			? applyPropChange(current, change, change.propName, place)
 			: applyTextChange(current, change, manifest)
 		return result.success ? { content: result.content, failed: [] } : { failed: [result.error] }
 	}
@@ -958,6 +974,52 @@ export function applyAttributeChanges(
 	return { content: newContent, appliedCount: attrApplied, failedChanges }
 }
 
+/**
+ * Write the literal a component's tag gives a prop. The tag is the recorded one on the lines of `place`; when
+ * another prop of it was written in the same save, the only one there that still gives this prop the old value.
+ */
+function applyPropChange(
+	content: string,
+	{ sourceSnippet, originalValue, newValue }: ChangePayload,
+	prop: string,
+	place: Range,
+): { success: true; content: string } | { success: false; error: string } {
+	const name = /^<[\w$.:-]+/.exec(sourceSnippet)?.[0]
+	if (!name) return { success: false, error: SOURCE_CHANGED }
+	const candidates: Array<{ source: string; start: number; literal: NonNullable<TagAttribute['literal']> }> = []
+	for (let start = content.indexOf(name, place.start); start >= 0 && start < place.end; start = content.indexOf(name, start + 1)) {
+		if (/[\w$.:-]/.test(content[start + name.length] ?? '')) continue
+		const source = content.slice(start, tagEnd(content, start))
+		const literal = propLiteral(source, prop)
+		if (typeof literal !== 'string' && showsValue(originalValue, literal.value)) candidates.push({ source, start, literal })
+	}
+	const recorded = candidates.filter(({ source }) => source === sourceSnippet)
+	const [tag, ...others] = recorded.length > 0 ? recorded : candidates
+	if (!tag || others.length > 0) return { success: false, error: SOURCE_CHANGED }
+	const { literal, start } = tag
+	if (literal.quote === '`' && /`|\$\{/.test(newValue)) {
+		// Astro's compiler does not read the escapes of a template literal in a tag.
+		const string = `"${escapeJsString(newValue, '"', false)}"`
+		const isBare = /=\s*`$/.test(tag.source.slice(0, literal.start))
+		return {
+			success: true,
+			content: content.slice(0, start + literal.start - 1) + (isBare ? `{${string}}` : string) + content.slice(start + literal.end + 1),
+		}
+	}
+	const written = literalBody(tag.source.slice(literal.start, literal.end), literal, newValue)
+	return { success: true, content: content.slice(0, start + literal.start) + written + content.slice(start + literal.end) }
+}
+
+/** `value` as the body of a literal, spelled as `raw`, its body until now, where the two are the same. */
+function literalBody(raw: string, { value: before, quote, isJs }: NonNullable<TagAttribute['literal']>, value: string): string {
+	if (isJs) return escapeJsString(value, quote, /\\u00a0/i.test(raw))
+	const quoted = (text: string) => text.replaceAll(quote, quote === '"' ? '&quot;' : '&#39;')
+	const spliced = spliceIntoEntitySource(raw, before, value, quoted)
+	// An `&` typed before what then reads as an entity, or one the splice cannot place: all of it is spelled anew.
+	const reads = (text: string) => text.replace(/\u00A0/g, ' ')
+	return spliced !== null && reads(decodeEntities(spliced)) === reads(value) ? spliced : quoted(encodeNbspLike(value.replace(/&/g, '&amp;'), raw))
+}
+
 export function applyTextChange(
 	content: string,
 	change: ChangePayload,
@@ -972,6 +1034,10 @@ export function applyTextChange(
 	// An editor older than the site does not know the list is one element: its plain text would merge the items.
 	if (manifest.entries[change.cmsId]?.isList) {
 		return { success: false, error: 'This editor cannot save a list as a whole. Reload the page to get the current one' }
+	}
+	// Nor which prop of the tag the text is.
+	if (manifest.entries[change.cmsId]?.propAddress) {
+		return { success: false, error: 'This editor cannot save a prop of a component. Reload the page to get the current one' }
 	}
 
 	if (!recordedSnippet || !originalValue) {

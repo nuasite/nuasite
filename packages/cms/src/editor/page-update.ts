@@ -1,5 +1,6 @@
 import type { Attribute } from '../types.ts'
 import { CSS } from './constants.ts'
+import { hasOwnText, ownTextOf } from './own-text.ts'
 
 /**
  * A dev server may patch the live page to a new render instead of reloading it. The patch makes the DOM
@@ -60,8 +61,12 @@ function ownAttributes(el: Element): string[] {
 		.sort()
 }
 
-/** Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements. */
-export function showsTheSame(html: string, other: string): boolean {
+/**
+ * Whether two pieces of HTML have the same text and formatting, whatever the editor or the renderer put on their elements.
+ * `el` is the one they are the content of: when it has a text of its own, only that counts.
+ */
+export function showsTheSame(html: string, other: string, el: HTMLElement): boolean {
+	if (hasOwnText(el)) return shownTextOf(el, html) === shownTextOf(el, other)
 	const [one, two] = [spaceItems(html), spaceItems(other)]
 	return textOfHtml(one) === textOfHtml(two) && formattingOf(one) === formattingOf(two)
 }
@@ -88,6 +93,14 @@ function isList(el: HTMLElement): boolean {
 	return el.tagName === 'UL' || el.tagName === 'OL'
 }
 
+/** The text an element with this HTML shows as its own: without the elements beside it where it has one value to edit. */
+function shownTextOf(el: HTMLElement, html: string): string {
+	if (!hasOwnText(el)) return textOfHtml(html)
+	const template = document.createElement('template')
+	template.innerHTML = html
+	return collapse(ownTextOf(template.content))
+}
+
 /** The text an element is recognized by. A list loses its spaces: those between items are the source's, and an item added in the editor has none around it. */
 function identifyingText(el: HTMLElement, text: string): string {
 	return isList(el) ? text.replace(/\s+/g, '') : text
@@ -106,10 +119,12 @@ export function listPageElements(rendered: (el: HTMLElement, id: string) => Rend
 	for (const el of document.querySelectorAll<HTMLElement>(`[${CSS.ID_ATTRIBUTE}]`)) {
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
 		if (!id || byId.has(id)) continue
-		const kind = `${el.tagName}|${markedField(el)}`
-		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text: identifyingText(el, collapse(el.textContent)) }
+		const kind = `${el.tagName}${el.getAttribute('data-nua-prop') ?? ''}|${markedField(el)}`
+		const text = hasOwnText(el) ? collapse(ownTextOf(el)) : identifyingText(el, collapse(el.textContent))
+		const shown = { src: el.getAttribute('src') ?? '', href: el.getAttribute('href') ?? '', text }
 		const state = rendered(el, id)
-		const formatting = formattingOf(state.html ?? el.innerHTML)
+		// The elements beside a text of its own can follow from it, as the label of a link to the heading does.
+		const formatting = hasOwnText(el) ? '' : formattingOf(state.html ?? el.innerHTML)
 		byId.set(id, withContent({ id, el, kind, content: shown, key: '', formatting }, state))
 	}
 	return [...byId.values()]
@@ -120,7 +135,7 @@ function withContent(element: PageElement, { html, src, href }: RenderedState): 
 	const content = {
 		src: src ?? element.content.src,
 		href: href ?? element.content.href,
-		text: html === undefined ? element.content.text : identifyingText(element.el, textOfHtml(html)),
+		text: html === undefined ? element.content.text : identifyingText(element.el, shownTextOf(element.el, html)),
 	}
 	return { ...element, content, key: [element.kind, content.src, content.href, content.text].join('|') }
 }

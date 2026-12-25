@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { handleAttributeChange, handleColorChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import {
+	_resetToastThrottles,
+	handleAttributeChange,
+	handleColorChange,
+	saveAllChanges,
+	startEditMode,
+	stopEditMode,
+} from '../../../src/editor/editor'
 import { canUndo, clearHistory, performUndo } from '../../../src/editor/history'
 import {
 	listPageElements,
@@ -577,6 +584,128 @@ describe('the dev server patches the page in edit mode', () => {
 			// The new item goes by the tag it was made from, or by the one it has now: the server takes both for the same.
 			expect(originalListItemMarks?.map(mark => mark === `+${own}` ? copy : mark)).toEqual([own, copy, plain])
 		}
+	})
+
+	describe('an element marked with a prop, with a link beside its text', () => {
+		const link = (title: string) => `<a href="#x"><i>#</i><span>Link to ${title}</span></a>`
+		const heading = (title: string, more: Partial<ManifestEntry> = {}, place = 0) => ({
+			html: `<h2 data-cms-id="cms-0" data-nua-prop="src/components/Title.astro#title" data-cms-own-text="${place}">`
+				+ `${place === 0 ? title + link(title) : link(title) + title}</h2>`,
+			entries: {
+				'cms-0': {
+					id: 'cms-0',
+					tag: 'h2',
+					text: title,
+					propAddress: 'src/components/Title.astro#title',
+					allowStyling: false,
+					sourcePath: 'src/pages/index.astro',
+					sourceLine: 3,
+					sourceSnippet: `<Title title="${title}" />`,
+					...more,
+				},
+			},
+		})
+		/** An input as the browser announces it, over what is selected. */
+		const input = (inputType: string, data: string | null = null) => {
+			const event = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, data })
+			Object.assign(event, { getTargetRanges: () => [getSelection()!.getRangeAt(0)] })
+			el('cms-0').dispatchEvent(event)
+			return event.defaultPrevented
+		}
+		const start = async (place = 0) => {
+			page = heading('Garden', {}, place)
+			await open()
+			el('cms-0').focus()
+			signals.setCurrentEditingId('cms-0')
+		}
+		const text = () => [...el('cms-0').childNodes].filter(node => node instanceof Text).map(node => node.data).join('|')
+		const html = () => el('cms-0').innerHTML.replaceAll(' data-cms-disabled="true"', '').replace(/&nbsp;|\u00a0/g, '_')
+
+		test('has only its text edited, wherever the selection reaches, and saves it under the prop', async () => {
+			for (const place of [0, 1]) {
+				await start(place)
+				getSelection()!.selectAllChildren(el('cms-0'))
+				expect(input('insertText', 'O')).toBe(true)
+				for (const char of 'ur  plot') input('insertText', char)
+				expect(html()).toBe(place === 0 ? `Our__plot${link('Garden')}` : `${link('Garden')}Our__plot`)
+
+				getSelection()!.selectAllChildren(el('cms-0'))
+				input('deleteContentBackward')
+				expect([text(), html()]).toEqual(['', link('Garden')])
+				// A repaint, as of an undo, loses the empty text.
+				el('cms-0').innerHTML = link('Garden')
+				getSelection()!.collapse(el('cms-0').querySelector('span')!.firstChild!, 2)
+				for (const char of 'Our plot') input('insertText', char)
+				expect(html()).toBe(place === 0 ? `Our plot${link('Garden')}` : `${link('Garden')}Our plot`)
+
+				sentUpdates = []
+				await saveAllChanges(config)
+				const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+				expect(sent).toMatchObject({ propName: 'title', originalValue: 'Garden', newValue: 'Our plot', sourceSnippet: '<Title title="Garden" />' })
+				expect(sent).not.toHaveProperty('htmlValue')
+			}
+		})
+
+		test('takes a paste as one line, and is no longer changed once the text is back', async () => {
+			await start()
+			getSelection()!.collapse(el('cms-0').querySelector('i')!.firstChild!, 1)
+			const data = new DataTransfer()
+			data.setData('text/plain', ' in\nMay')
+			el('cms-0').dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: data }))
+			expect(html()).toBe(`Garden in May${link('Garden')}`)
+			expect(signals.getPendingChange('cms-0')).toMatchObject({ newText: 'Garden in May', isDirty: true, hasStyledContent: false })
+			performUndo()
+			expect(html()).toBe(`Garden${link('Garden')}`)
+			expect(signals.getPendingChange('cms-0')?.isDirty).toBe(false)
+		})
+
+		test('gets back an element that an input method took', async () => {
+			await start()
+			el('cms-0').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			el('cms-0').textContent = 'Zahrada'
+			el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			expect(html()).toBe(`Zahrada${link('Garden')}`)
+			expect(signals.getPendingChange('cms-0')).toMatchObject({ newText: 'Zahrada', isDirty: true })
+		})
+
+		test('keeps what is typed while a save renders the new text in the link too', async () => {
+			await start()
+			getSelection()!.collapse(el('cms-0').firstChild!, 6)
+			input('insertText', 's')
+			beforeSaveAnswer = async () => {
+				page = heading('Gardens')
+				updatePage()
+				await settle()
+				getSelection()!.collapse(el('cms-0').firstChild!, 7)
+				input('insertText', '!')
+			}
+			expect(await saveAllChanges(config)).toMatchObject({ success: true })
+			beforeSaveAnswer = () => {}
+			await settle()
+			expect(toasts()).not.toContain(STRINGS.editor.editedElsewhere)
+			await saveAllChanges(config)
+			expect(sentUpdates.at(-1)).toMatchObject([{ originalValue: 'Gardens', newValue: 'Gardens!' }])
+			page = heading('Gardens!')
+			updatePage()
+			await settle()
+			expect(signals.dirtyChanges.value).toEqual([])
+			expect(html()).toBe(`Gardens!${link('Gardens!')}`)
+		})
+
+		test('says why it cannot be edited, without a search', async () => {
+			for (const propLock of ['expression', 'spread', 'default', 'other-text', 'place'] as const) {
+				signals.toasts.value = []
+				_resetToastThrottles()
+				page = heading('Garden', { propLock, sourcePath: undefined, sourceSnippet: undefined })
+				await open()
+				expect(el('cms-0').contentEditable).toBe('false')
+				const requests = manifestRequests
+				el('cms-0').click()
+				await settle()
+				expect(toasts()).toEqual([STRINGS.editor.propLock[propLock]('title')])
+				expect(manifestRequests).toBe(requests)
+			}
+		})
 	})
 
 	test('an edit of a list one item of which another person gave a tag of its own says what the page has now, also after a reload', async () => {

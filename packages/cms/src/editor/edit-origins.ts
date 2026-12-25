@@ -70,6 +70,7 @@ export function takeOrigins(page: readonly PageElement[], manifest: CmsManifest,
 function fitOf(entry: ManifestEntry, element: PageElement, page: readonly PageElement[], manifest: CmsManifest): 'same' | 'other' | 'unknown' {
 	const { fieldAddress } = entry
 	if (fieldAddress) return element.el.getAttribute('data-nua-field') === fieldAddress ? 'same' : 'other'
+	if (entry.propAddress !== undefined && element.el.getAttribute('data-nua-prop') !== entry.propAddress) return 'other'
 	const text = textOfEntry(entry, manifest)
 	const texts = [textOfHtml(text), text].map(withoutSpace)
 	const src = entry.imageMetadata?.src

@@ -160,7 +160,7 @@ async function hover(...point: Parameters<typeof at>): Promise<string> {
 		await new Promise(resolve => setTimeout(resolve, 30))
 		document.querySelector('main')!.dispatchEvent(new MouseEvent('mousemove', at(...point)))
 	})
-	return outline.visible ? (outline.isComponent ? `component ${outline.componentName}` : `text ${outline.cmsId}`) : 'nothing'
+	return outline.visible ? (outline.isComponent ? `component ${outline.componentName}` : `text ${outline.cmsId} <${outline.tagName}>`) : 'nothing'
 }
 const buttons = () => [...root.querySelectorAll('button')].map(button => button.textContent!.replace(/[↑↓✕]/g, '').trim()).filter(Boolean)
 const press = (label: string) => act(() => [...root.querySelectorAll('button')].find(button => button.textContent!.includes(label))!.click())
@@ -175,7 +175,17 @@ describe('an outermost element of a component that holds text', () => {
 	test('is never the component on a click inside it, not at its edge either', async () => {
 		await open(manifestWith('tag'))
 		for (const [x, y] of [[300, 130], [101, 101], [499, 159], [105, 240]] as const) expect(await click(x, y)).toBeNull()
-		expect(await hover(101, 101)).toBe('text t-intro')
+		expect(await hover(101, 101)).toBe('text t-intro <p>')
+	})
+
+	test('marked with a prop that cannot be written says so on a click, and leaves its component to Alt and to a click beside it', async () => {
+		const page = manifestWith('tag')
+		page.entries['t-intro'] = { ...page.entries['t-intro']!, sourcePath: undefined, propAddress: 'src/components/Steps.astro#intro', propLock: 'expression' }
+		await open(page)
+		expect(await click(101, 101)).toBeNull()
+		expect(await hover(101, 101)).toBe('nothing')
+		expect(await click(101, 101, true)).toBe('steps')
+		expect(await click(300, 180)).toBe('steps')
 	})
 
 	test('leaves its component to a click between and around the texts, and to Alt', async () => {

@@ -266,7 +266,7 @@ function changesPlace(stored: StoredEdits, kind: Kind, id: string): boolean {
 function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement | undefined): boolean {
 	if (!el) return false
 	const text = kind === 'savedEdits' ? stored.savedEdits[id] : undefined
-	if (text) return showsTheSame(el.innerHTML, text.currentHTML)
+	if (text) return showsTheSame(el.innerHTML, text.currentHTML, el)
 	const image = kind === 'savedImageEdits' ? stored.savedImageEdits[id] : undefined
 	if (image) return el.getAttribute('src') === image.newSrc && (el.getAttribute('alt') ?? '') === image.newAlt
 	const attributes = kind === 'savedAttributeEdits' ? stored.savedAttributeEdits[id] : undefined

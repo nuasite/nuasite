@@ -12,6 +12,7 @@ import {
 	normalizeFilePath,
 } from './handlers/component-ops.ts'
 import { placeComponents } from './handlers/component-placement.ts'
+import { withPropSources } from './handlers/prop-source.ts'
 import { processHtml } from './html-processor.ts'
 import type { ManifestWriter } from './manifest-writer.ts'
 import type { MediaStorageAdapter } from './media/types.ts'
@@ -502,6 +503,7 @@ export async function enhanceManifestInBackground(
 			comp.placementHash = generateSourceHash(placement.content)
 			if (placement.parentId !== undefined) comp.parentId = placement.parentId
 		}
+		const placed = await withPropSources(enhanced, components, placements)
 
 		// A newer render of the page, or another run of this resolution, recorded the page meanwhile: its manifest stays.
 		const recorded = manifestWriter.getPageManifest(pagePath)
@@ -509,7 +511,7 @@ export async function enhanceManifestInBackground(
 		// Text the snippet pass left without a source is searched for only when the editor asks
 		// (locateTextOnDemand): that search walks every source file, which a page with many such
 		// entries cannot pay on each load.
-		manifestWriter.addPage(pagePath, enhanced, components, collection, seo)
+		manifestWriter.addPage(pagePath, placed, components, collection, seo)
 	} catch (error) {
 		console.error('[cms] Background enhancement failed:', error)
 	}
@@ -528,7 +530,7 @@ async function locateTextOnDemand(
 	const pageData = manifestWriter.getPageManifest(pagePath)
 	const entry = pageData?.entries[entryId]
 	if (!pageData || !entry || unlocatable.has(entry) || entry.sourcePath || entry.imageMetadata?.src || !entry.text || !entry.tag) return
-	if (entry.textResolved === false) return
+	if (entry.textResolved === false || entry.propAddress) return
 
 	const pageFiles = getPageFileCandidates(pagePath)
 	const { renderedFiles } = pageSources(pageFiles, pageData.components)
