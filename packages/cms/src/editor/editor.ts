@@ -1028,7 +1028,14 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 
 		const childCmsElements = getChildCmsElements(el)
-		const savedEdit = savedEdits[cmsId]
+		let savedEdit: SavedEdits[string] | undefined = savedEdits[cmsId]
+		if (isList && savedEdit && savedEdit.originalText !== originalText) {
+			// The source has other items by now: restoring the edit would remove those it does not know.
+			savedEdit = undefined
+			el.innerHTML = originalHTML
+			removeStoredEdits(new Set([cmsId]))
+			signals.showToast(STRINGS.editor.unsavedListDropped, 'info')
+		}
 
 		let currentHTML = originalHTML
 		let newText = originalText

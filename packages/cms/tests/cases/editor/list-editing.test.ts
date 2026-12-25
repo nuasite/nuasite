@@ -96,6 +96,13 @@ describe('typing in a list', () => {
 		expect(shown(list)).toEqual(['Spa|se', 'Pot'])
 	})
 
+	test('a selection that ends at the start of the next item leaves that item alone', () => {
+		const list = listWith('<ul><li>|Spade</li><li>|Rake</li><li>Hose</li></ul>')
+		expect(selectsSeveralItems(list)).toBe(false)
+		expect(splitItem(list)).toBe(true)
+		expect(shown(list)).toEqual(['|', 'Rake', 'Hose'])
+	})
+
 	test('deleting everything leaves one empty item to type in', () => {
 		const list = listWith('<ul><li>Spade</li><li>Hose</li></ul>')
 		const all = document.createRange()
@@ -182,6 +189,33 @@ describe('a list in edit mode', () => {
 		Object.defineProperty(event, 'inputType', { value: inputType })
 		return list.dispatchEvent(event)
 	}
+
+	test('an unsaved edit is dropped when the list has other items than it was made on', async () => {
+		const store = (originalText: string) => {
+			const edit = { originalText, newText: 'Spade\nRake', currentHTML: '<li>Spade</li><li>Rake</li>' }
+			sessionStorage.setItem('cms-pending-edits', JSON.stringify({ 'cms-0': edit }))
+		}
+		const list = listWith('<ul data-cms-id="cms-0"><li>Spade</li><li>Hose</li></ul>')
+		store('Spade')
+		await startEditMode(config)
+		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
+		expect(signals.getPendingChange('cms-0')!.isDirty).toBe(false)
+
+		stopEditMode()
+		signals.pendingChanges.value = new Map()
+		store('Spade\nHose')
+		await startEditMode(config)
+		expect(getListItems(list)).toEqual(['Spade', 'Rake'])
+	})
+
+	test('a keyboard event that cannot be cancelled is left to the browser', async () => {
+		const list = listWith('<ul data-cms-id="cms-0"><li>Spade|</li><li>Hose</li></ul>')
+		await startEditMode(config)
+		const event = new Event('beforeinput', { bubbles: true, cancelable: false })
+		Object.defineProperty(event, 'inputType', { value: 'insertParagraph' })
+		list.dispatchEvent(event)
+		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
+	})
 
 	test('is one editable element whose items are saved together, and undo takes a new item back', async () => {
 		const list = listWith('<ul data-cms-id="cms-0"><li>Spade|</li><li>Hose</li></ul>')

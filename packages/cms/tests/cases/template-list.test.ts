@@ -69,6 +69,8 @@ withTempDir('A list its template spells out', getCtx => {
 		['an icon span', '<ul>\n\t<li><span class="icon"></span>Spade</li>\n</ul>', '<ul><li><span class="icon"></span>Spade</li></ul>'],
 		['a nested list', '<ul>\n\t<li>Tools<ul><li>Spade</li></ul></li>\n</ul>', '<ul><li>Tools<ul><li>Spade</li></ul></li></ul>'],
 		['a comment', '<ul>\n\t<!-- tools -->\n\t<li>Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['text around it', '<ul>\n\t<li>Spade</li>\n</ul>', '<div>Bring these: <ul><li>Spade</li></ul></div>'],
+		['formatted text around it', '<ul>\n\t<li>Spade</li>\n</ul>', '<div><strong>Bring</strong><ul><li>Spade</li></ul></div>'],
 	])('a list with %s keeps its items as separate elements', async (_what, template, rendered) => {
 		const { entries } = await render(getCtx(), template, rendered, 1)
 		expect(listOf(entries)).toBeUndefined()
@@ -119,6 +121,16 @@ withTempDir('A list its template spells out', getCtx => {
 		const rendered = '<ul><li>\n\t\tRakes – <strong class="x" data-astro-cid-abc>two</strong>\n\t</li><li>Hose</li></ul>'
 		const saved = await save(template, rendered, 1, ['Rakes – <strong class="x">two</strong>', 'Long hose', 'Spade'])
 		expect(saved).toBe('<ul>\n\t<li>\n\t\tRakes &ndash; <strong class="x">two</strong>\n\t</li>\n\t<li>Long hose</li>\n\t<li>Spade</li>\n</ul>\n')
+	})
+
+	test('an item keeps a non-breaking space the editor sends as a plain one', async () => {
+		const saved = await save(
+			'<ul><li>10&nbsp;<strong>kg</strong></li><li>Hose</li></ul>',
+			'<ul><li>10&nbsp;<strong>kg</strong></li><li>Hose</li></ul>',
+			1,
+			['10 <strong>kg</strong>', 'Long hose'],
+		)
+		expect(saved).toBe('<ul><li>10&nbsp;<strong>kg</strong></li><li>Long hose</li></ul>')
 	})
 
 	test('typed braces stay text, empty items go, and a list on one line stays on it', async () => {

@@ -176,7 +176,8 @@ function itemKey(html: string): string {
 			// The control characters keep a tag apart from text that reads the same.
 			return `\u0001${[el.tagName.toLowerCase(), ...attributes].join('\u0002')}\u0001${write(el)}\u0003`
 		}).join('')
-	return collapse(write(parse(html))).trim()
+	// The editor sends a non-breaking space next to formatting as a plain one.
+	return collapse(write(parse(html)).replace(/\u00a0/g, ' ')).trim()
 }
 
 /** The class Astro scopes a component's styles with under `scopedStyleStrategy: 'class'`. */

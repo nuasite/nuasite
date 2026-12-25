@@ -68,7 +68,25 @@ function rangeInItems(list: HTMLElement, range?: Range | null): { range: Range; 
 		if (current.collapsed) wanted.collapse(true)
 		else wanted.setEnd(last, last.childNodes.length)
 	}
+	// A triple click, or Shift+Down, ends the selection at the start of the item after the last selected one.
+	const reached = document.createRange()
+	reached.setStart(last, 0)
+	reached.setEnd(wanted.endContainer, wanted.endOffset)
+	const before = items[items.indexOf(last) - 1]
+	if (first !== last && before && !isBlank(last) && !reached.toString().trim()) {
+		last = before
+		wanted.setEnd(last, last.childNodes.length)
+	}
 	return { range: wanted, first, last }
+}
+
+/** Make the selection what {@link rangeInItems} takes it for, so that the browser's own editing does the same. */
+function settleSelection(list: HTMLElement): void {
+	const selection = window.getSelection()
+	const at = selection && !selection.isCollapsed ? rangeInItems(list) : null
+	if (!selection || !at || itemHolding(list, selection.getRangeAt(0).endContainer) === at.last) return
+	selection.removeAllRanges()
+	selection.addRange(at.range)
 }
 
 /** Whether the selection reaches over more than one item of the list. */
@@ -280,7 +298,10 @@ export function getListText(list: HTMLElement): string {
 /** Take over the typing in `list` that changes its items. `onChange` runs after each change made here. */
 export function setupListEditing(list: HTMLElement, onChange: () => void, signal: AbortSignal): void {
 	list.addEventListener('beforeinput', event => {
+		// Some phone keyboards send events that cannot be cancelled: the browser would then edit a second time.
+		if (!event.cancelable) return
 		const type = event.inputType
+		settleSelection(list)
 		if (type === 'insertParagraph' || type === 'insertLineBreak') {
 			event.preventDefault()
 			if (splitItem(list)) onChange()
@@ -295,6 +316,7 @@ export function setupListEditing(list: HTMLElement, onChange: () => void, signal
 	}, { signal })
 	// What an input method composes cannot be prevented, so the items are joined before it starts.
 	list.addEventListener('compositionstart', () => {
+		settleSelection(list)
 		if (selectsSeveralItems(list)) deleteAcrossItems(list, 'backward')
 	}, { signal })
 	list.addEventListener('keydown', event => {

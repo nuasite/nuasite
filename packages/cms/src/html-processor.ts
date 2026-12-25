@@ -268,6 +268,16 @@ export function isInlineFormatting(tag: string, className: string): boolean {
 	return INLINE_STYLE_TAGS.some(inline => inline === tag)
 }
 
+/** Whether an element has text directly in it or in formatting: it is then edited as one text. */
+function hasOwnText(node: HTMLNode): boolean {
+	return node.childNodes.some(child => {
+		if (child.nodeType === 3) return child.text.trim() !== ''
+		if (child.nodeType !== 1) return false
+		const el = child as HTMLNode
+		return isInlineFormatting(el.tagName.toLowerCase(), el.getAttribute('class') ?? '') && hasOwnText(el)
+	})
+}
+
 /**
  * A list the page shows, when its template spells it out as a plain one (see `handlers/template-list.ts`).
  * `templates` are the files to look for it in when the server does not annotate where elements come from,
@@ -286,7 +296,10 @@ async function findTemplateList(
 	const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
 	if (items.length === 0 || items.some(item => item.tagName.toLowerCase() !== 'li')) return null
 	// A nested list stays with the item it is in: an editable list inside an editable item would share its typing.
-	if (node.closest('li')) return null
+	// The same holds for any element around it with text of its own, however deep in formatting.
+	for (let around = node.parentNode as HTMLNode | null; around?.tagName; around = around.parentNode as HTMLNode | null) {
+		if (['li', 'a'].includes(around.tagName.toLowerCase()) || hasOwnText(around)) return null
+	}
 	// Something else already claims a part of it (an image, a component, a field address).
 	if ([node, ...node.querySelectorAll('*')].some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
 
