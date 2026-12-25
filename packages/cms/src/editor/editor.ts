@@ -65,7 +65,7 @@ import {
 	saveImageEditsToStorage,
 	setEditPlaces,
 } from './storage.ts'
-import { dropChangedEdits, placesOf, takeStoredEdits } from './stored-edits.ts'
+import { bgClasses, dropChangedEdits, dropUntrackedEdits, editsToLocate, placesOf, takeStoredEdits } from './stored-edits.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
@@ -324,7 +324,12 @@ export async function startEditMode(
 	}
 
 	try {
-		const manifest = await fetchManifest()
+		let manifest = await fetchManifest()
+		// An element located on demand (see `handleLockedClick`) has to be located again, or its stored edit has nowhere to go.
+		for (const id of editsToLocate(taken, manifest)) {
+			if (editModeSignal.aborted) return
+			manifest = await fetchPageManifest(id).catch(() => manifest)
+		}
 		// Edit mode was stopped or started again while the manifest loaded, maybe on another page.
 		if (editModeSignal.aborted) return
 		signals.setManifest(manifest)
@@ -337,13 +342,17 @@ export async function startEditMode(
 		if (!editModeSignal.aborted) undoEarlyPaint()
 		return
 	}
-	for (const cmsId of dropChangedEdits(taken, signals.manifest.value)) {
+	const showRendered = (cmsId: string) => {
 		const painted = preEagerPaintDomState.get(cmsId)
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`)
-		if (painted && el) el.innerHTML = painted.html
+		if (painted && el) showOwnContent(el, painted.html)
 	}
+	// Without the page's entries (only the site's manifest loaded) nothing can be told of the edits: they stay stored.
+	const isPageKnown = getManifestEntryCount(signals.manifest.value) > 0
+	if (isPageKnown) dropChangedEdits(taken, signals.manifest.value).forEach(showRendered)
+	else undoEarlyPaint()
 	earlyPaint = []
-	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
+	const handedOver = new Set<string>()
 	wirePage({
 		config,
 		manifest: signals.manifest.value,
@@ -351,7 +360,7 @@ export async function startEditMode(
 		onStateChange,
 		...stored,
 		preEagerPaintDomState,
-		handedOver: new Set<string>(),
+		handedOver,
 		page: rendered,
 		// An edit still tracked from before edit mode was off began on what the page was then.
 		origins: movedOrigins(id => isTracked(id) ? id : undefined),
@@ -359,6 +368,8 @@ export async function startEditMode(
 		guessed: new Set(),
 		isManifestOld: false,
 	})
+	if (isPageKnown) dropUntrackedEdits(taken, handedOver).forEach(showRendered)
+	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
 	stopWatchingPage = watchPageUpdates(() => editSession?.wired ?? new Map(), handlePageUpdate)
 	document.addEventListener('selectionchange', trackCaret)
 
@@ -444,6 +455,18 @@ function ownContent(html: string): string {
 	}
 	for (const editable of template.content.querySelectorAll('[contenteditable]')) editable.removeAttribute('contenteditable')
 	return template.innerHTML
+}
+
+/** Put HTML in an element, leaving the CMS elements in it as they are: they are set up and may show edits of their own. */
+function showOwnContent(el: Element, html: string): void {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	for (const inner of template.content.querySelectorAll(`[${CSS.ID_ATTRIBUTE}]`)) {
+		if (inner.parentElement?.closest(`[${CSS.ID_ATTRIBUTE}]`)) continue
+		const shown = el.querySelector(`[${CSS.ID_ATTRIBUTE}="${inner.getAttribute(CSS.ID_ATTRIBUTE)}"]`)
+		if (shown) inner.replaceWith(shown)
+	}
+	el.replaceChildren(template.content)
 }
 
 /** Whether some unsaved edit of the element is tracked. */
@@ -764,17 +787,11 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 		const savedBgImageEdits: SavedBackgroundImageEdits = {}
 		for (const [id, , change] of bgImages) {
 			const bg = freshManifest?.entries[id]?.backgroundImage
-			const classes = (image: string, size = '', position = '', repeat = '') => ({
-				image: { value: image },
-				size: { value: size },
-				position: { value: position },
-				repeat: { value: repeat },
-			})
 			const { original, edited, isDirty } = rebase(
 				id,
-				classes(change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat),
-				classes(change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat),
-				bg && classes(bg.bgImageClass, bg.bgSize, bg.bgPosition, bg.bgRepeat),
+				bgClasses(change.originalBgImageClass, change.originalBgSize, change.originalBgPosition, change.originalBgRepeat),
+				bgClasses(change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat),
+				bg && bgClasses(bg.bgImageClass, bg.bgSize, bg.bgPosition, bg.bgRepeat),
 			)
 			if (!isDirty) continue
 			savedBgImageEdits[id] = {

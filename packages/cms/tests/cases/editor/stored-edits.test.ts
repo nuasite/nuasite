@@ -3,7 +3,13 @@ import { handleColorChange, handlePageChange, saveAllChanges, startEditMode, sto
 import { canUndo, clearHistory } from '../../../src/editor/history'
 import { notePageShown } from '../../../src/editor/shown-page'
 import * as signals from '../../../src/editor/signals'
-import { loadColorEditsFromStorage, loadEditsFromStorage, loadImageEditsFromStorage, saveAttributeEditsToStorage } from '../../../src/editor/storage'
+import {
+	loadColorEditsFromStorage,
+	loadEditsFromStorage,
+	loadImageEditsFromStorage,
+	saveAttributeEditsToStorage,
+	saveBgImageEditsToStorage,
+} from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
 import type { ChangePayload, CmsConfig, ManifestEntry } from '../../../src/editor/types'
 
@@ -24,6 +30,8 @@ let isSaveRefused = false
 let beforeManifest: () => Promise<void> | void = () => {}
 let beforeAnswer: () => Promise<void> | void = () => {}
 let sent: ChangePayload[] = []
+/** An element whose source the server finds only when asked for it. */
+let locatable = 'none'
 
 /** Put a page in the document, as a full load or a client router does. */
 function show(next: Page): void {
@@ -71,6 +79,7 @@ beforeEach(() => {
 	beforeManifest = () => {}
 	beforeAnswer = () => {}
 	sent = []
+	locatable = 'none'
 	const respond = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = input instanceof Request ? input.url : input.toString()
 		if (url.includes('/update')) {
@@ -84,7 +93,9 @@ beforeEach(() => {
 		await beforeManifest()
 		if (isManifestDown || !url.includes('.json')) return new Response('Down', { status: 503 })
 		const file = `src/pages${shown.path ?? '/index'}.astro`
-		const entries = Object.entries(shown.entries).map(([id, entry]) => [id, { id, tag: 'p', text: '', sourcePath: file, sourceLine: 1, ...entry }])
+		const entries = Object.entries(shown.entries).map((
+			[id, entry],
+		) => [id, { id, tag: 'p', text: '', sourcePath: file, sourceLine: 1, ...entry, ...(url.includes(`locate=${locatable}`) && { sourcePath: file }) }])
 		return Response.json({ entries: Object.fromEntries(entries), components: {}, componentDefinitions: {} })
 	}
 	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
@@ -248,9 +259,103 @@ describe('an unsaved edit after the page was loaded again', () => {
 		await open(paragraphs('Welcome'))
 		type('cms-0', 'Edited')
 		await open(paragraphs('Edited', 'Welcome'))
-		expect(signals.dirtyChanges.value.map(([id]) => id)).toEqual(['cms-1'])
-		await open(paragraphs('Edited', 'Welcome', 'Welcome'))
+		expect(signals.totalDirtyCount.value).toBe(0)
 		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('is not put on a text that another edit wrote', async () => {
+		const edit = async (first: string, second: string) => {
+			await open(paragraphs('Dig', 'Sow'))
+			type('cms-0', first)
+			type('cms-1', second)
+		}
+		const shown = () => [...document.querySelectorAll('p')].map(p => p.textContent)
+		// Both written, one text further or swapped: nothing is left to save.
+		for (const [first, second] of [['Sow', 'Water'], ['Sow', 'Dig']] as const) {
+			await edit(first, second)
+			await open(paragraphs(first, second))
+			expect(shown()).toEqual([first, second])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(loadEditsFromStorage()).toEqual({})
+			expect(messages()).toEqual([])
+
+			// With a text added above, an edit can even find its old text under its old ID.
+			await edit(first, second)
+			await open(paragraphs('New', first, second))
+			expect(shown()).toEqual(['New', first, second])
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(signals.toasts.value.map(toast => toast.copyText)).toEqual([`${first}\n\n${second}`])
+
+			// Not written: both come back.
+			await edit(first, second)
+			await open(paragraphs('Dig', 'Sow'))
+			expect(shown()).toEqual([first, second])
+			expect(signals.totalDirtyCount.value).toBe(2)
+			expect(messages()).toEqual([])
+		}
+	})
+
+	test('of a background is not put on an element with another one', async () => {
+		const box = (id: number, image: string) => `<div data-cms-id="cms-${id}" data-cms-bg-img="true" class="${image}"></div>`
+		const page = (above: string, image: string): Page => {
+			const id = above ? 1 : 0
+			return {
+				html: `${above && `<p data-cms-id="cms-0">${above}</p>`}${box(id, image)}`,
+				entries: {
+					...(above && { 'cms-0': { text: above } }),
+					[`cms-${id}`]: { tag: 'div', backgroundImage: { bgImageClass: image, imageUrl: '/a.jpg' } },
+				},
+			}
+		}
+		const [garden, shed] = ["bg-[url('/garden.jpg')]", "bg-[url('/shed.jpg')]"]
+		for (const [image, kept] of [[garden, true], [shed, false]] as const) {
+			await open(page('', garden))
+			const change = signals.getPendingBgImageChange('cms-0')
+			signals.setPendingBgImageChange('cms-0', { ...change!, newBgSize: 'bg-cover', isDirty: true })
+			saveBgImageEditsToStorage(signals.pendingBgImageChanges.value)
+			await open(page('Above', image))
+			expect(el('cms-1').classList.contains('bg-cover')).toBe(kept)
+			expect(signals.totalDirtyCount.value).toBe(kept ? 1 : 0)
+			expect(messages()).toEqual(kept ? [] : [STRINGS.editor.unsavedEditDropped])
+		}
+	})
+
+	test('is dropped with a message where its element can not be edited any more, and what is inside stays', async () => {
+		const linked = (entry: Partial<ManifestEntry>): Page => ({
+			html: '<p data-cms-id="cms-0">See <a data-cms-id="cms-1">this</a> now</p>',
+			entries: { 'cms-0': { text: 'See {{cms:cms-1}} now', ...entry }, 'cms-1': { tag: 'a', text: 'this' } },
+		})
+		for (const entry of [{ sourcePath: undefined }, { textResolved: false }]) {
+			await open(linked({}))
+			type('cms-1', 'that')
+			type('cms-0', 'Look at <a data-cms-id="cms-1">that</a> now')
+			await open(linked(entry))
+			expect(el('cms-0').textContent).toBe('See that now')
+			expect(signals.getPendingChange('cms-1')?.element).toBe(el('cms-1'))
+			expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-1'])
+			expect(signals.toasts.value.map(toast => toast.copyText)).toEqual(['Look at that now'])
+		}
+	})
+
+	test('stays stored when the manifest has nothing of the page', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		await open({ ...paragraphs('Welcome'), entries: {} })
+		expect(el('cms-0').textContent).toBe('Welcome')
+		expect(messages()).toEqual([])
+		await open(paragraphs('Welcome'))
+		expect(el('cms-0').textContent).toBe('Edited')
+	})
+
+	test('comes back where the source has to be looked up again', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		locatable = 'cms-0'
+		const hidden = paragraphs('Welcome')
+		hidden.entries['cms-0']!.sourcePath = undefined
+		await open(hidden)
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, newText: 'Edited' })
+		expect(messages()).toEqual([])
 	})
 
 	test('comes back in a paragraph and in the link inside it', async () => {

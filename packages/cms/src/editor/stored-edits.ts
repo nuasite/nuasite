@@ -88,14 +88,27 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 	const taken: TakenEdits = { stored, changed: new Set(), isLost: false, lostTexts: [] }
 	const places = placesOf(page)
 	const elements = new Map(page.map(({ id, el }) => [id, el]))
-	const moves = findMoves(stored, places, elements)
+	// Every edit is judged by all that were stored, also by those taken out before it.
+	const all: StoredEdits = {
+		savedEdits: { ...stored.savedEdits },
+		savedImageEdits: { ...stored.savedImageEdits },
+		savedColorEdits: { ...stored.savedColorEdits },
+		savedAttributeEdits: { ...stored.savedAttributeEdits },
+		savedBgImageEdits: { ...stored.savedBgImageEdits },
+	}
+	const showsResult = (kind: Kind, id: string, at = id) => isInPage(all, kind, id, elements.get(at))
+	const isUnmoved = (kind: Kind, id: string) => isSamePlace(all[kind][id]?.place, places.get(id))
+	/** The other edits that make what an element shows. Once one of them is written, that element is not the one an edit was made on. */
+	const makersOf = (kind: Kind, id: string, at: string) => Object.keys(all[kind]).filter(other => other !== id && showsResult(kind, other, at))
+	const moves = findMoves(stored, places, elements, (kind, id, to) => !showsResult(kind, id) && makersOf(kind, id, to).length === 0)
 	drop(taken, (kind, id, edit) => {
 		if (moves[kind].has(id)) return 'keep'
-		const isSame = isSamePlace(edit.place, places.get(id))
-		// What the element was edited from is gone from the page when the edit was written. While it is still
-		// there, an element with the edit's content is another one that got the ID.
-		const isReplaced = [...places.values()].filter(({ key }) => key === edit.place?.key).length === (edit.place?.count ?? 0) - 1
-		if ((isSame || isReplaced) && isInPage(stored, kind, id, elements.get(id))) return 'saved'
+		const isSame = isSamePlace(edit.place, places.get(id)) && makersOf(kind, id, id).every(other => isUnmoved(kind, other))
+		// What the element was edited from is gone from the page when the edit was written, or is there as what another
+		// edit wrote. While it is still there, an element with the edit's content is another one that got the ID.
+		const originals = [...places].filter(([at, { key }]) => key === edit.place?.key && !(at !== id && makersOf(kind, id, at).includes(at)))
+		const isReplaced = originals.length === (edit.place?.count ?? 0) - 1
+		if ((isSame || isReplaced) && showsResult(kind, id)) return 'saved'
 		return isSame ? 'keep' : 'lost'
 	})
 	for (const kind of KIND_NAMES) {
@@ -114,8 +127,14 @@ type Moves = Record<Kind, Map<string, string>>
 /**
  * The edits whose element got another ID, as when something was added above it, each with that ID. Only an
  * element nothing else on the page renders the same as is found: of several equal ones another may be gone.
+ * `isCertain` says whether the found one is what the edit was made on, not what an edit that is written made.
  */
-function findMoves(stored: StoredEdits, places: ReadonlyMap<string, EditPlace>, elements: ReadonlyMap<string, HTMLElement>): Moves {
+function findMoves(
+	stored: StoredEdits,
+	places: ReadonlyMap<string, EditPlace>,
+	elements: ReadonlyMap<string, HTMLElement>,
+	isCertain: (kind: Kind, id: string, to: string) => boolean,
+): Moves {
 	const moves: Moves = {
 		savedEdits: new Map(),
 		savedImageEdits: new Map(),
@@ -128,7 +147,7 @@ function findMoves(stored: StoredEdits, places: ReadonlyMap<string, EditPlace>, 
 		const tracked = KINDS[kind].tracked.value
 		for (const [id, edit] of Object.entries<StoredForSource>(stored[kind])) {
 			const to = edit.place?.count === 1 ? alone.get(edit.place.key) : undefined
-			if (to === undefined || to === id || tracked.has(id) || tracked.has(to)) continue
+			if (to === undefined || to === id || tracked.has(id) || tracked.has(to) || !isCertain(kind, id, to)) continue
 			const text = kind === 'savedEdits' ? stored.savedEdits[id] : undefined
 			if (text) {
 				// The elements inside have other IDs as well.
@@ -164,10 +183,42 @@ export function dropChangedEdits(taken: TakenEdits, manifest: CmsManifest): stri
 		if (color) return judge(entry?.colorClasses, color.originalClasses, color.newClasses)
 		const attributes = kind === 'savedAttributeEdits' ? stored.savedAttributeEdits[id] : undefined
 		if (attributes) return judge(entry?.attributes, attributes.originalAttributes, attributes.newAttributes)
+		const bg = kind === 'savedBgImageEdits' ? stored.savedBgImageEdits[id] : undefined
+		if (bg) {
+			const now = entry?.backgroundImage
+			return judge(
+				now && bgClasses(now.bgImageClass, now.bgSize, now.bgPosition, now.bgRepeat),
+				bgClasses(bg.originalBgImageClass, bg.originalBgSize, bg.originalBgPosition, bg.originalBgRepeat),
+				bgClasses(bg.newBgImageClass, bg.newBgSize, bg.newBgPosition, bg.newBgRepeat),
+			)
+		}
 		return 'keep'
 	})
 	for (const kind of taken.changed) writeStoredEdits(KINDS[kind].storageKey, stored[kind])
 	return textsBefore.filter(id => !stored.savedEdits[id])
+}
+
+/**
+ * Once the page is set up: take out the edits nothing tracks, since their element cannot be edited any more. Without
+ * a word when it was handed to the host. Returns the elements that lose an edit of their text here.
+ */
+export function dropUntrackedEdits(taken: TakenEdits, handedOver: ReadonlySet<string>): string[] {
+	const { stored } = taken
+	const textsBefore = Object.keys(stored.savedEdits).filter(id => !handedOver.has(id))
+	drop(taken, (_kind, id) => handedOver.has(id) ? 'saved' : 'lost')
+	for (const kind of taken.changed) writeStoredEdits(KINDS[kind].storageKey, stored[kind])
+	return textsBefore.filter(id => !stored.savedEdits[id])
+}
+
+/** The elements with a stored edit whose source was known when it was made, and is not in this manifest. */
+export function editsToLocate({ stored }: TakenEdits, manifest: CmsManifest): string[] {
+	const ids = KIND_NAMES.flatMap(kind => Object.entries<StoredForSource>(stored[kind]).filter(([, edit]) => edit.sourcePath).map(([id]) => id))
+	return [...new Set(ids)].filter(id => manifest.entries[id] && !manifest.entries[id].sourcePath)
+}
+
+/** The classes of a background image, compared like other classes. */
+export function bgClasses(image: string, size = '', position = '', repeat = ''): Record<'image' | 'size' | 'position' | 'repeat', Attribute> {
+	return { image: { value: image }, size: { value: size }, position: { value: position }, repeat: { value: repeat } }
 }
 
 /** Take out the edits `judge` does not keep. One still tracked from the last edit mode is on the page already. */
@@ -195,6 +246,11 @@ function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement |
 	if (text) return showsTheSame(el.innerHTML, text.currentHTML)
 	const image = kind === 'savedImageEdits' ? stored.savedImageEdits[id] : undefined
 	if (image) return el.getAttribute('src') === image.newSrc && (el.getAttribute('alt') ?? '') === image.newAlt
+	const attributes = kind === 'savedAttributeEdits' ? stored.savedAttributeEdits[id] : undefined
+	if (attributes) {
+		const edited = Object.entries(attributes.newAttributes).filter(([name, { value }]) => value !== attributes.originalAttributes[name]?.value)
+		return edited.length > 0 && edited.every(([name, { value }]) => el.getAttribute(name) === value)
+	}
 	const bg = kind === 'savedBgImageEdits' ? stored.savedBgImageEdits[id] : undefined
 	if (bg) {
 		const pairs = [
