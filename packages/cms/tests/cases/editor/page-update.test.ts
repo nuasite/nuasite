@@ -537,7 +537,9 @@ describe('the dev server patches the page in edit mode', () => {
 	})
 
 	test('typing on in a list with different items while its save runs sends tags the server knows, with an update, without one and after a reload', async () => {
-		const [own, plain, copy] = ['<li id="spade" class="first">', '<li class="last">', '<li class="first">'].map(encodeURIComponent) as [string, string, string]
+		const own = encodeURIComponent('<li id="spade" class="first">')
+		const plain = encodeURIComponent('<li class="last">')
+		const copy = encodeURIComponent('<li class="first">')
 		const marked = (marks: string[], items: string[]) => {
 			const rendered = withList(items, 'A')
 			for (const mark of marks) rendered.html = rendered.html.replace('<li>', `<li data-cms-list-item="${mark}">`)
