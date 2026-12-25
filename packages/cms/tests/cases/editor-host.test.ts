@@ -11,6 +11,7 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import * as sourceFinder from '../../src/source-finder/index.ts'
 import type { ComponentInstance, ManifestEntry, PageSeoData } from '../../src/types'
+import { generateSourceHash } from '../../src/utils'
 import { createMemoryFileSystem, type MemoryFileSystem } from '../utils/memory-fs'
 
 const PAGE = `---
@@ -875,7 +876,10 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		const next = fetchJson<PageManifest>(host, '/index.json')
 		expect(await settlesWithinASecond(next)).toBe(true)
 		const { body } = await next
-		expect(entryWithText(body, 'Card title').sourcePath).toBe('/project/src/components/Card.astro')
+		expect(entryWithText(body, 'Card title')).toMatchObject({
+			sourcePath: '/project/src/components/Card.astro',
+			sourceFileHash: generateSourceHash(CARD),
+		})
 	})
 
 	test('a resolution of an older render that ends late leaves the manifest of the newer render', async () => {

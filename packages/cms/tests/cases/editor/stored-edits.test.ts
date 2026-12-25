@@ -1,0 +1,497 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { handleColorChange, handlePageChange, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { canUndo, clearHistory } from '../../../src/editor/history'
+import { notePageShown } from '../../../src/editor/shown-page'
+import * as signals from '../../../src/editor/signals'
+import { loadColorEditsFromStorage, loadEditsFromStorage, loadImageEditsFromStorage, saveAttributeEditsToStorage } from '../../../src/editor/storage'
+import { STRINGS } from '../../../src/editor/strings'
+import type { ChangePayload, CmsConfig, ManifestEntry } from '../../../src/editor/types'
+
+const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
+
+interface Page {
+	path?: string
+	html: string
+	/** What the manifest says of each element besides its ID. */
+	entries: Record<string, Partial<ManifestEntry>>
+}
+
+const realFetch = globalThis.fetch
+const realLocation = Object.getOwnPropertyDescriptor(window, 'location')
+let page: Page
+let isManifestDown = false
+let isSaveRefused = false
+let beforeManifest: () => Promise<void> | void = () => {}
+let beforeAnswer: () => Promise<void> | void = () => {}
+let sent: ChangePayload[] = []
+
+/** Put a page in the document, as a full load or a client router does. */
+function show(next: Page): void {
+	page = next
+	const pathname = next.path ?? '/'
+	Object.defineProperty(window, 'location', { value: { pathname, href: `http://localhost${pathname}` }, configurable: true, writable: true })
+	document.body.innerHTML = next.html
+}
+
+/** Load the page anew: only the session storage is left of what was there. */
+function reload(next: Page): void {
+	stopEditMode()
+	signals.resetAllState()
+	clearHistory()
+	show(next)
+}
+
+async function open(next: Page): Promise<void> {
+	reload(next)
+	await startEditMode(config)
+}
+
+function el(id: string): HTMLElement {
+	const found = document.querySelector(`[data-cms-id="${id}"]`)
+	if (!(found instanceof HTMLElement)) throw new Error(`No element ${id}`)
+	return found
+}
+
+function type(id: string, html: string): void {
+	signals.setCurrentEditingId(id)
+	el(id).innerHTML = html
+	el(id).dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+const messages = () => signals.toasts.value.map(toast => toast.message)
+const paragraphs = (...texts: string[]): Page => ({
+	html: texts.map((text, i) => `<p data-cms-id="cms-${i}">${text}</p>`).join(''),
+	entries: Object.fromEntries(texts.map((text, i) => [`cms-${i}`, { text }])),
+})
+
+beforeEach(() => {
+	sessionStorage.clear()
+	isManifestDown = false
+	isSaveRefused = false
+	beforeManifest = () => {}
+	beforeAnswer = () => {}
+	sent = []
+	const respond = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		const url = input instanceof Request ? input.url : input.toString()
+		if (url.includes('/update')) {
+			const { changes }: { changes: ChangePayload[] } = JSON.parse(String(init?.body))
+			sent.push(...changes)
+			await beforeAnswer()
+			const errors = changes.map(({ cmsId }) => ({ cmsId, error: 'Refused' }))
+			return Response.json(isSaveRefused ? { updated: 0, errors } : { updated: changes.length })
+		}
+		const shown = page
+		await beforeManifest()
+		if (isManifestDown || !url.includes('.json')) return new Response('Down', { status: 503 })
+		const file = `src/pages${shown.path ?? '/index'}.astro`
+		const entries = Object.entries(shown.entries).map(([id, entry]) => [id, { id, tag: 'p', text: '', sourcePath: file, sourceLine: 1, ...entry }])
+		return Response.json({ entries: Object.fromEntries(entries), components: {}, componentDefinitions: {} })
+	}
+	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
+})
+
+afterEach(() => {
+	stopEditMode()
+	signals.resetAllState()
+	clearHistory()
+	globalThis.fetch = realFetch
+	if (realLocation) Object.defineProperty(window, 'location', realLocation)
+	sessionStorage.clear()
+	document.body.innerHTML = ''
+})
+
+describe('an unsaved edit after the page was loaded again', () => {
+	test('comes back where the element is as it was', async () => {
+		await open(paragraphs('Welcome', 'More'))
+		type('cms-0', 'Edited')
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-0').textContent).toBe('Edited')
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Welcome', newText: 'Edited' })
+		expect(messages()).toEqual([])
+	})
+
+	test('is dropped, with a message, where the element is another, gone or from another file', async () => {
+		const changed: Page[] = [
+			paragraphs('About us', 'More'),
+			paragraphs('More'),
+			{ ...paragraphs('Welcome', 'More'), html: paragraphs('<strong>Welcome</strong>', 'More').html },
+			{ html: '<h1 data-cms-id="cms-0">Welcome</h1>', entries: { 'cms-0': { tag: 'h1', text: 'Welcome' } } },
+			{ ...paragraphs('Welcome', 'More'), entries: { 'cms-0': { text: 'Welcome', sourcePath: 'src/components/Hero.astro' } } },
+		]
+		for (const next of changed) {
+			await open(paragraphs('Welcome', 'More'))
+			type('cms-0', 'Edited')
+			await open(next)
+			expect(document.body.textContent).not.toContain('Edited')
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+			expect(loadEditsFromStorage()).toEqual({})
+		}
+	})
+
+	test('is not put on another element with the same text', async () => {
+		await open(paragraphs('Read more', 'Read more'))
+		type('cms-1', 'Edited')
+		await open(paragraphs('Read more', 'Read more', 'Read more'))
+		expect(document.body.textContent).not.toContain('Edited')
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('outlives a start of edit mode that did not finish', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		const kept = () => expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Welcome', newText: 'Edited' })
+
+		reload(paragraphs('Welcome'))
+		await Promise.all([startEditMode(config), startEditMode(config)])
+		kept()
+
+		reload(paragraphs('Welcome'))
+		const stopped = startEditMode(config)
+		stopEditMode()
+		expect(el('cms-0').textContent).toBe('Welcome')
+		await Promise.all([stopped, startEditMode(config)])
+		kept()
+
+		reload(paragraphs('Welcome'))
+		isManifestDown = true
+		await startEditMode(config)
+		isManifestDown = false
+		await startEditMode(config)
+		kept()
+		expect(messages()).toEqual([])
+	})
+
+	test('is dropped when only an attribute inside its element was changed', async () => {
+		const opening = (time: string, added = '') => `Open from <time datetime="${time}"${added}>nine</time>`
+		await open(paragraphs(opening('09:00')))
+		type('cms-0', `${opening('09:00')} on`)
+		await open(paragraphs(opening('09:00', ' data-astro-source-loc="4:1"')))
+		expect(el('cms-0').textContent).toBe('Open from nine on')
+		await open(paragraphs(opening('21:00')))
+		expect(el('cms-0').innerHTML).toBe(opening('21:00'))
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('comes back when an earlier text was refused, or saved with formatting', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Refused')
+		isSaveRefused = true
+		await saveAllChanges(config)
+		type('cms-0', 'Corrected')
+		await open(paragraphs('Welcome'))
+		expect(el('cms-0').textContent).toBe('Corrected')
+
+		isSaveRefused = false
+		type('cms-0', 'Very <strong>welcome</strong>')
+		await saveAllChanges(config)
+		type('cms-0', 'Very <strong>welcome</strong> here')
+		await open(paragraphs('Very <strong>welcome</strong>'))
+		expect(el('cms-0').textContent).toBe('Very welcome here')
+		expect(messages()).toEqual([])
+	})
+
+	test('is forgotten without a message when the save reloads the page before its answer', async () => {
+		const image = (src: string): Page => ({
+			html: `<img data-cms-id="cms-0" data-cms-img="true" src="${src}" alt=""><p data-cms-id="cms-1">${src === '/a.jpg' ? 'Welcome' : 'Edited'}</p>`,
+			entries: { 'cms-0': { tag: 'img', imageMetadata: { src, alt: '' } }, 'cms-1': { text: 'Welcome' } },
+		})
+		await open(image('/a.jpg'))
+		type('cms-1', 'Edited')
+		const place = { key: 'IMG||/a.jpg||', nth: 0, count: 1 }
+		sessionStorage.setItem(
+			'cms-pending-image-edits:/',
+			JSON.stringify({ 'cms-0': { originalSrc: '/a.jpg', newSrc: '/new.jpg', originalAlt: '', newAlt: '', originalSrcSet: '', place } }),
+		)
+		await open(image('/new.jpg'))
+		expect(signals.totalDirtyCount.value).toBe(0)
+		expect({ ...loadEditsFromStorage(), ...loadImageEditsFromStorage() }).toEqual({})
+		expect(messages()).toEqual([])
+	})
+
+	test('is not taken for saved when another element with its content got the ID', async () => {
+		await open(paragraphs('Welcome'))
+		type('cms-0', 'Edited')
+		await open(paragraphs('Edited', 'Welcome'))
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('comes back in a paragraph and in the link inside it', async () => {
+		const nested: Page = {
+			html: '<p data-cms-id="cms-0">See <a data-cms-id="cms-1">this</a> now</p>',
+			entries: { 'cms-0': { text: 'See {{cms:cms-1}} now' }, 'cms-1': { tag: 'a', text: 'this' } },
+		}
+		await open(nested)
+		type('cms-1', 'that')
+		await open(nested)
+		type('cms-0', 'Look at <a data-cms-id="cms-1">that</a> now')
+		for (let i = 0; i < 2; i++) {
+			await open(nested)
+			expect(el('cms-0').textContent).toBe('Look at that now')
+			expect(signals.getPendingChange('cms-0')?.originalText).toBe('See {{cms:cms-1}} now')
+			expect(signals.getPendingChange('cms-1')).toMatchObject({ isDirty: true, originalText: 'this', newText: 'that' })
+			expect(messages()).toEqual([])
+			type('cms-1', 'that')
+		}
+	})
+
+	test('of one kind is dropped without the others of the element', async () => {
+		const colored = (color: string): Page => ({
+			html: `<p data-cms-id="cms-0" class="${color}">Welcome</p>`,
+			entries: { 'cms-0': { text: 'Welcome', colorClasses: { text: { value: color, sourcePath: 'src/pages/index.astro', sourceLine: 1 } } } },
+		})
+		await open(colored('text-red-500'))
+		type('cms-0', 'Edited')
+		handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+		expect(Object.keys(loadColorEditsFromStorage())).toEqual(['cms-0'])
+		await open(colored('text-green-500'))
+		expect(el('cms-0').textContent).toBe('Edited')
+		expect(el('cms-0').className).toBe('text-green-500')
+		expect(loadColorEditsFromStorage()).toEqual({})
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+})
+
+describe('where a save writes', () => {
+	const lines = (...texts: string[]): Page => {
+		const next = paragraphs(...texts)
+		texts.forEach((text, i) => Object.assign(next.entries[`cms-${i}`]!, { sourceLine: i + 1, sourceSnippet: `<p>${text}</p>` }))
+		return next
+	}
+	const places = () => sent.map(({ sourceLine, originalValue, newValue, origin }) => [sourceLine, originalValue, newValue, origin?.text])
+
+	test('an element another one got the ID of while edit mode was off is not edited', async () => {
+		await open(lines('Welcome', 'More'))
+		type('cms-0', 'Edited')
+		stopEditMode()
+		// The dev server patches the page in place.
+		page = lines('New', 'Welcome', 'More')
+		document.body.innerHTML = page.html
+		await startEditMode(config)
+		await saveAllChanges(config)
+		expect(sent).toEqual([])
+		expect(messages()).toEqual([STRINGS.editor.unsavedEditDropped])
+	})
+
+	test('stays with an edit around another element, or of any attribute, when edit mode is switched off and on', async () => {
+		await open({
+			html: '<p data-cms-id="cms-0">See <a data-cms-id="cms-1">this</a> now</p>',
+			entries: { 'cms-0': { text: 'See {{cms:cms-1}} now' }, 'cms-1': { tag: 'a', text: 'this' } },
+		})
+		signals.setCurrentEditingId('cms-0')
+		el('cms-0').firstChild!.textContent = 'Look at '
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		type('cms-1', 'that')
+		for (let i = 0; i < 2; i++) {
+			stopEditMode()
+			await startEditMode(config)
+			const tracked = ['cms-0', 'cms-1'].map(id => signals.getPendingChange(id)).map(
+				change => [i, change?.isDirty, change?.originalText, change?.newText],
+			)
+			expect(tracked).toEqual([[i, true, 'See {{cms:cms-1}} now', 'Look at {{cms:cms-1}} now'], [i, true, 'this', 'that']])
+		}
+		expect(messages()).toEqual([])
+	})
+
+	test('of a class or an attribute is its line and file of the current render, after a reload and after edit mode was off', async () => {
+		const template = 'src/components/Card.astro'
+		const render = (line: number): Page => {
+			const at = (value: string) => ({ value, sourcePath: template, sourceLine: line, sourceSnippet: '<p>', sourceFileHash: `template ${line}` })
+			return {
+				html: '<p data-cms-id="cms-0" class="text-red-500" title="Old">Welcome</p>',
+				entries: {
+					'cms-0': { text: 'Welcome', sourceFileHash: 'texts', colorClasses: { text: at('text-red-500') }, attributes: { title: at('Old') } },
+				},
+			}
+		}
+		for (const again of ['reload', 'restart']) {
+			sent = []
+			await open(render(5))
+			handleColorChange(config, 'cms-0', 'text', 'text-red-500', 'text-blue-500')
+			const { title } = render(5).entries['cms-0']!.attributes!
+			el('cms-0').setAttribute('title', 'New')
+			signals.setPendingAttributeChange('cms-0', {
+				element: el('cms-0'),
+				cmsId: 'cms-0',
+				originalAttributes: { title: title! },
+				newAttributes: { title: { ...title!, value: 'New' } },
+				isDirty: true,
+			})
+			saveAttributeEditsToStorage(signals.pendingAttributeChanges.value)
+			if (again === 'reload') {
+				await open(render(7))
+			} else {
+				stopEditMode()
+				page = render(7)
+				await startEditMode(config)
+			}
+			await saveAllChanges(config)
+			expect(sent.map(change => [change.sourcePath, change.sourceLine, change.sourceFileHash])).toEqual([
+				[template, 7, 'template 7'],
+				[template, 7, 'template 7'],
+			])
+		}
+	})
+
+	test('an attribute the page does not show any more is forgotten', async () => {
+		await open(lines('Welcome'))
+		const change = (label: string) =>
+			signals.setPendingAttributeChange('cms-0', {
+				element: el('cms-0'),
+				cmsId: 'cms-0',
+				originalAttributes: { 'aria-label': { value: 'Old' } },
+				newAttributes: { 'aria-label': { value: label } },
+				isDirty: true,
+			})
+		el('cms-0').setAttribute('aria-label', 'New')
+		change('New')
+		stopEditMode()
+		await startEditMode(config)
+		expect(signals.getPendingAttributeChange('cms-0')).toBeDefined()
+		stopEditMode()
+		el('cms-0').setAttribute('aria-label', 'Old')
+		await startEditMode(config)
+		expect(signals.getPendingAttributeChange('cms-0')).toBeUndefined()
+	})
+
+	test('stays the rendered text when the source was changed before edit mode started again, or for the first time', async () => {
+		await open(lines('Welcome'))
+		type('cms-0', 'Edited')
+		stopEditMode()
+		page = { ...lines('Changed by someone'), html: page.html }
+		await startEditMode(config)
+		await saveAllChanges(config)
+		expect(places()).toEqual([[1, 'Welcome', 'Edited', 'Welcome']])
+
+		sent = []
+		await open({ ...lines('Welcome'), entries: lines('Changed by someone').entries })
+		type('cms-0', 'Edited')
+		await saveAllChanges(config)
+		expect(places()).toEqual([[1, 'Welcome', 'Edited', 'Welcome']])
+	})
+
+	test('comes from the render the edit began on, not from a manifest that came later', async () => {
+		await open(lines('Welcome', 'More'))
+		type('cms-1', 'Edited')
+		page = lines('New', 'Welcome', 'More')
+		await signals.loadManifest()
+		await saveAllChanges(config)
+		expect(places()).toEqual([[2, 'More', 'Edited', 'More']])
+	})
+
+	test('is not known where the manifest describes another element from the start', async () => {
+		const shown = lines('Welcome', 'More')
+		await open({ ...shown, entries: lines('New', 'Welcome', 'More').entries })
+		expect(el('cms-1').contentEditable).not.toBe('true')
+		expect(el('cms-1').hasAttribute('data-cms-locked')).toBe(true)
+	})
+
+	test('is the new line when the same text is saved twice without a page update', async () => {
+		await open(lines('Welcome', 'More'))
+		type('cms-1', 'Edited')
+		page = lines('Welcome', 'Edited')
+		page.entries['cms-1']!.sourceLine = 5
+		await saveAllChanges(config)
+		type('cms-1', 'Again')
+		await saveAllChanges(config)
+		expect(places()).toEqual([[2, 'More', 'Edited', 'More'], [5, 'Edited', 'Again', 'Edited']])
+	})
+
+	test('stays the old text when it was changed by someone else, and the refused edit stays', async () => {
+		await open(lines('Welcome'))
+		type('cms-0', 'Edited')
+		isSaveRefused = true
+		page = lines('Changed by someone')
+		await saveAllChanges(config)
+		await saveAllChanges(config)
+		expect(places()).toEqual([[1, 'Welcome', 'Edited', 'Welcome'], [1, 'Welcome', 'Edited', 'Welcome']])
+		expect(el('cms-0').textContent).toBe('Edited')
+		expect(loadEditsFromStorage()['cms-0']?.newText).toBe('Edited')
+	})
+})
+
+describe('an unsaved edit when a client router shows another page', () => {
+	const about: Page = { path: '/about', ...paragraphs('About us') }
+	const home = paragraphs('Welcome')
+	const settle = () => new Promise<void>(resolve => setTimeout(resolve, 5))
+
+	test('stays with its page, in edit mode and out of it', async () => {
+		for (const isEditing of [true, false]) {
+			await open(about)
+			type('cms-0', 'Edited')
+			if (!isEditing) stopEditMode()
+			show(home)
+			handlePageChange(config)
+			await settle()
+			expect(signals.isEditing.value).toBe(isEditing)
+			expect(signals.totalDirtyCount.value).toBe(0)
+			expect(canUndo.value).toBe(false)
+			expect(el('cms-0').textContent).toBe('Welcome')
+			await saveAllChanges(config)
+			expect(sent).toEqual([])
+			expect(loadEditsFromStorage()).toEqual({})
+
+			show(about)
+			handlePageChange(config)
+			if (!isEditing) await startEditMode(config)
+			await settle()
+			expect(el('cms-0').textContent).toBe('Edited')
+			expect(signals.manifest.value.entries['cms-0']!.sourcePath).toBe('src/pages/about.astro')
+			await saveAllChanges(config)
+			expect(sent.map(({ sourcePath, newValue }) => [sourcePath, newValue])).toEqual([['src/pages/about.astro', 'Edited']])
+			sent = []
+		}
+	})
+
+	test('stays with its page while Back has changed the location and the old page is still there', async () => {
+		await open(home)
+		type('cms-0', 'Hello')
+		await open(about)
+		notePageShown()
+		Object.defineProperty(window, 'location', { value: { pathname: '/', href: 'http://localhost/' }, configurable: true, writable: true })
+		type('cms-0', 'Edited')
+		show(home)
+		handlePageChange(config)
+		await settle()
+		expect(el('cms-0').textContent).toBe('Hello')
+	})
+
+	test('a manifest of the page left is not set by any of its loads', async () => {
+		await open(about)
+		beforeManifest = settle
+		const late = signals.loadManifest()
+		beforeManifest = () => {}
+		show(home)
+		handlePageChange(config)
+		await late
+		await settle()
+		expect(signals.manifest.value.entries['cms-0']!.text).toBe('Welcome')
+	})
+
+	test('is not touched by a manifest or a save of the page left', async () => {
+		await open(about)
+		type('cms-0', 'Edited')
+		beforeAnswer = () => {
+			show(home)
+			handlePageChange(config)
+			return settle()
+		}
+		await saveAllChanges(config)
+		await settle()
+		type('cms-0', 'Hello')
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Welcome' })
+		expect(loadEditsFromStorage()['cms-0']?.newText).toBe('Hello')
+
+		// The old page's manifest arrives after the new one's.
+		reload(about)
+		beforeManifest = settle
+		const late = startEditMode(config)
+		beforeManifest = () => {}
+		show(home)
+		handlePageChange(config)
+		await late
+		await settle()
+		expect(signals.manifest.value.entries['cms-0']!.text).toBe('Welcome')
+		expect(el('cms-0').textContent).toBe('Hello')
+	})
+})

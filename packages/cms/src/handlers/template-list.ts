@@ -69,7 +69,7 @@ function isList(element: ElementSpan): boolean {
 /**
  * The plain list that opens on 1-based `line` of `content` and renders exactly `renderedItems`
  * (the inner HTML of each rendered item), or `null`. Comparing the items is what tells a list
- * the source spells out from one that only starts there.
+ * the source spells out from one that only starts there. Of two such lists on the line neither is it.
  */
 export function locateTemplateList(
 	content: string,
@@ -80,7 +80,8 @@ export function locateTemplateList(
 ): LocatedTemplateList | null {
 	const from = lineStart(content, line)
 	if (from < 0) return null
-	return listsRendering(content, from, lineEnd(content, from), tag, renderedItems, isInline)[0] ?? null
+	const [list, another] = listsRendering(content, from, lineEnd(content, from), tag, renderedItems, isInline)
+	return (!another && list) || null
 }
 
 /** Every plain list in the markup of `content` that renders exactly `renderedItems`, for a page that does not say where its elements come from. */
@@ -118,17 +119,24 @@ export function templateListText(itemHtml: string[]): string {
 /**
  * Write the list's items as the editor sent them. An item that says what the source already
  * says keeps its source text, wherever it moved, so a save changes only the lines it has to.
+ * `originalItems` are those the edit began on. What the source has besides them (an item or bold text
+ * someone added since) would be removed unseen, so then nothing is written.
  */
 export function applyListChange(
 	content: string,
 	change: { sourceSnippet: string; sourceLine: number },
 	items: string[],
+	originalItems: string[],
 	isInline: IsInlineFormatting,
 ): { success: true; content: string } | { success: false; error: string } {
 	const source = change.sourceSnippet
 	const list = source ? parseTemplateList(source) : null
 	const at = list ? locateSnippet(content, source, change.sourceLine) : -1
-	if (!list || at < 0) return { success: false, error: 'The list is no longer in the file as the page showed it. Reload the page and edit it again' }
+	// The editor leaves out a line break at the end of an item: it cannot tell it from its own.
+	const shownItems = (inner: string[]) => templateListKey(inner.map(item => item.replace(/(?:\s*<br\s*\/?>)+\s*$/i, '')))
+	if (!list || at < 0 || shownItems(list.items.map(item => item.inner)) !== shownItems(originalItems)) {
+		return { success: false, error: 'The list is no longer in the file as the page showed it. Reload the page and edit it again' }
+	}
 
 	const wanted = items.map(item => item.trim()).filter(item => collapse(parse(item).text).trim())
 	if (wanted.length === 0) return { success: false, error: 'A list needs at least one item with text' }

@@ -27,10 +27,11 @@ import {
 	makeElementNonEditable,
 	stopEditorClick,
 } from './dom.ts'
+import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
-import { getListItems, getListText, insertLines, listTextOfHtml, setupListEditing } from './list-editing.ts'
+import { getListItems, getListText, insertLines, listItemsOfHtml, listTextOfHtml, setupListEditing } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -40,6 +41,7 @@ import {
 	rebaseAttributes,
 	renameNestedIds,
 	type RenderedState,
+	showsTheSame,
 	textOfHtml,
 	type TextSelection,
 	watchPageUpdates,
@@ -47,14 +49,11 @@ import {
 	writeTextSelection,
 } from './page-update.ts'
 import { postToParent } from './post-message.ts'
+import { seoChangePayload } from './seo-fields.ts'
+import { currentVisit, notePageShown, shownPageUrl } from './shown-page.ts'
 import * as signals from './signals.ts'
 import {
 	clearAllEditsFromStorage,
-	loadAttributeEditsFromStorage,
-	loadBgImageEditsFromStorage,
-	loadColorEditsFromStorage,
-	loadEditsFromStorage,
-	loadImageEditsFromStorage,
 	loadPendingEntryNavigation,
 	removeStoredEdits,
 	saveAttributeEditsToStorage,
@@ -63,7 +62,9 @@ import {
 	saveEditingState,
 	saveEditsToStorage,
 	saveImageEditsToStorage,
+	setEditPlaces,
 } from './storage.ts'
+import { dropChangedEdits, placesOf, takeStoredEdits } from './stored-edits.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
@@ -194,6 +195,7 @@ async function locateLockedEntry(id: string, session: EditSession): Promise<void
 	}
 	// The session goes on with it: the next page update starts from what the session knows.
 	session.manifest = signals.manifest.value
+	takeOrigins(session.page, session.manifest, movedOrigins(origin => origin))
 	if (session.signal.aborted || !session.manifest.entries[id]?.sourcePath) return
 
 	// Looked up again: an HMR update may have replaced the element while the search ran.
@@ -291,54 +293,68 @@ export async function startEditMode(
 	stopWatchingPage = null
 	editSession = null
 
-	const savedEdits = loadEditsFromStorage()
-	const savedImageEdits = loadImageEditsFromStorage()
-	const savedColorEdits = loadColorEditsFromStorage()
-	const savedAttributeEdits = loadAttributeEditsFromStorage()
+	undoEarlyPaint()
+	forgetReplacedChanges()
+	const rendered = listPageElements(renderedState)
+	const taken = takeStoredEdits(rendered)
+	const { stored } = taken
 
 	// Paint saved edits before awaiting the manifest so slow fetches don't show stale text.
 	// The captured pre-paint state is read by the wiring loop later as the pendingChange origin —
 	// without it the source writer would search the source file for the already-edited text.
-	const preEagerPaintDomState = new Map<string, { html: string; text: string }>()
-	for (const [cmsId, edit] of Object.entries(savedEdits)) {
+	const preEagerPaintDomState = contentUnderEdits(
+		rendered,
+		new Set(Object.keys(stored.savedEdits)),
+		(el, id) => signals.getPendingChange(id)?.element === el,
+	)
+	for (const [cmsId, edit] of Object.entries(stored.savedEdits)) {
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`) as HTMLElement | null
 		if (!el) continue
 		// An entry field the host edits is not painted; the wiring loop drops its edit.
-		if (entryHandoverFor(el)) continue
-		preEagerPaintDomState.set(cmsId, {
-			html: el.innerHTML,
-			text: getEditableTextFromElement(el),
-		})
-		if (el.innerHTML !== edit.currentHTML) {
+		if (entryHandoverFor(el)) {
+			preEagerPaintDomState.delete(cmsId)
+			continue
+		}
+		// The edits of elements in it are painted by themselves: its own copy may hold an older state of them.
+		if (ownContent(el.innerHTML) !== ownContent(edit.currentHTML)) {
+			earlyPaint.push({ el, html: el.innerHTML, shown: textOfHtml(edit.currentHTML) })
 			el.innerHTML = edit.currentHTML
 		}
 	}
 
 	try {
 		const manifest = await fetchManifest()
+		// Edit mode was stopped or started again while the manifest loaded, maybe on another page.
+		if (editModeSignal.aborted) return
 		signals.setManifest(manifest)
 		const entryCount = getManifestEntryCount(manifest)
 		logDebug(config.debug, 'Loaded manifest with', entryCount, 'entries')
 		fieldBaseHashesLoading = loadFieldBaseHashes(config.apiBase, manifest)
 	} catch (err) {
 		console.error('[CMS] Failed to load manifest:', err)
+		// Nothing tracks the edits: left painted, they would be taken for the page's own content by the next start.
+		if (!editModeSignal.aborted) undoEarlyPaint()
 		return
 	}
-	// Edit mode was stopped or started again while the manifest loaded.
-	if (editModeSignal.aborted) return
+	dropChangedEdits(taken, signals.manifest.value)
+	for (const cmsId of taken.gone.savedEdits) {
+		const painted = preEagerPaintDomState.get(cmsId)
+		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`)
+		if (painted && el) el.innerHTML = painted.html
+	}
+	earlyPaint = []
+	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info')
 	wirePage({
 		config,
 		manifest: signals.manifest.value,
 		signal: editModeSignal,
 		onStateChange,
-		savedEdits,
-		savedImageEdits,
-		savedColorEdits,
-		savedAttributeEdits,
-		savedBgImageEdits: loadBgImageEditsFromStorage(),
+		...stored,
 		preEagerPaintDomState,
 		handedOver: new Set<string>(),
-		page: [],
+		page: rendered,
+		// An edit still tracked from before edit mode was off began on what the page was then.
+		origins: movedOrigins(id => isTracked(id) ? id : undefined),
 		wired: new Map(),
 		guessed: new Set(),
 		isManifestOld: false,
@@ -361,19 +377,157 @@ export async function startEditMode(
 	}
 }
 
+/** The stored edits painted by a start of edit mode that still waits for its manifest, each with what the page had there. */
+let earlyPaint: Array<{ el: HTMLElement; html: string; shown: string }> = []
+
+/** Give the page back what it rendered, when that start is stopped, replaced by another or fails. The edits stay stored. */
+function undoEarlyPaint(): void {
+	// In reverse: an element inside another one was painted after it. One a page update rewrote meanwhile is left alone.
+	for (const { el, html, shown } of earlyPaint.reverse()) {
+		if (textOfHtml(el.innerHTML) === shown) el.innerHTML = html
+	}
+	earlyPaint = []
+}
+
+/**
+ * Stop tracking what the page does not show any more. Edits stay tracked when edit mode is off, but nothing
+ * watches the page then: after an update their IDs may name other elements. The stored copy of such an edit
+ * is judged by its place like after a reload.
+ */
+function forgetReplacedChanges(): void {
+	const forget = <C extends { element: HTMLElement }>(changes: ReadonlyMap<string, C>, isShown: (change: C) => boolean): Map<string, C> =>
+		new Map([...changes].filter(([id, change]) => {
+			const { element } = change
+			return element.isConnected && element.getAttribute(CSS.ID_ATTRIBUTE) === id && isShown(change)
+		}))
+	const hasClasses = (el: HTMLElement, classes: Array<string | undefined>) =>
+		classes.every(name => !name || name.split(/\s+/).every(c => el.classList.contains(c)))
+	const values = (attributes: Record<string, Attribute>) => Object.values(attributes).map(({ value }) => value)
+	const hasAttribute = (el: HTMLElement, name: string, value: string | undefined) => {
+		const shown = el.getAttribute(name)
+		// The editor sets a boolean attribute without a value, and removes one that is off or empty.
+		return shown === null ? !value || value === 'false' : shown === value || (shown === '' && value === 'true')
+	}
+	signals.batch(() => {
+		signals.pendingChanges.value = forget(
+			signals.pendingChanges.value,
+			({ element, currentHTML }) => ownContent(element.innerHTML) === ownContent(currentHTML),
+		)
+		signals.pendingImageChanges.value = forget(
+			signals.pendingImageChanges.value,
+			({ element, newSrc, newAlt }) => element.getAttribute('src') === newSrc && (element.getAttribute('alt') ?? '') === newAlt,
+		)
+		signals.pendingColorChanges.value = forget(
+			signals.pendingColorChanges.value,
+			({ element, newClasses }) => hasClasses(element, values(newClasses)),
+		)
+		signals.pendingBgImageChanges.value = forget(
+			signals.pendingBgImageChanges.value,
+			({ element, ...change }) => hasClasses(element, [change.newBgImageClass, change.newBgSize, change.newBgPosition, change.newBgRepeat]),
+		)
+		signals.pendingAttributeChanges.value = forget(
+			signals.pendingAttributeChanges.value,
+			({ element, originalAttributes, newAttributes }) =>
+				Object.entries(newAttributes).every(([name, { value }]) => value === originalAttributes[name]?.value || hasAttribute(element, name, value)),
+		)
+	})
+}
+
+/** The HTML of an element without what is not its own: the content of the CMS elements in it, which have edits of their own, and what the editor set. */
+function ownContent(html: string): string {
+	const template = document.createElement('template')
+	template.innerHTML = html
+	for (const inner of template.content.querySelectorAll(`[${CSS.ID_ATTRIBUTE}]`)) {
+		const mark = document.createElement('i')
+		mark.setAttribute(CSS.ID_ATTRIBUTE, inner.getAttribute(CSS.ID_ATTRIBUTE) ?? '')
+		inner.replaceWith(mark)
+	}
+	for (const editable of template.content.querySelectorAll('[contenteditable]')) editable.removeAttribute('contenteditable')
+	return template.innerHTML
+}
+
+/** Whether some unsaved edit of the element is tracked. */
+function isTracked(id: string): boolean {
+	return Object.values(signals.changeRegistry).some(({ mapSignal }) => mapSignal.value.has(id))
+}
+
+/**
+ * What the server rendered in the elements whose content an edit is about to be painted over: the edited
+ * ones, and those around them, whose own edits start from the page without the inner one. An element
+ * still set up may show an edit already, so what it was tracked with counts.
+ */
+function contentUnderEdits(
+	page: readonly PageElement[],
+	edited: ReadonlySet<string>,
+	isSetUp: (el: HTMLElement, id: string) => boolean,
+): EditSession['preEagerPaintDomState'] {
+	const inner = page.filter(({ id }) => edited.has(id)).map(({ el }) => el)
+	return new Map(
+		page.filter(({ el }) => inner.some(other => el.contains(other))).map(({ id, el }) => {
+			const tracked = isSetUp(el, id) ? signals.getPendingChange(id) : undefined
+			return [id, tracked ? { html: tracked.originalHTML, text: tracked.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }]
+		}),
+	)
+}
+
+/**
+ * A client router put another page in the document. The edits of the old one stay stored under its own
+ * path: here their IDs name other elements. Edit mode, when on, starts over on the new page.
+ */
+export function handlePageChange(config: CmsConfig, onStateChange?: () => void): void {
+	const wasEditing = signals.isEditing.value
+	if (wasEditing) stopEditMode(onStateChange)
+	notePageShown()
+	signals.batch(() => {
+		for (const { mapSignal } of Object.values(signals.changeRegistry)) mapSignal.value = new Map()
+		signals.setCurrentEditingId(null)
+	})
+	setEditPlaces(new Map())
+	clearOrigins()
+	clearHistory()
+	if (wasEditing) void startEditMode(config, onStateChange)
+	else signals.loadManifest().catch(() => {})
+}
+
 /** Make every CMS element on the page editable for the session, and remember which ones the page had. */
 function wirePage(session: EditSession): void {
 	editSession = session
+	takeOrigins(session.page, session.manifest, session.origins)
 	getAllCmsElements().forEach(el => {
 		wireElement(el, session)
 		const id = el.getAttribute(CSS.ID_ATTRIBUTE)
 		if (id) session.wired.set(el, id)
 	})
-	session.page = listPageElements(renderedState)
+	placeTrackedEdits()
+	setEditPlaces(placesOf(session.page))
 	if (session.handedOver.size > 0) {
 		removeStoredEdits(session.handedOver)
 		forgetHistory(session.handedOver)
 	}
+}
+
+/**
+ * Edits of classes and attributes say themselves where they are written. One that was stored, or tracked while
+ * edit mode was off, gets the lines its element has now. Where someone else changed the same value it keeps the
+ * old ones, and the server refuses it.
+ */
+function placeTrackedEdits(): void {
+	signals.batch(() => {
+		for (const [id, change] of signals.pendingColorChanges.value) {
+			const fresh = change.isDirty && originOf(id)?.entry.colorClasses
+			const placed = fresh && rebaseAttributes(change.originalClasses, change.newClasses, fresh)
+			if (placed && placed.isDirty && !placed.overwrites) {
+				signals.setPendingColorChange(id, { ...change, originalClasses: placed.original, newClasses: placed.edited })
+			}
+		}
+		for (const [id, change] of signals.pendingAttributeChanges.value) {
+			const fresh = change.isDirty && originOf(id)?.entry.attributes
+			const placed = fresh && rebaseAttributes(change.originalAttributes, change.newAttributes, fresh)
+			if (placed && placed.isDirty && !placed.overwrites) {
+				signals.setPendingAttributeChange(id, { ...change, originalAttributes: placed.original, newAttributes: placed.edited })
+			}
+		}
+	})
 }
 
 /** What the server rendered in an element, where an unsaved edit is painted over it. */
@@ -532,7 +686,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
 			if (!intact && !change.hasStyledContent && base.text === newText) continue
-			if (!intact && textOfHtml(base.html) !== textOfHtml(change.originalHTML)) noteOther(id)
+			if (!intact && !showsTheSame(base.html, change.originalHTML)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {
 				originalText: base.text,
@@ -547,6 +701,9 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			return element.el
 		}
 		const painted = texts.filter(([id]) => savedEdits[id])
+		for (const [id, content] of contentUnderEdits(after, new Set(Object.keys(savedEdits)), isIntact)) {
+			if (!rendered.has(id)) rendered.set(id, content)
+		}
 		for (const [id, element] of painted) {
 			const el = refresh(element)
 			if (el.innerHTML !== savedEdits[id]!.currentHTML) el.innerHTML = savedEdits[id]!.currentHTML
@@ -627,7 +784,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			savedAttributeEdits,
 			preEagerPaintDomState: rendered,
 			handedOver: new Set(),
-			page: [],
+			page: after,
+			origins: movedOrigins(id => matched.get(id)?.id),
 			wired: new Map(),
 			guessed: freshManifest ? new Set() : new Set([...session.guessed, ...guessed].flatMap(id => matched.get(id)?.id ?? [])),
 			isManifestOld: !freshManifest,
@@ -839,12 +997,21 @@ interface EditSession {
 	handedOver: Set<string>
 	/** The page's CMS elements as the server rendered them, to find them again after a page update. */
 	page: PageElement[]
+	/** What the elements were edited from before this session set them up, by their IDs in it. */
+	origins: EditOrigins
 	/** The elements set up for the session, with the ID each had. */
 	wired: Map<HTMLElement, string>
 	/** Elements found again after an update only by their place, until the new manifest says whether they are the same. */
 	guessed: Set<string>
 	/** Whether the page was updated and the manifest of that render has not loaded. */
 	isManifestOld: boolean
+}
+
+/** Leave an element that cannot be saved uneditable; a click tells why, and looks for its source. */
+function lockElement(el: HTMLElement, session: EditSession): void {
+	makeElementNonEditable(el)
+	el.setAttribute(CSS.LOCKED_ATTRIBUTE, 'true')
+	el.addEventListener('click', event => handleLockedClick(event, session), { signal: session.signal, capture: true })
 }
 
 /** Make one CMS element editable the way its manifest entry allows, for the session. */
@@ -913,6 +1080,12 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		return
 	}
 
+	// The manifest describes another element under this ID, so where an edit of this one belongs is not known.
+	if (!originOf(cmsId)) {
+		lockElement(el, session)
+		return
+	}
+
 	// Check if this is an image element
 	// Image elements open the media library for replacement
 	if (el.hasAttribute(IMAGE_ATTRIBUTE)) {
@@ -935,9 +1108,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	// element so it can't be typed into and the user gets told why on click.
 	if (!manifestEntry?.sourcePath) {
 		logDebug(config.debug, 'Skipping element without source path:', cmsId)
-		makeElementNonEditable(el)
-		el.setAttribute(CSS.LOCKED_ATTRIBUTE, 'true')
-		el.addEventListener('click', event => handleLockedClick(event, session), { signal: editModeSignal, capture: true })
+		lockElement(el, session)
 		return
 	}
 
@@ -1030,16 +1201,9 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 
 		const childCmsElements = getChildCmsElements(el)
-		let savedEdit: SavedEdits[string] | undefined = savedEdits[cmsId]
-		if (isList && savedEdit && savedEdit.originalText !== originalText) {
-			// The source has other items by now: restoring the edit would remove those it does not know.
-			savedEdit = undefined
-			el.innerHTML = originalHTML
-			removeStoredEdits(new Set([cmsId]))
-			signals.showToast(STRINGS.editor.unsavedListDropped, 'info')
-		}
+		const savedEdit = savedEdits[cmsId]
 
-		let currentHTML = originalHTML
+		let currentHTML = el.innerHTML
 		let newText = originalText
 		let isDirty = false
 
@@ -1049,7 +1213,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			newText = savedEdit.newText
 			isDirty = true
 			// Painted already as a rule; painting again would replace the elements nested in it.
-			if (el.innerHTML !== currentHTML) el.innerHTML = currentHTML
+			if (ownContent(el.innerHTML) !== ownContent(currentHTML)) el.innerHTML = currentHTML
 		}
 
 		// Check for styled content after restoring HTML
@@ -1232,6 +1396,7 @@ export function stopEditMode(onStateChange?: () => void): void {
 	document.removeEventListener('selectionchange', trackCaret)
 	editSession = null
 	caret = null
+	undoEarlyPaint()
 	cleanupHighlightSystem()
 	onStateChange?.()
 
@@ -1434,34 +1599,6 @@ export function discardAllChanges(onStateChange?: () => void): void {
 	stopEditMode(onStateChange)
 }
 
-function findSeoSourceById(
-	seoData: import('./types.ts').PageSeoData | undefined,
-	id: string,
-): { sourcePath: string; sourceLine: number; sourceSnippet: string; content: string } | null {
-	if (!seoData) return null
-
-	const fields = [
-		seoData.title,
-		seoData.description,
-		seoData.keywords,
-		seoData.canonical,
-		...(seoData.openGraph ? Object.values(seoData.openGraph) : []),
-		...(seoData.twitterCard ? Object.values(seoData.twitterCard) : []),
-	]
-
-	for (const field of fields) {
-		if (field && (field as any).id === id) {
-			return {
-				sourcePath: field.sourcePath ?? '',
-				sourceLine: field.sourceLine ?? 0,
-				sourceSnippet: field.sourceSnippet ?? '',
-				content: (field as any).content ?? (field as any).href ?? '',
-			}
-		}
-	}
-	return null
-}
-
 /** Whether what was sent is still what the change holds, or the user went on editing while the save ran. */
 function isSameEdit(sent: unknown, now: unknown): boolean {
 	return JSON.stringify(sent) === JSON.stringify(now)
@@ -1496,13 +1633,17 @@ export async function saveAllChanges(
 		signals.isSaving.value = false
 	}
 	if (editSession?.isManifestOld) throw new Error(STRINGS.editor.manifestNotLoaded)
+	const session = editSession
 	const save = saveDirtyChanges(config, onStateChange)
 	const settled = save.then(() => {}, () => {})
 	runningSave = settled
 	void settled.then(() => {
 		if (runningSave !== settled) return
+		const isSent = sentEdits !== null
 		runningSave = null
 		sentEdits = null
+		// What was saved, and maybe the lines below it, is not what the origins say. Not every server updates the page at once.
+		if (isSent && session && editSession === session && !pageUpdate) loadUpdatedManifest(session)
 	})
 	return save
 }
@@ -1526,6 +1667,7 @@ async function saveDirtyChanges(
 	}
 
 	signals.isSaving.value = true
+	const visit = currentVisit()
 	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
 	sentEdits = new Map(sent.map(id => [id, {
 		id,
@@ -1537,35 +1679,35 @@ async function saveDirtyChanges(
 	}]))
 	try {
 		const manifest = signals.manifest.value
-		console.log('[CMS] Manifest entries keys:', Object.keys(manifest.entries).slice(0, 10))
+		const entryOf = (cmsId: string): ManifestEntry | undefined => originOf(cmsId)?.entry
+		/** `places` say where a class or an attribute is written; the hash has to be of the render its line is from. */
+		const originFor = (cmsId: string, ...places: Array<Attribute | undefined>): Pick<ChangePayload, 'origin' | 'sourceFileHash'> => {
+			const origin = originOf(cmsId)
+			const place = places.find(candidate => candidate?.sourceLine) ?? origin?.entry
+			return origin ? { origin: changeOrigin(origin), sourceFileHash: place?.sourceFileHash } : {}
+		}
 
 		// An element marked with a field address is written through it; everything else by its source snippet.
 		const fieldEdits: FieldEdit[] = []
 		const fallbackOf = (element: HTMLElement | undefined) => element?.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
 		for (const [cmsId, change] of dirtyChanges) {
-			const address = manifest.entries[cmsId]?.fieldAddress
+			const address = entryOf(cmsId)?.fieldAddress
 			if (!address) continue
-			const multiline = getMarkedFieldType(manifest, manifest.entries[cmsId]) === 'textarea'
+			const multiline = getMarkedFieldType(manifest, entryOf(cmsId)) === 'textarea'
 			fieldEdits.push({ cmsId, address, value: multiline ? fieldTextValue(change.newText) : change.newText, fallbackFrom: fallbackOf(change.element) })
 		}
 		for (const [cmsId, change] of dirtyImageChanges) {
-			const address = manifest.entries[cmsId]?.fieldAddress
+			const address = entryOf(cmsId)?.fieldAddress
 			if (address) fieldEdits.push({ cmsId, address, value: change.newSrc, fallbackFrom: fallbackOf(change.element) })
 		}
-		const bySnippet = <T>(list: Array<[string, T]>) => list.filter(([cmsId]) => !manifest.entries[cmsId]?.fieldAddress)
+		const bySnippet = <T>(list: Array<[string, T]>) => list.filter(([cmsId]) => !entryOf(cmsId)?.fieldAddress)
 
 		const changes: ChangePayload[] = bySnippet(dirtyChanges).map(([cmsId, change]) => {
-			const entry = manifest.entries[cmsId]
-
-			// Debug: log entry lookup
-			if (!entry) {
-				console.warn(`[CMS] No manifest entry found for ${cmsId}. Available keys:`, Object.keys(manifest.entries))
-			} else if (!entry.sourcePath) {
-				console.warn(`[CMS] Entry ${cmsId} has no sourcePath:`, JSON.stringify(entry, null, 2))
-			}
+			const entry = entryOf(cmsId)
 
 			const payload: ChangePayload = {
 				cmsId,
+				...originFor(cmsId),
 				newValue: change.newText,
 				originalValue: entry?.text ?? change.originalText,
 				sourcePath: entry?.sourcePath ?? '',
@@ -1575,6 +1717,7 @@ async function saveDirtyChanges(
 
 			if (entry?.isList) {
 				payload.listItems = getListItems(change.element)
+				payload.originalListItems = listItemsOfHtml(change.originalHTML)
 				return payload
 			}
 
@@ -1595,9 +1738,10 @@ async function saveDirtyChanges(
 
 		// Add image changes to the payload
 		bySnippet(dirtyImageChanges).forEach(([cmsId, change]) => {
-			const entry = manifest.entries[cmsId]
+			const entry = entryOf(cmsId)
 			changes.push({
 				cmsId,
+				...originFor(cmsId),
 				newValue: change.newSrc,
 				originalValue: change.originalSrc,
 				sourcePath: entry?.sourcePath ?? '',
@@ -1614,7 +1758,7 @@ async function saveDirtyChanges(
 		dirtyColorChanges.forEach(([cmsId, change]) => {
 			// For each color type that changed, add a separate change entry
 			const { originalClasses, newClasses } = change
-			const entry = manifest.entries[cmsId]
+			const entry = entryOf(cmsId)
 			const classTypes = ['bg', 'text', 'border', 'hoverBg', 'hoverText', 'fontWeight', 'fontStyle', 'textDecoration', 'fontSize'] as const
 
 			// Find the best source info from any color type that has it
@@ -1644,6 +1788,7 @@ async function saveDirtyChanges(
 					const bestSourceSnippet = newAttr.sourceSnippet ?? origAttr?.sourceSnippet ?? sharedSourceSnippet
 					changes.push({
 						cmsId,
+						...originFor(cmsId, newAttr, origAttr, ...classTypes.flatMap(name => [newClasses[name], originalClasses[name]])),
 						newValue: '',
 						originalValue: '',
 						sourcePath: bestSourcePath ?? entry?.sourcePath ?? '',
@@ -1664,7 +1809,7 @@ async function saveDirtyChanges(
 
 		// Add background image changes to the payload
 		dirtyBgImageChanges.forEach(([cmsId, change]) => {
-			const entry = manifest.entries[cmsId]
+			const entry = entryOf(cmsId)
 			const bgChanges: Array<{ oldClass: string; newClass: string; type: 'bgImage' | 'bgSize' | 'bgPosition' | 'bgRepeat' }> = []
 
 			if (change.newBgImageClass !== change.originalBgImageClass) {
@@ -1683,6 +1828,7 @@ async function saveDirtyChanges(
 			for (const bgChange of bgChanges) {
 				changes.push({
 					cmsId,
+					...originFor(cmsId),
 					newValue: '',
 					originalValue: '',
 					sourcePath: entry?.sourcePath ?? '',
@@ -1703,37 +1849,25 @@ async function saveDirtyChanges(
 		// Add attribute changes to the payload
 		dirtyAttributeChanges.forEach(([cmsId, change]) => {
 			const { originalAttributes, newAttributes } = change
-			const entry = manifest.entries[cmsId]
-			const attributeChanges = buildAttributeChangePayload(originalAttributes, newAttributes)
-
-			if (attributeChanges.length > 0) {
-				// Use source info from first changed attribute, or fall back to element-level
-				const firstChange = attributeChanges[0]!
+			const entry = entryOf(cmsId)
+			// One change each: the values of two attributes can come from two files.
+			for (const attributeChange of buildAttributeChangePayload(originalAttributes, newAttributes)) {
+				const { attributeName } = attributeChange
 				changes.push({
 					cmsId,
+					...originFor(cmsId, newAttributes[attributeName], originalAttributes[attributeName]),
 					newValue: '',
 					originalValue: '',
-					sourcePath: firstChange.sourcePath ?? entry?.sourcePath ?? '',
-					sourceLine: firstChange.sourceLine ?? entry?.sourceLine ?? 0,
-					sourceSnippet: firstChange.sourceSnippet ?? entry?.sourceSnippet ?? '',
-					attributeChanges,
+					sourcePath: attributeChange.sourcePath ?? entry?.sourcePath ?? '',
+					sourceLine: attributeChange.sourceLine ?? entry?.sourceLine ?? 0,
+					sourceSnippet: attributeChange.sourceSnippet ?? entry?.sourceSnippet ?? '',
+					attributeChanges: [attributeChange],
 				})
 			}
 		})
 
 		// Add SEO changes to the payload
-		dirtySeoChanges.forEach(([cmsId, change]) => {
-			const seoData = (manifest as any).seo as import('./types.ts').PageSeoData | undefined
-			const sourceInfo = findSeoSourceById(seoData, cmsId)
-			changes.push({
-				cmsId,
-				newValue: change.newValue,
-				originalValue: sourceInfo?.content ?? change.originalValue,
-				sourcePath: sourceInfo?.sourcePath ?? '',
-				sourceLine: sourceInfo?.sourceLine ?? 0,
-				sourceSnippet: sourceInfo?.sourceSnippet ?? '',
-			})
-		})
+		dirtySeoChanges.forEach(([, change]) => changes.push(seoChangePayload(change)))
 
 		if (fieldEdits.length > 0) await fieldBaseHashesLoading
 		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
@@ -1742,12 +1876,16 @@ async function saveDirtyChanges(
 				changes,
 				meta: {
 					source: 'inline-editor',
-					url: window.location.href,
+					url: shownPageUrl(),
 				},
 			})
 			: { updated: 0 }
 		const errors = [...(fieldResult.errors ?? []), ...(batchResult.errors ?? [])]
 		const result = { updated: fieldResult.updated + batchResult.updated, ...(errors.length > 0 ? { errors } : {}) }
+
+		// The page was left meanwhile: its IDs name elements of another one now. What was saved is still
+		// stored for the old page, and is recognized there as written.
+		if (visit !== currentVisit()) return { success: errors.length === 0, ...result }
 
 		// Mark what was sent as saved. An edit made while the save ran was not sent, so it stays dirty, and
 		// so does a change the server refused: the next page update would replace it otherwise. The answer names
@@ -1819,14 +1957,18 @@ async function saveDirtyChanges(
 			})
 
 			// Update all dirty SEO changes to mark as saved
-			dirtySeoChanges.forEach(([cmsId, change]) => {
-				signals.updatePendingSeoChange(cmsId, (c) => ({
-					...c,
-					originalValue: c.newValue,
-					isDirty: false,
-				}))
+			dirtySeoChanges.forEach(([cmsId]) => {
+				if (!refused.has(cmsId)) {
+					signals.updatePendingSeoChange(cmsId, (c) => ({
+						...c,
+						originalValue: c.newValue,
+						source: undefined,
+						isDirty: false,
+					}))
+				}
 			})
 		})
+		setEditPlaces(placesOf(listPageElements(renderedState)))
 
 		// A refused change is the only copy of what the user typed that still exists
 		// outside the DOM, so the recovery snapshot and the undo history outlive a
@@ -1853,7 +1995,7 @@ async function saveDirtyChanges(
 	} catch (err) {
 		console.error('[CMS] Save failed:', err)
 		// Save all edits to storage on failure so they can be recovered
-		saveUnsavedEditsToStorage()
+		if (visit === currentVisit()) saveUnsavedEditsToStorage()
 		throw err
 	} finally {
 		signals.isSaving.value = false
@@ -1942,8 +2084,7 @@ function setupMarkdownClickHandler(
 
 		// Refresh manifest to get the latest content
 		try {
-			const newManifest = await fetchManifest()
-			signals.setManifest(newManifest)
+			await signals.loadManifest()
 		} catch (err) {
 			console.error('[CMS] Failed to refresh manifest:', err)
 			// Continue with current manifest if refresh fails

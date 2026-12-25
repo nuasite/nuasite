@@ -358,7 +358,7 @@ describe('several changes to one line in one save', () => {
 		const result = await applyChanges(
 			line,
 			[
-				makeChange({ cmsId: 'b', styleChange: { oldClass: '', newClass: 'font-bold', type: 'text', sourceLine: 1 } }),
+				makeChange({ cmsId: 'b', styleChange: { oldClass: '', newClass: 'font-bold', type: 'text', sourceLine: 1, sourceSnippet: line } }),
 				makeChange({ cmsId: 'b', sourceSnippet: line, originalValue: 'B', newValue: 'Beta' }),
 			],
 			manifest,
@@ -387,7 +387,11 @@ describe('third review pass', () => {
 			content,
 			[
 				makeChange({ cmsId: 'one', sourceLine: 1, sourceSnippet: '<p class="a">Řádek</p>', originalValue: 'Řádek', newValue: 'Řádek\nnový' }),
-				makeChange({ cmsId: 'three', sourceLine: 3, styleChange: { oldClass: '', newClass: 'font-bold', type: 'text', sourceLine: 3 } }),
+				makeChange({
+					cmsId: 'three',
+					sourceLine: 3,
+					styleChange: { oldClass: '', newClass: 'font-bold', type: 'text', sourceLine: 3, sourceSnippet: '<p class="c">Třetí</p>' },
+				}),
 			],
 			{
 				entries: {

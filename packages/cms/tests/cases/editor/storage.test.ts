@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+	clearAllEditsFromStorage,
 	clearEditsFromStorage,
 	clearMarkdownDraft,
 	hasAnyMarkdownDraft,
 	loadEditsFromStorage,
+	loadImageEditsFromStorage,
 	loadMarkdownDraft,
+	pageKey,
 	saveEditsToStorage,
+	saveImageEditsToStorage,
 	saveMarkdownDraft,
 } from '../../../src/editor/storage'
 import type { PendingChange } from '../../../src/editor/types'
@@ -35,7 +39,7 @@ test('saveEditsToStorage saves dirty changes', () => {
 
 	saveEditsToStorage(pendingChanges)
 
-	const stored = sessionStorage.getItem('cms-pending-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-edits'))
 	expect(stored).not.toBeNull()
 
 	const parsed = JSON.parse(stored!)
@@ -61,7 +65,7 @@ test('saveEditsToStorage does not save clean changes', () => {
 
 	saveEditsToStorage(pendingChanges)
 
-	const stored = sessionStorage.getItem('cms-pending-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-edits'))
 	expect(stored).not.toBeNull()
 
 	const parsed = JSON.parse(stored!)
@@ -77,7 +81,7 @@ test('loadEditsFromStorage returns saved edits', () => {
 		},
 	}
 
-	sessionStorage.setItem('cms-pending-edits', JSON.stringify(edits))
+	sessionStorage.setItem(pageKey('cms-pending-edits'), JSON.stringify(edits))
 
 	const loaded = loadEditsFromStorage()
 	expect(loaded['test-id']).toBeDefined()
@@ -90,18 +94,18 @@ test('loadEditsFromStorage returns empty object when no data', () => {
 })
 
 test('loadEditsFromStorage handles invalid JSON gracefully', () => {
-	sessionStorage.setItem('cms-pending-edits', 'invalid json')
+	sessionStorage.setItem(pageKey('cms-pending-edits'), 'invalid json')
 
 	const loaded = loadEditsFromStorage()
 	expect(loaded).toEqual({})
 })
 
 test('clearEditsFromStorage removes stored data', () => {
-	sessionStorage.setItem('cms-pending-edits', JSON.stringify({ test: 'data' }))
+	sessionStorage.setItem(pageKey('cms-pending-edits'), JSON.stringify({ test: 'data' }))
 
 	clearEditsFromStorage()
 
-	const stored = sessionStorage.getItem('cms-pending-edits')
+	const stored = sessionStorage.getItem(pageKey('cms-pending-edits'))
 	expect(stored).toBeNull()
 })
 
@@ -138,6 +142,31 @@ test('saveEditsToStorage handles multiple changes', () => {
 	expect(Object.keys(loaded).length).toBe(2)
 	expect(loaded['id-1']?.newText).toBe('Modified 1')
 	expect(loaded['id-2']?.newText).toBe('Modified 2')
+})
+
+test('unsaved edits come back only on the page they were made on', () => {
+	const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')
+	const openPage = (path: string) =>
+		Object.defineProperty(window, 'location', { value: new URL(path, 'http://site.test'), configurable: true, writable: true })
+	const element = document.createElement('p')
+	try {
+		openPage('/about')
+		const text = { element, originalHTML: 'About us', originalText: 'About us', newText: 'Edited', currentHTML: 'Edited', isDirty: true }
+		saveEditsToStorage(new Map([['cms-2', text]]))
+		const image = { originalSrc: '/a.jpg', newSrc: '/b.jpg', originalAlt: '', newAlt: '', originalSrcSet: '', isDirty: true }
+		saveImageEditsToStorage(new Map([['cms-3', { element: document.createElement('img'), cmsId: 'cms-3', ...image }]]))
+
+		openPage('/')
+		expect(loadEditsFromStorage()).toEqual({})
+		expect(loadImageEditsFromStorage()).toEqual({})
+		clearAllEditsFromStorage()
+
+		openPage('/about/')
+		expect(loadEditsFromStorage()['cms-2']?.newText).toBe('Edited')
+		expect(loadImageEditsFromStorage()['cms-3']?.newSrc).toBe('/b.jpg')
+	} finally {
+		if (originalLocation) Object.defineProperty(window, 'location', originalLocation)
+	}
 })
 
 describe('markdown drafts', () => {
@@ -200,7 +229,7 @@ describe('markdown drafts', () => {
 	})
 
 	test('hasAnyMarkdownDraft ignores unrelated sessionStorage keys', () => {
-		sessionStorage.setItem('cms-pending-edits', '{}')
+		sessionStorage.setItem(pageKey('cms-pending-edits'), '{}')
 		sessionStorage.setItem('cms-settings', '{}')
 		expect(hasAnyMarkdownDraft()).toBe(false)
 	})

@@ -302,9 +302,18 @@ export function getListText(list: HTMLElement): string {
 
 /** {@link getListText} of the list `html` is the content of. */
 export function listTextOfHtml(html: string): string {
+	return getListText(listOfHtml(html))
+}
+
+/** {@link getListItems} of the list `html` is the content of. */
+export function listItemsOfHtml(html: string): string[] {
+	return getListItems(listOfHtml(html))
+}
+
+function listOfHtml(html: string): HTMLElement {
 	const list = document.createElement('ul')
 	list.innerHTML = html
-	return getListText(list)
+	return list
 }
 
 /** Take over the typing in `list` that changes its items. `onChange` runs after each change made here. */

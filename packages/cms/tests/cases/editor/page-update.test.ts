@@ -3,6 +3,7 @@ import { handleAttributeChange, handleColorChange, saveAllChanges, startEditMode
 import { canUndo, clearHistory, performUndo } from '../../../src/editor/history'
 import { listPageElements, matchPageElements, readTextSelection, renameNestedIds, writeTextSelection } from '../../../src/editor/page-update'
 import * as signals from '../../../src/editor/signals'
+import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
 import type { CmsConfig, CmsManifest, ManifestEntry } from '../../../src/editor/types'
 
@@ -244,7 +245,7 @@ describe('the dev server patches the page in edit mode', () => {
 		expect((await saveAllChanges(config)).success).toBe(true)
 		expect(el('cms-1').textContent).toBe('Sent and more')
 		expect(signals.dirtyChanges.value.map(([id]) => id).sort()).toEqual(['cms-0', 'cms-1'])
-		expect(Object.keys(JSON.parse(sessionStorage.getItem('cms-pending-edits') ?? '{}')).sort()).toEqual(['cms-0', 'cms-1'])
+		expect(Object.keys(loadEditsFromStorage()).sort()).toEqual(['cms-0', 'cms-1'])
 
 		beforeSaveAnswer = () => {}
 		await settle()
@@ -308,7 +309,7 @@ describe('the dev server patches the page in edit mode', () => {
 		updatePage()
 		await settle()
 		expect(el('cms-2').textContent).toBe('Second, longer')
-		expect(sessionStorage.getItem('cms-pending-edits')).toContain('Second, longer')
+		expect(loadEditsFromStorage()['cms-2']?.newText).toBe('Second, longer')
 		expect(saveAllChanges(config)).rejects.toThrow(STRINGS.editor.manifestNotLoaded)
 		await settle()
 		expect(sentUpdates).toHaveLength(0)
@@ -489,6 +490,16 @@ describe('the dev server patches the page in edit mode', () => {
 		while (canUndo.value) performUndo()
 		expect([...el('cms-0').children].map(item => item.textContent)).toEqual(['Spade', 'Rake'])
 		expect(signals.totalDirtyCount.value).toBe(0)
+	})
+
+	test('an unsaved edit over formatting someone else added comes with a notice', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		page = withList(['<strong>Spade</strong>', 'Rake'], 'A')
+		updatePage()
+		await settle()
+		expect(toasts()).toEqual([STRINGS.editor.editedElsewhere])
 	})
 
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {

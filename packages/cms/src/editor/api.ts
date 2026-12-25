@@ -1,6 +1,7 @@
 import { PAGE_REVISION_META } from '../page-revision.ts'
 import { API } from './constants.ts'
 import { fetchWithTimeout } from './fetch.ts'
+import { shownPagePath } from './shown-page.ts'
 import { setAvailableTextStyles } from './text-styling.ts'
 import type {
 	CmsManifest,
@@ -46,8 +47,7 @@ export function getPageManifestUrl(pathname: string): string {
  * 2. Global manifest (/cms-manifest.json) - contains componentDefinitions, availableColors
  */
 export async function fetchManifest(locateEntryId?: string, requirePage = false): Promise<CmsManifest> {
-	const pathname = window.location.pathname
-	const pageManifestUrl = getPageManifestUrl(pathname)
+	const pageManifestUrl = getPageManifestUrl(shownPagePath())
 	const globalManifestUrl = '/cms-manifest.json'
 
 	// Fetch both manifests in parallel with cache-busting to bypass CDN/edge caches

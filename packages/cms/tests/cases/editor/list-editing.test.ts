@@ -3,6 +3,8 @@ import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor
 import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
 import { deleteAcrossItems, getListItems, insertLines, moveItem, selectsSeveralItems, splitItem } from '../../../src/editor/list-editing'
 import * as signals from '../../../src/editor/signals'
+import { loadEditsFromStorage } from '../../../src/editor/storage'
+import { STRINGS } from '../../../src/editor/strings'
 import type { CmsConfig, SaveBatchRequest } from '../../../src/editor/types'
 
 /** A list with the selection where `|` stands in `markup`; two of them select what is between. */
@@ -198,21 +200,34 @@ describe('a list in edit mode', () => {
 	}
 
 	test('an unsaved edit is dropped when the list has other items than it was made on', async () => {
-		const store = (originalText: string) => {
-			const edit = { originalText, newText: 'Spade\nRake', currentHTML: '<li>Spade</li><li>Rake</li>' }
-			sessionStorage.setItem('cms-pending-edits', JSON.stringify({ 'cms-0': edit }))
+		/** Load the page anew with this list and turn edit mode on: only the stored edit is left of what was there. */
+		const load = async (items: string): Promise<HTMLElement> => {
+			stopEditMode()
+			signals.resetAllState()
+			const list = listWith(`<ul data-cms-id="cms-0">${items}</ul>`)
+			await startEditMode(config)
+			return list
 		}
-		const list = listWith('<ul data-cms-id="cms-0"><li>Spade</li><li>Hose</li></ul>')
-		store('Spade')
-		await startEditMode(config)
-		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
-		expect(signals.getPendingChange('cms-0')!.isDirty).toBe(false)
+		const edit = (list: HTMLElement) => {
+			signals.setCurrentEditingId('cms-0')
+			list.children[1]!.textContent = 'Rake'
+			list.dispatchEvent(new Event('input', { bubbles: true }))
+		}
+		const items = '<li>Spade</li><li>Hose</li>'
 
-		stopEditMode()
-		signals.pendingChanges.value = new Map()
-		store('Spade\nHose')
-		await startEditMode(config)
-		expect(getListItems(list)).toEqual(['Spade', 'Rake'])
+		edit(await load(items))
+		expect(getListItems(await load(items))).toEqual(['Spade', 'Rake'])
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Spade\nHose' })
+
+		// The last two read the same as a whole: others are only the items, and the formatting of one the edit left alone.
+		for (const other of ['<li>Spade</li><li>Hose</li><li>Pot</li>', '<li>Spade Hose</li>', '<li><strong>Spade</strong></li><li>Hose</li>']) {
+			edit(await load(items))
+			const list = await load(other)
+			expect(list.innerHTML).toBe(other)
+			expect(signals.getPendingChange('cms-0')!.isDirty).toBe(false)
+			expect(signals.toasts.value.map(toast => toast.message)).toEqual([STRINGS.editor.unsavedEditDropped])
+			expect(loadEditsFromStorage()).toEqual({})
+		}
 	})
 
 	test('a keyboard event that cannot be cancelled is left to the browser', async () => {
@@ -243,6 +258,10 @@ describe('a list in edit mode', () => {
 
 		expect(await saveAllChanges(config)).toEqual({ success: true, updated: 1 })
 		expect(saved[0]!.changes).toHaveLength(1)
-		expect(saved[0]!.changes[0]).toMatchObject({ originalValue: 'Spade\nHose', listItems: ['Spade', 'Rake', 'Hose'] })
+		expect(saved[0]!.changes[0]).toMatchObject({
+			originalValue: 'Spade\nHose',
+			listItems: ['Spade', 'Rake', 'Hose'],
+			originalListItems: ['Spade', 'Hose'],
+		})
 	})
 })

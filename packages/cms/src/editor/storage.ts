@@ -1,6 +1,9 @@
 import { STORAGE_KEYS } from './constants.ts'
+import { originOf } from './edit-origins.ts'
+import { shownPagePath } from './shown-page.ts'
 import type {
 	CmsSettings,
+	EditPlace,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -11,6 +14,7 @@ import type {
 	SavedColorEdits,
 	SavedEdits,
 	SavedImageEdits,
+	StoredForSource,
 } from './types.ts'
 
 // ============================================================================
@@ -44,16 +48,34 @@ function removeKey(storage: Storage, key: string, label: string): void {
 	}
 }
 
+/**
+ * The key a page's unsaved edits are stored under. Element IDs start again on every page, so edits kept
+ * under one key would come back on another page, on whatever element has the same ID there.
+ */
+export function pageKey(key: string): string {
+	return `${key}:${shownPagePath()}`
+}
+
 function collectDirtyEdits<C, E>(
 	pendingChanges: Map<string, C>,
 	pickFields: (change: C) => E,
 	isDirty: (change: C) => boolean,
-): Record<string, E> {
-	const edits: Record<string, E> = {}
+): Record<string, E & StoredForSource> {
+	const edits: Record<string, E & StoredForSource> = {}
 	pendingChanges.forEach((change, cmsId) => {
-		if (isDirty(change)) edits[cmsId] = pickFields(change)
+		if (!isDirty(change)) return
+		const sourcePath = originOf(cmsId)?.entry.sourcePath
+		const place = editPlaces.get(cmsId)
+		edits[cmsId] = { ...pickFields(change), ...(sourcePath && { sourcePath }), ...(place && { place }) }
 	})
 	return edits
+}
+
+/** The places of the page's elements, stored with each edit (see `stored-edits.ts`). */
+let editPlaces: ReadonlyMap<string, EditPlace> = new Map()
+
+export function setEditPlaces(places: ReadonlyMap<string, EditPlace>): void {
+	editPlaces = places
 }
 
 // ============================================================================
@@ -67,15 +89,15 @@ export function saveEditsToStorage(pendingChanges: Map<string, PendingChange>): 
 		currentHTML: c.currentHTML,
 		hasStyledContent: c.hasStyledContent,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_EDITS, edits, 'Failed to save edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), edits, 'Failed to save edits to storage')
 }
 
 export function loadEditsFromStorage(): SavedEdits {
-	return readJson<SavedEdits>(sessionStorage, STORAGE_KEYS.PENDING_EDITS, {}, 'Failed to load edits from storage')
+	return readJson<SavedEdits>(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), {}, 'Failed to load edits from storage')
 }
 
 export function clearEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_EDITS, 'Failed to clear edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_EDITS), 'Failed to clear edits from storage')
 }
 
 // ============================================================================
@@ -90,20 +112,20 @@ export function saveImageEditsToStorage(pendingImageChanges: Map<string, Pending
 		newAlt: c.newAlt,
 		originalSrcSet: c.originalSrcSet,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, edits, 'Failed to save image edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), edits, 'Failed to save image edits to storage')
 }
 
 export function loadImageEditsFromStorage(): SavedImageEdits {
 	return readJson<SavedImageEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_IMAGE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS),
 		{},
 		'Failed to load image edits from storage',
 	)
 }
 
 export function clearImageEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, 'Failed to clear image edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_IMAGE_EDITS), 'Failed to clear image edits from storage')
 }
 
 // ============================================================================
@@ -115,20 +137,20 @@ export function saveColorEditsToStorage(pendingColorChanges: Map<string, Pending
 		originalClasses: c.originalClasses,
 		newClasses: c.newClasses,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_COLOR_EDITS, edits, 'Failed to save color edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS), edits, 'Failed to save color edits to storage')
 }
 
 export function loadColorEditsFromStorage(): SavedColorEdits {
 	return readJson<SavedColorEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_COLOR_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS),
 		{},
 		'Failed to load color edits from storage',
 	)
 }
 
 export function clearColorEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_COLOR_EDITS, 'Failed to clear color edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_COLOR_EDITS), 'Failed to clear color edits from storage')
 }
 
 // ============================================================================
@@ -140,20 +162,20 @@ export function saveAttributeEditsToStorage(pendingAttributeChanges: Map<string,
 		originalAttributes: c.originalAttributes,
 		newAttributes: c.newAttributes,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, edits, 'Failed to save attribute edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS), edits, 'Failed to save attribute edits to storage')
 }
 
 export function loadAttributeEditsFromStorage(): SavedAttributeEdits {
 	return readJson<SavedAttributeEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS),
 		{},
 		'Failed to load attribute edits from storage',
 	)
 }
 
 export function clearAttributeEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, 'Failed to clear attribute edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS), 'Failed to clear attribute edits from storage')
 }
 
 // ============================================================================
@@ -171,27 +193,33 @@ export function saveBgImageEditsToStorage(pendingBgImageChanges: Map<string, Pen
 		originalBgRepeat: c.originalBgRepeat,
 		newBgRepeat: c.newBgRepeat,
 	}), (c) => c.isDirty)
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, edits, 'Failed to save bg image edits to storage')
+	writeJson(sessionStorage, pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS), edits, 'Failed to save bg image edits to storage')
 }
 
 export function loadBgImageEditsFromStorage(): SavedBackgroundImageEdits {
 	return readJson<SavedBackgroundImageEdits>(
 		sessionStorage,
-		STORAGE_KEYS.PENDING_BG_IMAGE_EDITS,
+		pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS),
 		{},
 		'Failed to load bg image edits from storage',
 	)
 }
 
 export function clearBgImageEditsFromStorage(): void {
-	removeKey(sessionStorage, STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, 'Failed to clear bg image edits from storage')
+	removeKey(sessionStorage, pageKey(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS), 'Failed to clear bg image edits from storage')
 }
 
 /** Forget the stored text and image edits of these elements, keeping the rest. */
 export function removeStoredEdits(cmsIds: ReadonlySet<string>): void {
-	const without = <E>(edits: Record<string, E>): Record<string, E> => Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_EDITS, without(loadEditsFromStorage()), 'Failed to save edits to storage')
-	writeJson(sessionStorage, STORAGE_KEYS.PENDING_IMAGE_EDITS, without(loadImageEditsFromStorage()), 'Failed to save image edits to storage')
+	removeStoredEditsOf(STORAGE_KEYS.PENDING_EDITS, cmsIds)
+	removeStoredEditsOf(STORAGE_KEYS.PENDING_IMAGE_EDITS, cmsIds)
+}
+
+/** Forget the edits one storage key of the page holds of these elements. */
+export function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): void {
+	const edits = readJson<Record<string, unknown>>(sessionStorage, pageKey(storageKey), {}, 'Failed to load edits from storage')
+	const kept = Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
+	writeJson(sessionStorage, pageKey(storageKey), kept, 'Failed to save edits to storage')
 }
 
 // ============================================================================
