@@ -224,6 +224,27 @@ describe('a value the page loads from elsewhere', () => {
 	})
 })
 
+test('loaded values shown in a loop or by destructuring, and an image from a variable, do not get an equal value of their file', async () => {
+	const at = (line: number) => `data-astro-source-file="/project/src/pages/index.astro" data-astro-source-loc="${line}:1"`
+	const first = async (page: string, html: string) => (await entriesOf({ 'src/pages/index.astro': page }, html))[0]
+	const loop = (posts: string) =>
+		`---\nconst nav = [{ href: '/blog', label: 'Blog' }]\nconst posts = ${posts}\n---\n<p>\n{posts.map(post => <a href={post.href}>{post.label}</a>)}\n</p>\n`
+	const link = `<p><a ${at(6)} href="/blog">Blog</a></p>`
+	const loaded = (await entriesOf({ 'src/pages/index.astro': loop('await load()') }, link)).find(entry => entry.tag === 'a')
+	expect(loaded).toMatchObject({ textResolved: false })
+	expect(loaded?.attributes?.href?.sourceLine).toBe(6)
+	const known = (await entriesOf({ 'src/pages/index.astro': loop('nav.filter(item => item.label)') }, link)).find(entry => entry.tag === 'a')
+	expect(known).toMatchObject({ sourceLine: 2, attributes: { href: { sourceLine: 2 } } })
+
+	const title = "---\nconst { title } = await load()\nconst heading = 'More'\n---\n<h2>{title}</h2>\n"
+	expect(await first(title, `<h2 ${at(5)}>More</h2>`)).toMatchObject({ textResolved: false })
+
+	const image = (hero: string) => `---\nconst hero = ${hero}\n---\n<img src={hero} />\n<p>Text</p>\n<img src="/garden.jpg" />\n`
+	expect(await first(image("'/garden.jpg'"), `<img ${at(4)} src="/garden.jpg">`)).toMatchObject({ sourceLine: 2, variableName: 'hero' })
+	expect((await first(image('await load()'), `<img ${at(4)} src="/garden.jpg">`))?.sourcePath).toBeUndefined()
+	expect((await first(image('await load()'), `<img ${at(6)} src="/garden.jpg">`))?.sourceLine).toBe(6)
+})
+
 describe('a save', () => {
 	const at = (line: number, file = 'pages/index') => `data-astro-source-file="/project/src/${file}.astro" data-astro-source-loc="${line}:1"`
 
@@ -231,8 +252,8 @@ describe('a save', () => {
 		const { id = '', tag = '', text, sourcePath = '', sourceLine = 0, sourceSnippet = '', sourceFileHash } = entry ?? {}
 		const file = 'src/pages/index.astro'
 		expect(sourcePath).toEndWith(file)
-		const origin = { page: '/', tag, text, sourceFileHash }
-		const payload = { cmsId: id, origin, newValue: '', originalValue: '', sourcePath, sourceLine, sourceSnippet, ...change }
+		const origin = { page: '/', tag, text }
+		const payload = { cmsId: id, origin, sourceFileHash, newValue: '', originalValue: '', sourcePath, sourceLine, sourceSnippet, ...change }
 		const manifest = { entries: {}, components: {}, componentDefinitions: {} }
 		return (await applyChanges(files[file] ?? '', [payload], manifest, `/project/${file}`, 'http://preview.test/')).newContent
 	}

@@ -926,12 +926,14 @@ export async function enhanceManifestWithSourceSnippets(
 			// expression (src={variable}). What the expression leads to goes before an equal image elsewhere.
 			let throughExpression: ManifestEntry | undefined
 			const ownFile = entry.sourcePath ? toProjectRelativePath(entry.sourcePath) : undefined
-			if (entry.sourcePath && entry.sourceLine && (!imageLocation || (behindPage && imageLocation.file !== ownFile))) {
+			if (entry.sourcePath && entry.sourceLine && (!imageLocation || behindPage)) {
 				try {
 					const filePath = resolveSourcePath(entry.sourcePath)
 					const cached = await getCachedParsedFile(filePath)
 					const nearbyImg = cached && findImageElementNearLine(cached.ast, entry.sourceLine, cached.lines)
-					if (nearbyImg) {
+					// An equal image in the same file is this one only when no expression gives the element its own.
+					const isWrittenHere = imageLocation?.file === ownFile && (!nearbyImg || !/^[^>]*?(?<![\w:-])src\s*=\s*\{/.test(nearbyImg.snippet))
+					if (nearbyImg && !isWrittenHere) {
 						const resolvedEntry = await resolveImageExpression(
 							entry,
 							nearbyImg,

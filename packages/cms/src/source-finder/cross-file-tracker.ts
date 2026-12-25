@@ -169,10 +169,44 @@ async function collectExpression(filePath: string, exprPath: string, search: Val
 		defined.forEach(add)
 		return
 	}
-	// The base is a loop variable or computed: a property of that name holds the value.
+	// The base is a loop variable or computed: a property of that name holds the value, in what the base is made from.
 	const leaf = exprPath.match(/\w+$/)?.[0]
-	cached.variableDefinitions.filter(def => def.name === leaf).forEach(add)
+	const sources = sourceNames(cached, base)
+	cached.variableDefinitions.filter(def => def.name === leaf && isNamedIn(sources, def)).forEach(add)
 }
+
+/**
+ * The variables of a file `name` can have its value from: itself, those its declaration names, and for the
+ * variable of a loop those of the list. Empty when it is not known where the name comes from.
+ */
+function sourceNames(cached: CachedParsedFile, name: string, seen: Set<string> = new Set()): Set<string> {
+	if (seen.has(name)) return seen
+	const code = cached.content.replace(/(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, "''")
+	const declaration = code.match(
+		new RegExp(
+			`\\b(?:const|let|var)\\s+(?:${name}\\b|[{[][^=]*?\\b${name}\\b[^=]*?[}\\]])[^=]*=([\\s\\S]*?)(?=\\n\\s*(?:const|let|var|import|export|function|type|interface)\\b|\\n---|$)`,
+		),
+	)
+	if (declaration) {
+		seen.add(name)
+		for (const [used] of (declaration[1] ?? '').matchAll(/(?<![.\w])[A-Za-z_$][\w$]*/g)) {
+			if (cached.variableDefinitions.some(def => rootOf(def) === used)) sourceNames(cached, used, seen)
+		}
+		return seen
+	}
+	const loops = code.matchAll(
+		new RegExp(`(?<![.\\w])(\\w+)(?:\\.\\w+(?:\\([^()]*(?:\\([^()]*\\)[^()]*)*\\))?)*\\.map\\(\\s*\\(?[^()=]*\\b${name}\\b[^()=]*\\)?\\s*=>`, 'g'),
+	)
+	const lists = new Set(Array.from(loops, match => match[1] ?? ''))
+	// Which of several loops the element is in is not known: then all their values have to be in the file.
+	const isKnown = (list: string) => cached.variableDefinitions.some(def => rootOf(def) === list)
+	if (lists.size > 1 && ![...lists].every(isKnown)) return seen
+	for (const list of lists) sourceNames(cached, list, seen)
+	return seen
+}
+
+const rootOf = (def: VariableDefinition) => baseOf(buildDefinitionPath(def)) ?? ''
+const isNamedIn = (names: ReadonlySet<string>, def: VariableDefinition) => names.has(rootOf(def))
 
 async function collectImported(
 	fromFile: string,
@@ -355,15 +389,9 @@ export function equalValues(
 ): Places {
 	const found = new Places()
 	if (expressions.some(expression => comesFromOutside(cached, expression))) return found
-	const declared = expressions.flatMap(expression => {
-		const name = baseOf(expression)
-		const declaration = name && cached.content.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b[^=\\n]*=([^\\n]*)`))
-		return declaration ? [`${name} ${declaration[1] ?? ''}`] : []
-	})
+	const sources = expressions.map(expression => sourceNames(cached, baseOf(expression) ?? ''))
 	for (const def of cached.variableDefinitions) {
-		if (!holds(def.value)) continue
-		const root = baseOf(buildDefinitionPath(def)) ?? ''
-		if (declared.every(value => new RegExp(`\\b${root}\\b`).test(value))) found.add(definitionPlace(filePath, cached.lines, def))
+		if (holds(def.value) && sources.every(names => isNamedIn(names, def))) found.add(definitionPlace(filePath, cached.lines, def))
 	}
 	return found
 }
