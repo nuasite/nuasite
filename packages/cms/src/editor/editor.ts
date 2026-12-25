@@ -87,6 +87,7 @@ import type {
 	CmsConfig,
 	CmsManifest,
 	ManifestEntry,
+	PageSeoData,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -1941,7 +1942,8 @@ async function saveDirtyChanges(
 		})
 
 		// Add SEO changes to the payload
-		dirtySeoChanges.forEach(([, change]) => changes.push(seoChangePayload(change)))
+		const { seo } = signals.manifest.value as { seo?: PageSeoData }
+		dirtySeoChanges.forEach(([, change]) => changes.push(seoChangePayload(change, seo)))
 
 		if (fieldEdits.length > 0) await fieldBaseHashesLoading
 		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
@@ -2030,17 +2032,7 @@ async function saveDirtyChanges(
 				}))
 			})
 
-			// Update all dirty SEO changes to mark as saved
-			dirtySeoChanges.forEach(([cmsId]) => {
-				if (!refused.has(cmsId)) {
-					signals.updatePendingSeoChange(cmsId, (c) => ({
-						...c,
-						originalValue: c.newValue,
-						source: undefined,
-						isDirty: false,
-					}))
-				}
-			})
+			signals.markSeoChangesSaved(dirtySeoChanges.map(([, sent]) => sent).filter(({ id }) => !refused.has(id)))
 		})
 		setEditPlaces(placesOf(listPageElements(renderedState)))
 
@@ -2056,13 +2048,12 @@ async function saveDirtyChanges(
 		saveUnsavedEditsToStorage()
 		clearHistory()
 
-		// Close all open dialogs after save
+		// Close the dialogs whose edits were sent. An entry in the Markdown editor or the form of a new page was
+		// not: it has its own save, and closing it would lose what was typed there. An image can be picked for either.
 		signals.closeAttributeEditor()
-		signals.closeSeoEditor()
 		signals.closeColorEditor()
-		signals.resetMediaLibraryState()
-		signals.resetMarkdownEditorState()
-		signals.resetCreatePageState()
+		if (signals.dirtySeoChangesCount.value === 0) signals.closeSeoEditor()
+		if (!signals.isMarkdownEditorOpen.value && !signals.isCreatePageOpen.value) signals.resetMediaLibraryState()
 
 		onStateChange?.()
 		return { success: true, updated: result.updated }

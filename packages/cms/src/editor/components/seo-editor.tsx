@@ -12,6 +12,7 @@ import {
 	getPendingSeoChange,
 	isSeoEditorOpen,
 	manifest,
+	markSeoChangesSaved,
 	openMediaLibraryWithCallback,
 	pendingSeoChanges,
 	setPendingSeoChange,
@@ -146,10 +147,12 @@ export function SeoEditor() {
 	const handleFieldChange = useCallback((
 		id: string,
 		newValue: string,
-		originalValue: string,
+		renderedValue: string,
 	) => {
-		// Record undo action before updating signal
 		const existing = getPendingSeoChange(id)
+		// The source can have a saved value that the manifest does not say yet.
+		const originalValue = existing?.originalValue ?? renderedValue
+		// Record undo action before updating signal
 		if (!isApplyingUndoRedo) {
 			recordChange({
 				type: 'seo',
@@ -184,7 +187,7 @@ export function SeoEditor() {
 		setIsSaving(true)
 		try {
 			const result = await saveBatchChanges(config.value.apiBase, {
-				changes: dirtyChanges.map(seoChangePayload),
+				changes: dirtyChanges.map(change => seoChangePayload(change, seoData)),
 				meta: {
 					source: 'seo-editor',
 					url: shownPageUrl(),
@@ -196,15 +199,19 @@ export function SeoEditor() {
 				showToast(STRINGS.seo.saveFailed(details), 'error')
 			} else {
 				showToast(STRINGS.seo.saveSuccess(result.updated), 'success')
-				clearPendingSeoChanges()
-				closeSeoEditor()
+				// What was typed while the save ran was not sent: it stays in the form, unsaved.
+				markSeoChangesSaved(dirtyChanges)
+				if (dirtySeoChangesCount.value === 0) {
+					clearPendingSeoChanges()
+					closeSeoEditor()
+				}
 			}
 		} catch (error) {
 			showToast(error instanceof Error ? error.message : STRINGS.seo.saveFailedFallback, 'error')
 		} finally {
 			setIsSaving(false)
 		}
-	}, [])
+	}, [seoData])
 
 	// Resolve pending state for specialized fields
 	const ogImage = useSeoMeta(seoData?.openGraph?.image)

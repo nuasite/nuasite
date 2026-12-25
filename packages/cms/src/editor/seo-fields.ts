@@ -32,8 +32,14 @@ export function seoEditSource(seo: PageSeoData | undefined, id: string): SeoEdit
 	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: seoFieldValue(field) }
 }
 
-/** The change as the server takes it. One whose source was not known when the edit began names no file, which the server refuses. */
-export function seoChangePayload({ id, newValue, originalValue, source }: PendingSeoChange): ChangePayload {
+/**
+ * The change as the server takes it. One whose source was not known when the edit began, or that was made over a
+ * value a save has just written, goes to where `seo` has that very value. Without one it names no file, which the
+ * server refuses.
+ */
+export function seoChangePayload({ id, newValue, originalValue, source: known }: PendingSeoChange, seo?: PageSeoData): ChangePayload {
+	const current = known ? undefined : seoEditSource(seo, id)
+	const source = known ?? (current?.value === originalValue ? current : undefined)
 	return {
 		cmsId: id,
 		newValue,

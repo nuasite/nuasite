@@ -825,6 +825,15 @@ export const deletePendingSeoChange = _pendingSeoChangesHelpers.delete
 export const clearPendingSeoChanges = _pendingSeoChangesHelpers.clear
 export const getPendingSeoChange = _pendingSeoChangesHelpers.get
 
+/** Mark SEO changes as saved with the values that were sent. A value changed since then stays unsaved, over the sent one. */
+export function markSeoChangesSaved(sent: readonly PendingSeoChange[]): void {
+	batch(() => {
+		for (const { id, newValue } of sent) {
+			updatePendingSeoChange(id, change => ({ ...change, originalValue: newValue, source: undefined, isDirty: change.newValue !== newValue }))
+		}
+	})
+}
+
 // Attribute changes mutations - using helpers
 export const setPendingAttributeChange = _pendingAttributeChangesHelpers.set
 export const updatePendingAttributeChange = _pendingAttributeChangesHelpers.update

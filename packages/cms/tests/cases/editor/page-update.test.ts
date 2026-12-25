@@ -19,7 +19,7 @@ import {
 import * as signals from '../../../src/editor/signals'
 import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
-import type { ChangePayload, CmsConfig, CmsManifest, ManifestEntry } from '../../../src/editor/types'
+import type { ChangePayload, CmsConfig, CmsManifest, ManifestEntry, PageSeoData } from '../../../src/editor/types'
 
 const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
 
@@ -56,7 +56,7 @@ let sentUpdates: Update[][] = []
 let beforeSaveAnswer: () => Promise<void> | void = () => {}
 
 /** A page other than the lines: its body, and what its manifest says besides IDs. */
-let page: { html: string; entries: Record<string, Partial<ManifestEntry>> } | null = null
+let page: { html: string; entries: Record<string, Partial<ManifestEntry>>; seo?: PageSeoData } | null = null
 let isPageManifestDown = false
 /** Elements whose every change the server refuses. */
 let refuse: string[] = []
@@ -131,7 +131,7 @@ beforeEach(async () => {
 			for (const [id, entry] of Object.entries(page.entries)) {
 				entries[id] = { id, tag: 'p', text: '', sourcePath: 'src/pages/index.astro', sourceLine: 1, ...entry }
 			}
-			return Response.json({ entries, components: {}, componentDefinitions: {} })
+			return Response.json({ entries, components: {}, componentDefinitions: {}, ...(page.seo && { seo: page.seo }) })
 		}
 		lines.forEach((text, i) => {
 			entries[`cms-${i}`] = { id: `cms-${i}`, tag: 'p', text, sourcePath: 'src/pages/index.astro', sourceLine: i + 1, sourceSnippet: text }
@@ -799,6 +799,113 @@ describe('the dev server patches the page in edit mode', () => {
 		performUndo()
 		await settle()
 		expect(manifestRequests).toBe(requests)
+	})
+})
+
+describe('while a save runs, on a page the server does not update', () => {
+	/** A heading, a paragraph and a list edited as a whole; the manifest says what the source has. */
+	const withTexts = (heading: string, paragraph: string, items: string[]) => ({
+		html: `<h2 data-cms-id="cms-0">${heading}</h2><p data-cms-id="cms-1">${paragraph}</p>`
+			+ `<ul data-cms-id="cms-2">${items.map(item => `<li>${item}</li>`).join('')}</ul>`,
+		entries: {
+			'cms-0': { tag: 'h2', text: heading },
+			'cms-1': { text: paragraph },
+			'cms-2': { tag: 'ul', text: items.join('\n'), isList: true },
+		},
+	})
+	const typeItem = (text: string) => {
+		signals.setCurrentEditingId('cms-2')
+		el('cms-2').focus()
+		el('cms-2').lastElementChild!.textContent = text
+		el('cms-2').dispatchEvent(new Event('input', { bubbles: true }))
+	}
+	const typeInto = { heading: (text: string) => type('cms-0', text), paragraph: (text: string) => type('cms-1', text), list: typeItem }
+	const ids = { heading: 'cms-0', paragraph: 'cms-1', list: 'cms-2' }
+	const dirtyIds = () => signals.dirtyChanges.value.map(([id]) => id)
+	const names = ['heading', 'paragraph', 'list'] as const
+
+	beforeEach(async () => {
+		page = withTexts('Garden', 'Sow in March', ['Peas'])
+		await open()
+	})
+
+	for (const edited of names) {
+		for (const typed of names) {
+			test(`what is typed into the ${typed} after the ${edited} was sent stays unsaved`, async () => {
+				typeInto[edited]('Sent')
+				beforeSaveAnswer = async () => {
+					await new Promise(resolve => setTimeout(resolve, 20))
+					typeInto[typed]('Sent and more')
+				}
+				expect(await saveAllChanges(config)).toEqual({ success: true, updated: 1 })
+				await settle()
+				expect(el(ids[typed]).textContent).toBe('Sent and more')
+				expect(dirtyIds()).toEqual([ids[typed]])
+				expect(signals.totalDirtyCount.value).toBe(1)
+				expect(Object.keys(loadEditsFromStorage())).toEqual([ids[typed]])
+
+				beforeSaveAnswer = () => {}
+				expect((await saveAllChanges(config)).success).toBe(true)
+				expect(sentUpdates.map(changes => changes.map(({ newValue }) => newValue))).toEqual([['Sent'], ['Sent and more']])
+				expect(signals.totalDirtyCount.value).toBe(0)
+			})
+		}
+	}
+
+	test('a save that fails or is refused keeps what was sent and what was typed meanwhile', async () => {
+		for (const failure of ['no answer', 'refused'] as const) {
+			sessionStorage.clear()
+			await open()
+			type('cms-0', 'Sent')
+			type('cms-1', 'Sent too')
+			beforeSaveAnswer = () => {
+				type('cms-1', 'Sent too, and more')
+				typeItem('Beans')
+				if (failure === 'no answer') throw new Error('Offline')
+				refuse = ['cms-0', 'cms-1']
+			}
+			const result = await saveAllChanges(config).catch((error: Error) => error.message)
+			expect(result).toEqual(failure === 'no answer' ? 'Offline' : expect.objectContaining({ success: false }))
+			await settle()
+			expect(dirtyIds().sort()).toEqual(['cms-0', 'cms-1', 'cms-2'])
+			expect([0, 1, 2].map(i => el(`cms-${i}`).textContent)).toEqual(['Sent', 'Sent too, and more', 'Beans'])
+			expect(Object.keys(loadEditsFromStorage()).sort()).toEqual(['cms-0', 'cms-1', 'cms-2'])
+		}
+	})
+
+	test('an SEO value changed again stays unsaved, and is saved to where the source has it now', async () => {
+		const withTitle = (title: string) => {
+			const source = { sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: `<title>${title}</title>` }
+			return { ...withTexts('Garden', 'Sow in March', ['Peas']), seo: { title: { id: 'cms-seo-0', content: title, ...source } } }
+		}
+		page = withTitle('Old')
+		await open()
+		const edit = (newValue: string) => {
+			const source = signals.getPendingSeoChange('cms-seo-0')?.source ?? { ...withTitle('Old').seo.title, value: 'Old' }
+			signals.setPendingSeoChange('cms-seo-0', { id: 'cms-seo-0', source, originalValue: 'Old', newValue, isDirty: true })
+		}
+		edit('Sent')
+		beforeSaveAnswer = () => {
+			page = withTitle('Sent')
+			signals.openSeoEditor()
+			edit('Sent and more')
+		}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(signals.dirtySeoChanges.value.map(([, { newValue }]) => newValue)).toEqual(['Sent and more'])
+		expect(signals.isSeoEditorOpen.value).toBe(true)
+
+		beforeSaveAnswer = () => {}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(sentUpdates.at(-1)).toMatchObject([{ newValue: 'Sent and more', originalValue: 'Sent', sourceSnippet: '<title>Sent</title>' }])
+		expect(signals.totalDirtyCount.value).toBe(0)
+	})
+
+	test('an entry opened in the Markdown editor stays open with its text', async () => {
+		type('cms-0', 'Sent')
+		const entry = { filePath: 'src/content/posts/a.md', slug: 'a', frontmatter: {}, content: 'Typed', isDirty: true }
+		beforeSaveAnswer = () => signals.setMarkdownPage(entry)
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(signals.currentMarkdownPage.value).toMatchObject({ content: 'Typed', isDirty: true })
 	})
 })
 
