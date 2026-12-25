@@ -48,6 +48,13 @@ describe('text and images without a source annotation', () => {
 		])
 	})
 
+	test('a markdown list is not attributed to an equal one its page did not render', async () => {
+		const files = { ...HOME, 'src/pages/index.astro': `${MARKDOWN_PAGE}{isOpen && ${LIST}}\n` }
+		const entries = await entriesOf(files, `<main>${LIST.replace('<ul>', '<ul data-cms-markdown-content="">')}</main>`)
+		expect(entries.filter(entry => entry.isList)).toEqual([])
+		expect(sourceOf(entries, 'Sow in spring')).toEqual([undefined])
+	})
+
 	test('rendered markdown is not attributed to equal text in a component of its own page', async () => {
 		const entries = await entriesOf({
 			...HOME,

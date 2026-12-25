@@ -918,7 +918,8 @@ export async function processHtml(
 			return reachable
 		}
 		for (const node of root.querySelectorAll('ul, ol')) {
-			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node) || isInsideMarkdownWrapper(node)) continue
+			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node)) continue
+			if (isInsideMarkdownWrapper(node) || isUnplacedMarkdown(node)) continue
 			const list = await findTemplateList(node, attributeName, readSource, renderedFiles.size === 0 ? templates : null)
 			if (!list) continue
 			const id = getNextId()
