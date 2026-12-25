@@ -45,7 +45,7 @@ withTempDir('A list its template spells out', getCtx => {
 			listItems: items,
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
-		const result = await applyChanges(template, [change], manifest, FILE,'http://localhost/')
+		const result = await applyChanges(template, [change], manifest, FILE, 'http://localhost/')
 		if (result.failedChanges.length > 0) throw new Error(result.failedChanges[0]!.error)
 		return result.newContent
 	}

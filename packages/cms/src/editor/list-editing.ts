@@ -180,7 +180,7 @@ export function deleteAcrossItems(list: HTMLElement, direction: 'backward' | 'fo
 	if (direction === 'backward') beside.setEnd(at.range.startContainer, at.range.startOffset)
 	else beside.setStart(at.range.startContainer, at.range.startOffset)
 	// The template's own line breaks around the text are not visible, and are not something to delete.
-	if (/[^ \t\r\n\f]/.test(beside.toString()) ||(!isBlank(item) && beside.cloneContents().querySelector('br'))) return false
+	if (/[^ \t\r\n\f]/.test(beside.toString()) || (!isBlank(item) && beside.cloneContents().querySelector('br'))) return false
 
 	const items = itemsOf(list)
 	const index = items.indexOf(item)
