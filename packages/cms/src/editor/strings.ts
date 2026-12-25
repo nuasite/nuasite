@@ -3,6 +3,7 @@
  * switching yet. Parametrized messages are functions so a future `t(key, vars)`
  * helper can swap them in without touching call sites.
  */
+import type { SplitListReason } from '../list-item.ts'
 import type { InsertPosition } from './types.ts'
 
 export const STRINGS = {
@@ -39,6 +40,15 @@ export const STRINGS = {
 		formattingBlocked: "Formatting isn't available — this text is used as a plain value",
 		unsupportedPaste: "Only text can be pasted here — images and files aren't supported",
 		lockedElement: "This text can't be edited here: it isn't certain which place in the source it comes from",
+		/** By `SplitListReason`. */
+		splitList: {
+			link: "Items can't be added here: this list has a link in it, so each item is edited on its own",
+			nested: "Items can't be added here: this list has another list in it, or is in one, so each item is edited on its own",
+			content: "Items can't be added here: this list has more than text in it, so each item is edited on its own",
+			code: "Items can't be added here: the page's code puts this list together",
+			around: "Items can't be added here: the list shares its block with other text, so each item is edited on its own",
+			uncertain: "Items can't be added here: it isn't certain which place in the source this list comes from",
+		} satisfies Record<SplitListReason, string>,
 		editLostToUpdate: 'The page changed and an unsaved edit no longer has a place on it',
 		editedElsewhere: 'Something you are editing was also changed elsewhere. Saving will replace that change with yours',
 		manifestNotLoaded: 'The page changed and could not be loaded again. Your edits are kept, try saving once more',

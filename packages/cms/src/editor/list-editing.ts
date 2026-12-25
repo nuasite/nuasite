@@ -7,6 +7,7 @@
  * inline styles over when they merge two.
  */
 
+import { belongsToOneItem, LIST_ITEM_ATTRIBUTE } from '../list-item.ts'
 import { getEditableHtmlFromElement, normalizeEditorSpaces } from './dom.ts'
 
 /** The bullet or number a pasted line starts with, as other apps write a list into plain text. */
@@ -152,10 +153,24 @@ export function splitItem(list: HTMLElement): boolean {
 		putCaret(item, 0)
 		return true
 	}
+	if (isAtStart(item, caret)) {
+		// The text stays in the item it is in, with what belongs to that item only: the empty one is the new one.
+		const { startContainer, startOffset } = caret
+		item.before(newItemFrom(item, document.createDocumentFragment()))
+		putCaret(startContainer, startOffset)
+		return true
+	}
 	const next = newItemAfter(item, contentAfter(item, caret))
 	keepOpen(item)
 	putCaret(next, 0)
 	return true
+}
+
+function isAtStart(item: HTMLElement, caret: Range): boolean {
+	const before = document.createRange()
+	before.setStart(item, 0)
+	before.setEnd(caret.startContainer, caret.startOffset)
+	return !/[^ \t\r\n\f]/.test(before.toString()) && !before.cloneContents().querySelector('br')
 }
 
 function contentAfter(item: HTMLElement, caret: Range): DocumentFragment {
@@ -169,16 +184,26 @@ function contentAfter(item: HTMLElement, caret: Range): DocumentFragment {
 			if (el.tagName !== 'BR' && el.tagName !== 'WBR' && !el.textContent && !el.querySelector('br')) el.remove()
 		}
 	}
+	// The part of a split element that moves on is a copy of it.
+	const ids = new Set(Array.from(item.querySelectorAll('[id]'), el => el.id))
+	for (const el of Array.from(content.querySelectorAll('[id]'))) if (ids.has(el.id)) el.removeAttribute('id')
 	return content
 }
 
-/** A new item after `item`, with its attributes: the page's scoped styles match on them. */
 function newItemAfter(item: HTMLElement, content: DocumentFragment): HTMLElement {
+	const next = newItemFrom(item, content)
+	item.after(next)
+	return next
+}
+
+/** A new item with the attributes of `item`, as the server will write it: the page's styles match on them. */
+function newItemFrom(item: HTMLElement, content: DocumentFragment): HTMLElement {
 	const next = item.cloneNode(false) as HTMLElement
-	next.removeAttribute('id')
+	for (const { name, value } of Array.from(next.attributes)) if (belongsToOneItem(name, value)) next.removeAttribute(name)
+	const mark = next.getAttribute(LIST_ITEM_ATTRIBUTE)
+	if (mark && !mark.startsWith('+')) next.setAttribute(LIST_ITEM_ATTRIBUTE, `+${mark}`)
 	next.append(content)
 	keepOpen(next)
-	item.after(next)
 	return next
 }
 
@@ -215,6 +240,12 @@ export function deleteAcrossItems(list: HTMLElement, direction: 'backward' | 'fo
 			item.remove()
 			putCaret(next, 0)
 		}
+		return true
+	}
+	if (isBlank(target) && !isBlank(removed)) {
+		// The item with the text stays, with what belongs to it only.
+		target.remove()
+		putCaret(removed, 0)
 		return true
 	}
 	const content = document.createRange()
@@ -293,6 +324,11 @@ export function getListItems(list: HTMLElement): string[] {
 		dropFillers(copy)
 		return copy.innerHTML.trim()
 	})
+}
+
+/** What the server marked each item with, and a copy of it carries on: see `LIST_ITEM_ATTRIBUTE`. */
+export function getListItemMarks(list: HTMLElement): string[] {
+	return itemsOf(list).map(item => item.getAttribute(LIST_ITEM_ATTRIBUTE) ?? '')
 }
 
 /** The text of each item, one per line, as the manifest entry's `text` has it. */

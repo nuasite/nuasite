@@ -291,6 +291,8 @@ export interface ChangePayload {
 	childCmsIds?: string[]
 	/** The items of a list edited as a whole (the entry's `isList`), each as its inner HTML, in order */
 	listItems?: string[]
+	/** What the server marked each of `listItems` with (`LIST_ITEM_ATTRIBUTE`), empty where it did not */
+	listItemMarks?: string[]
 	/** The items the list had when the edit began: the server writes only over those */
 	originalListItems?: string[]
 	/** Whether this change contains styled inline text */

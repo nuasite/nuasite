@@ -4,7 +4,15 @@ import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { decodeEntities } from './handlers/element-span.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
-import { findTemplateLists, locateTemplateList, templateListKey, templateListText } from './handlers/template-list.ts'
+import {
+	findTemplateLists,
+	type LocatedTemplateList,
+	locateTemplateList,
+	splitReasonOf,
+	templateListKey,
+	templateListText,
+} from './handlers/template-list.ts'
+import { LIST_ITEM_ATTRIBUTE, SPLIT_LIST_ATTRIBUTE, type SplitListReason } from './list-item.ts'
 import { RENDER_HASH_ATTRIBUTE } from './page-revision.ts'
 import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
@@ -301,13 +309,14 @@ function hasOwnText(node: HTMLNode): boolean {
  * A list the page shows, when its template spells it out as a plain one (see `handlers/template-list.ts`).
  * `templates` are the files to look for it in when the server does not annotate where elements come from,
  * `null` when it does. There the list is taken only if the page shows it once and one template has it once.
+ * A list that is not taken comes back as the reason for it, `null` when it is not one to tell.
  */
 async function findTemplateList(
 	node: HTMLNode,
 	attributeName: string,
 	readSource: (file: string) => Promise<string | null>,
 	templates: (() => Promise<string[]>) | null,
-) {
+): Promise<LocatedTemplateList & { file: string; text: string } | SplitListReason | null> {
 	const { 'data-astro-source-file': annotatedFile, 'data-astro-source-loc': loc, 'data-astro-source-line': sourceLine } = node.attributes
 	const line = parseInt((loc || sourceLine || '').split(':')[0]!, 10)
 	if (!templates && (!annotatedFile?.endsWith('.astro') || Number.isNaN(line))) return null
@@ -317,20 +326,27 @@ async function findTemplateList(
 	// A nested list stays with the item it is in: an editable list inside an editable item would share its typing.
 	// The same holds for any element around it with text of its own, however deep in formatting.
 	for (let around = node.parentNode as HTMLNode | null; around?.tagName; around = around.parentNode as HTMLNode | null) {
-		if (['li', 'a'].includes(around.tagName.toLowerCase()) || hasOwnText(around)) return null
+		if (around.tagName.toLowerCase() === 'li') return 'nested'
+		if (around.tagName.toLowerCase() === 'a' || hasOwnText(around)) return 'around'
 	}
+
+	const inside = node.querySelectorAll('*')
+	const tagsInside = inside.filter(el => !items.includes(el)).map(el => ({ tag: el.tagName.toLowerCase(), className: el.getAttribute('class') ?? '' }))
 	// Something else already claims it or a part of it (an image, a component, a field address). A component may consist of the list.
-	if (node.hasAttribute(attributeName)) return null
-	if (node.querySelectorAll('*').some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
+	const isClaimed = node.hasAttribute(attributeName) || inside.some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))
 
 	const tag = node.tagName.toLowerCase()
 	const itemHtml = items.map(item => item.innerHTML)
 	const text = templateListText(itemHtml)
 	if (!templates) {
 		const content = await readSource(annotatedFile!)
-		const located = content === null ? null : locateTemplateList(content, line, tag, itemHtml, isInlineFormatting)
-		return located && { ...located, file: annotatedFile!, text }
+		const located = content === null ? 'uncertain' : locateTemplateList(content, line, tag, items, isInlineFormatting)
+		if (typeof located === 'string') return located
+		return isClaimed ? 'content' : { ...located, file: annotatedFile!, text }
 	}
+	const seen = splitReasonOf(tagsInside, isInlineFormatting)
+	if (seen !== 'uncertain') return seen
+	if (isClaimed) return 'content'
 
 	let page: HTMLNode = node
 	while (page.parentNode) page = page.parentNode as HTMLNode
@@ -338,13 +354,13 @@ async function findTemplateList(
 	const alike = page.querySelectorAll(tag).filter(list =>
 		templateListKey(list.childNodes.flatMap(child => child.nodeType === 1 ? [(child as HTMLNode).innerHTML] : [])) === key
 	)
-	if (alike.length !== 1) return null
+	if (alike.length !== 1) return 'uncertain'
 	const found = await Promise.all((await templates()).map(async (file) => {
 		const content = await readSource(file)
-		return content === null ? [] : findTemplateLists(content, tag, itemHtml, isInlineFormatting).map(list => ({ ...list, file, text }))
+		return content === null ? [] : findTemplateLists(content, tag, items, isInlineFormatting).map(list => ({ ...list, file, text }))
 	}))
 	const [list, ...others] = found.flat()
-	return list && others.length === 0 ? list : null
+	return list && others.length === 0 ? list : 'uncertain'
 }
 
 /**
@@ -985,10 +1001,16 @@ export async function processHtml(
 			if (isInsideMarkdownWrapper(node) || isUnplacedMarkdown(node)) continue
 			const list = await findTemplateList(node, attributeName, readSource, renderedFiles.size === 0 ? templates : null)
 			if (!list) continue
+			if (typeof list === 'string') {
+				node.setAttribute(SPLIT_LIST_ATTRIBUTE, list)
+				continue
+			}
 			const id = getNextId()
 			node.setAttribute(attributeName, id)
 			templateLists.set(id, list)
 			templateListNodes.add(node)
+			const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
+			list.itemMarks?.forEach((mark, i) => items[i]?.setAttribute(LIST_ITEM_ATTRIBUTE, mark))
 			sourceLocationMap.set(id, { file: list.file, line: list.line })
 			// A new item is a copy of its neighbour, which must not claim the neighbour's place in the source.
 			for (const el of [node, ...node.querySelectorAll('*')]) {

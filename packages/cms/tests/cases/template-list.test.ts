@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { listItemsOfHtml } from '../../src/editor/list-editing'
+import { deleteAcrossItems, getListItemMarks, getListItems, listItemsOfHtml, moveItem, splitItem } from '../../src/editor/list-editing'
 import type { ChangePayload } from '../../src/editor/types'
 import { applyChanges } from '../../src/handlers/source-writer'
 import { processHtml, type ProcessHtmlOptions } from '../../src/html-processor'
@@ -41,7 +41,7 @@ const title = 'Garden'
 const RENDERED = '<ul class="tools"><li>Spade</li><li><strong>Sharp</strong> shears</li><li>Hose &amp; reel</li></ul>'
 
 withTempDir('A list its template spells out', getCtx => {
-	async function save(template: string, rendered: string, line: number, items: string[]): Promise<string> {
+	async function save(template: string, rendered: string, line: number, items: string[], marks?: string[]): Promise<string> {
 		const { entries } = await render(getCtx(), template, rendered, line)
 		const entry = listOf(entries)!
 		const change: ChangePayload = {
@@ -53,6 +53,7 @@ withTempDir('A list its template spells out', getCtx => {
 			sourceSnippet: entry.sourceSnippet!,
 			sourceFileHash: generateSourceHash(template),
 			listItems: items,
+			listItemMarks: marks,
 			originalListItems: itemsOf(rendered),
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
@@ -71,19 +72,25 @@ withTempDir('A list its template spells out', getCtx => {
 	})
 
 	test.each([
-		['an expression', '<ul>\n\t{tools.map(tool => <li>{tool}</li>)}\n</ul>', '<ul><li>Spade</li><li>Hose</li></ul>'],
-		['an expression in an item', '<ul>\n\t<li>{tool}</li>\n</ul>', '<ul><li>Spade</li></ul>'],
-		['a class on an item', '<ul>\n\t<li class="first">Spade</li>\n</ul>', '<ul><li class="first">Spade</li></ul>'],
-		['a component', '<ul>\n\t<li><Icon /> Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
-		['an image', '<ul>\n\t<li><img src="/a.png" alt=""> Spade</li>\n</ul>', '<ul><li><img src="/a.png" alt=""> Spade</li></ul>'],
-		['a link', '<ul>\n\t<li><a href="/a">Spade</a></li>\n</ul>', '<ul><li><a href="/a">Spade</a></li></ul>'],
-		['an icon span', '<ul>\n\t<li><span class="icon"></span>Spade</li>\n</ul>', '<ul><li><span class="icon"></span>Spade</li></ul>'],
-		['a nested list', '<ul>\n\t<li>Tools<ul><li>Spade</li></ul></li>\n</ul>', '<ul><li>Tools<ul><li>Spade</li></ul></li></ul>'],
-		['a comment', '<ul>\n\t<!-- tools -->\n\t<li>Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
-		['text around it', '<ul>\n\t<li>Spade</li>\n</ul>', '<div>Bring these: <ul><li>Spade</li></ul></div>'],
-		['formatted text around it', '<ul>\n\t<li>Spade</li>\n</ul>', '<div><strong>Bring</strong><ul><li>Spade</li></ul></div>'],
-	])('a list with %s keeps its items as separate elements', async (_what, template, rendered) => {
-		const { entries } = await render(getCtx(), template, rendered, 1)
+		['an expression', 'code', '<ul>\n\t{tools.map(tool => <li>{tool}</li>)}\n</ul>', '<ul><li>Spade</li><li>Hose</li></ul>'],
+		['an expression in an item', 'code', '<ul>\n\t<li>{tool}</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['an expression in an opening tag', 'code', '<ul>\n\t<li class={first}>Spade</li>\n</ul>', '<ul><li class="first">Spade</li></ul>'],
+		['a template literal in an opening tag', 'code', '<ul>\n\t<li class=`first`>Spade</li>\n</ul>', '<ul><li class="first">Spade</li></ul>'],
+		['a spread in an opening tag', 'code', '<ul>\n\t<li {...rest}>Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['a directive in an opening tag', 'code', '<ul>\n\t<li transition:name="spade">Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['the address of a field', 'code', '<ul>\n\t<li data-nua-field="a/b#c">Spade</li>\n</ul>', '<ul><li data-nua-field="a/b#c">Spade</li></ul>'],
+		['a component', 'content', '<ul>\n\t<li><Icon /> Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['an image', 'content', '<ul>\n\t<li><img src="/a.png" alt=""> Spade</li>\n</ul>', '<ul><li><img src="/a.png" alt=""> Spade</li></ul>'],
+		['a link', 'link', '<ul>\n\t<li class="a"><a href="/a">Spade</a></li>\n</ul>', '<ul><li class="a"><a href="/a">Spade</a></li></ul>'],
+		['an icon span', 'content', '<ul>\n\t<li><span class="icon"></span>Spade</li>\n</ul>', '<ul><li><span class="icon"></span>Spade</li></ul>'],
+		['a nested list', 'nested', '<ul>\n\t<li>Tools<ul><li>Spade</li></ul></li>\n</ul>', '<ul><li>Tools<ul><li>Spade</li></ul></li></ul>'],
+		['a comment', 'code', '<ul>\n\t<!-- tools -->\n\t<li>Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
+		['text around it', 'around', '<ul>\n\t<li>Spade</li>\n</ul>', '<div>Bring these: <ul><li>Spade</li></ul></div>'],
+		['formatted text around it', 'around', '<ul>\n\t<li>Spade</li>\n</ul>', '<div><strong>Bring</strong><ul><li>Spade</li></ul></div>'],
+		['another class than the page shows', 'uncertain', '<ul>\n\t<li class="b">Spade</li>\n</ul>', '<ul><li class="a">Spade</li></ul>'],
+	])('a list with %s keeps its items as separate elements, and says why (%s)', async (_what, reason, template, rendered) => {
+		const { entries, html } = await render(getCtx(), template, rendered, 1)
+		expect(html).toContain(`data-cms-split-list="${reason}"`)
 		expect(listOf(entries)).toBeUndefined()
 		expect(Object.values(entries).some(entry => entry.tag !== 'ul')).toBe(true)
 	})
@@ -110,6 +117,134 @@ withTempDir('A list its template spells out', getCtx => {
 			await getCtx().writeFile(FILE, TEMPLATE)
 			expect(listOf((await process(RENDERED + RENDERED)).entries)).toBeUndefined()
 			expect(listOf((await process('<ul><li>Not in the template</li></ul>')).entries)).toBeUndefined()
+		})
+
+		test('is found with attributes on its items, and says why another one is not', async () => {
+			const classed = '<ul><li class="mb-2">Spade</li><li class="mb-2 last">Hose</li></ul>'
+			await getCtx().writeFile(FILE, `${classed}\n<ul><li><a href="/a">Rake</a></li></ul>\n`)
+			const { entries, html } = await process(`${classed}<ul><li><a href="/a">Rake</a></li></ul><ul><li>Elsewhere</li></ul>`)
+			expect(listOf(entries)).toMatchObject({ sourcePath: FILE, sourceLine: 1, sourceSnippet: classed })
+			expect([...html.matchAll(/data-cms-split-list="(\w+)"/g)].map(match => match[1])).toEqual(['link', 'uncertain'])
+		})
+	})
+
+	describe('with attributes on its items', () => {
+		const SAME = '<ul>\n\t<li class="mb-2">TypeScript</li>\n\t<li class="mb-2">Rust &amp; C</li>\n</ul>\n'
+		const MIXED =
+			'<ul>\n\t<li id="a" class="first" value="1">Spade</li>\n\t<li\n\t\tclass=\'mb-2\' hidden>Rake</li>\n\t<li class="last" data-id="7">Hose</li>\n</ul>\n'
+		const [FIRST, SECOND, LAST] = ['<li id="a" class="first" value="1">', '<li\n\t\tclass=\'mb-2\' hidden>', '<li class="last" data-id="7">']
+		const body = (saved: string) => saved.replace(/^<ul>\n\t|\n<\/ul>\n$/g, '').split(/(?<=<\/li>)\n\t/)
+
+		/** The list as the page shows it, in the editor's hands. */
+		async function open(template: string): Promise<HTMLElement> {
+			const { html } = await render(getCtx(), template, template.trim(), 1)
+			document.body.innerHTML = html
+			return document.querySelector('ul')!
+		}
+		const caret = (node: Node, offset: number) => getSelection()!.collapse(node, offset)
+		const saveList = (template: string, list: HTMLElement) => save(template, template.trim(), 1, getListItems(list), getListItemMarks(list))
+
+		test('is one entry; items are told apart only where their tags differ', async () => {
+			const { entries } = await render(getCtx(), SAME, SAME.trim(), 1)
+			expect(Object.values(entries)).toHaveLength(1)
+			expect(getListItemMarks(await open(SAME))).toEqual(['', ''])
+			expect(getListItemMarks(await open(MIXED)).map(mark => mark.replace(/-.*/, ''))).toEqual(['0', '1', '2'])
+			// A tag no copy may repeat counts too, however alone.
+			expect(getListItemMarks(await open('<ul><li id="a">Spade</li></ul>'))[0]).toStartWith('0-')
+		})
+
+		test('the same on all of them: a new item has it, at the start, in the middle and at the end', async () => {
+			const list = await open(SAME)
+			caret(list.children[0]!.firstChild!, 0)
+			splitItem(list)
+			list.children[0]!.textContent = 'First'
+			caret(list.children[1]!.firstChild!, 4)
+			splitItem(list)
+			caret(list.lastElementChild!.firstChild!, 8)
+			splitItem(list)
+			list.lastElementChild!.textContent = 'Last'
+			expect(list.querySelectorAll('li.mb-2')).toHaveLength(5)
+			expect(await saveList(SAME, list)).toBe(
+				`<ul>\n\t${['First', 'Type', 'Script', 'Rust &amp; C', 'Last'].map(item => `<li class="mb-2">${item}</li>`).join('\n\t')}\n</ul>\n`,
+			)
+		})
+
+		test('different ones: an item keeps its tag as written, a new one has that of its neighbour without what is unique', async () => {
+			const list = await open(MIXED)
+			caret(list.children[0]!.firstChild!, 0)
+			splitItem(list)
+			list.children[0]!.textContent = 'Zero'
+			caret(list.children[1]!.firstChild!, 5)
+			splitItem(list)
+			list.children[2]!.textContent = 'After'
+			caret(list.lastElementChild!.firstChild!, 2)
+			splitItem(list)
+			expect([...list.querySelectorAll('[id], [value], [data-id]')].map(item => item.textContent)).toEqual(['Spade', 'Ho'])
+			expect(body(await saveList(MIXED, list))).toEqual([
+				'<li class="first">Zero</li>',
+				`${FIRST}Spade</li>`,
+				'<li class="first">After</li>',
+				`${SECOND}Rake</li>`,
+				`${LAST}Ho</li>`,
+				'<li class="last">se</li>',
+			])
+		})
+
+		test('an item keeps its tag when it moves, is reworded, or another one is joined to it or removed', async () => {
+			const moved = await open(MIXED)
+			caret(moved.children[2]!.firstChild!, 1)
+			moveItem(moved, 'up')
+			moveItem(moved, 'up')
+			moved.children[0]!.textContent = 'Long hose'
+			expect(body(await saveList(MIXED, moved))).toEqual([`${LAST}Long hose</li>`, `${FIRST}Spade</li>`, `${SECOND}Rake</li>`])
+
+			const joined = await open(MIXED)
+			caret(joined.children[1]!.firstChild!, 0)
+			deleteAcrossItems(joined, 'backward')
+			expect(body(await saveList(MIXED, joined))).toEqual([`${FIRST}SpadeRake</li>`, `${LAST}Hose</li>`])
+
+			const removed = await open(MIXED)
+			removed.children[0]!.textContent = ''
+			expect(body(await saveList(MIXED, removed))).toEqual([`${SECOND}Rake</li>`, `${LAST}Hose</li>`])
+		})
+
+		test('taking back an empty item put before another leaves the other as it was', async () => {
+			const list = await open(MIXED)
+			const before = list.innerHTML
+			caret(list.children[0]!.firstChild!, 0)
+			splitItem(list)
+			expect(list.children).toHaveLength(4)
+			deleteAcrossItems(list, 'backward')
+			expect(list.innerHTML).toBe(before)
+		})
+
+		test('items that read the same are told apart, and of two claiming to be one only the first is', async () => {
+			const template = '<ul>\n\t<li class="a">Spade</li>\n\t<li class="b">Spade</li>\n</ul>\n'
+			const [a, b] = getListItemMarks(await open(template))
+			expect(body(await save(template, template.trim(), 1, ['Spade'], [b!]))).toEqual(['<li class="b">Spade</li>'])
+			expect(body(await save(template, template.trim(), 1, ['Spade', 'Spade'], [b!, a!]))).toEqual([
+				'<li class="b">Spade</li>',
+				'<li class="a">Spade</li>',
+			])
+			const own = '<ul><li id="a">Spade</li></ul>'
+			const [mark] = getListItemMarks(await open(own))
+			expect(await save(own, own, 1, ['Spade', 'Hose'], [mark!, mark!])).toBe('<ul><li id="a">Spade</li><li>Hose</li></ul>')
+		})
+
+		test('is refused when the tags changed since the page was rendered, or the items do not say which they are', async () => {
+			const marks = getListItemMarks(await open(MIXED))
+			const changed = MIXED.replace('class="last"', 'class="end"')
+			const items = ['Spade', 'Rake', 'Hose', 'Pot']
+			expect(save(changed, changed.trim(), 1, items, [...marks, `+${marks[2]}`])).rejects.toThrow('no longer in the file')
+			expect(save(MIXED, MIXED.trim(), 1, items)).rejects.toThrow('no longer in the file')
+			// All alike by now: which is which does not matter.
+			expect(await save(SAME, SAME.trim(), 1, ['TypeScript', 'Go'], marks)).toContain('<li class="mb-2">Go</li>')
+		})
+
+		test('of two lists with the same items the one on its own line is written', async () => {
+			const template = SAME + SAME
+			const saved = await save(template, SAME.trim(), 5, ['TypeScript', 'Rust &amp; C', 'Go'])
+			expect(saved).toBe(SAME + SAME.replace('</li>\n</ul>', '</li>\n\t<li class="mb-2">Go</li>\n</ul>'))
 		})
 	})
 
