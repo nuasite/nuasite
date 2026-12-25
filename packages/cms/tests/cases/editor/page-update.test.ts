@@ -547,7 +547,7 @@ describe('matchPageElements', () => {
 	})
 
 	test('renames the IDs nested in edited content', () => {
-		const { matched } =matchPageElements(page(list('A', 'B')), page(list('New', 'A', 'B')))
+		const { matched } = matchPageElements(page(list('A', 'B')), page(list('New', 'A', 'B')))
 		expect(renameNestedIds('{{cms:cms-0}} and <a data-cms-id="cms-1">B</a>', matched)).toBe('{{cms:cms-1}} and <a data-cms-id="cms-2">B</a>')
 	})
 })
