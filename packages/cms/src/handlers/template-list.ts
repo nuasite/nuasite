@@ -6,8 +6,8 @@
  * holding text and inline formatting. An item with a link, an image, a component, a nested list or an
  * expression means more than its text, so such a list keeps its items as separate elements.
  *
- * An item keeps its opening tag as written, wherever it goes. Where the tags of a list differ, the page
- * says which one each item has (see `LIST_ITEM_ATTRIBUTE`): its text would not tell.
+ * An item keeps its opening tag as written, wherever it goes. The page says which one each item has
+ * (see `LIST_ITEM_ATTRIBUTE`): its text would not tell.
  */
 
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
@@ -44,8 +44,8 @@ export interface RenderedListItem {
 export interface LocatedTemplateList {
 	line: number
 	source: string
-	/** What to mark each rendered item with, when the save has to know the tag it has in the source. */
-	itemMarks?: string[]
+	/** What to mark each rendered item with: the tag it has in the source. */
+	itemMarks: string[]
 }
 
 /** An attribute of an opening tag: its name and, when it has a value, `=` and that. Not a directive (`class:list`), nor a value in backticks. */
@@ -140,8 +140,7 @@ function listsRendering(
 		const list = parseTemplateList(source, isInline)
 		if (typeof list === 'string' || templateListKey(list.items.map(item => item.inner)) !== text) return []
 		if (list.items.map(({ open }) => attributesKey(parse(open).querySelector('li')?.attributes ?? {})).join('\u0004') !== tags) return []
-		const itemMarks = sharedTag(list) === null ? list.items.map(({ open }) => encodeURIComponent(open)) : undefined
-		return [{ line: lineOf(content, element.start), source, itemMarks }]
+		return [{ line: lineOf(content, element.start), source, itemMarks: list.items.map(({ open }) => encodeURIComponent(open)) }]
 	})
 }
 
@@ -219,7 +218,7 @@ export function applyListChange(
 		if (own === null) return { success: false, error: LIST_CHANGED }
 		// Of two items that say they are the same one, the second is a copy.
 		const open = given.has(own) ? copiedTag(own) : own
-		// A mark comes with the request: a script is taken only from the file.
+		// A mark comes with the request: an `on…` attribute is taken only from the file.
 		if (/\son[a-z]+\s*=/i.test(open) && !list.items.some(item => item.open === open || copiedTag(item.open) === open)) {
 			return { success: false, error: LIST_CHANGED }
 		}

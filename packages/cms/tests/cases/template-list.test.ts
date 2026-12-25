@@ -148,15 +148,24 @@ withTempDir('A list its template spells out', getCtx => {
 		const caret = (node: Node, offset: number) => getSelection()!.collapse(node, offset)
 		const saveList = (template: string, list: HTMLElement) => save(template, template.trim(), 1, getListItems(list), getListItemMarks(list))
 
-		test('is one entry; items are told apart only where their tags differ', async () => {
+		test('is one entry, and each item says which tag it has', async () => {
 			const { entries } = await render(getCtx(), SAME, SAME.trim(), 1)
 			expect(Object.values(entries)).toHaveLength(1)
-			expect(getListItemMarks(await open(SAME))).toEqual(['', ''])
-			const marks = getListItemMarks(await open(MIXED)).map(decodeURIComponent)
-			expect(marks).toHaveLength(3)
-			expect(marks.every(mark => MIXED.includes(mark))).toBe(true)
-			// A tag no copy may repeat counts too, however alone.
-			expect(getListItemMarks(await open('<ul><li id="a">Spade</li></ul>'))).toEqual([encodeURIComponent('<li id="a">')])
+			const tagsOf = async (template: string) => getListItemMarks(await open(template)).map(decodeURIComponent)
+			expect(await tagsOf(SAME)).toEqual(['<li class="mb-2">', '<li class="mb-2">'])
+			expect(await tagsOf(MIXED)).toEqual([FIRST, SECOND, LAST])
+		})
+
+		test('an edit begun while all items had one tag is written once the page shows the tag another person gave one of them', async () => {
+			const list = await open(SAME)
+			list.children[1]!.textContent = 'Rust'
+			const changed = SAME.replace('class="mb-2"', 'class="mb-2 wide"')
+			const patched = getListItemMarks(await open(changed))
+			// The edit is painted back over the new render, so its items have the tags it began with.
+			expect(await save(changed, changed.trim(), 1, getListItems(list), getListItemMarks(list), patched)).toBe(SAME.replace('Rust &amp; C', 'Rust'))
+			// Before that the page does not know of the change.
+			const unpatched = save(changed, changed.trim(), 1, getListItems(list), getListItemMarks(list), getListItemMarks(await open(SAME)))
+			await expect(unpatched).rejects.toThrow('no longer in the file')
 		})
 
 		test('the same on all of them: a new item has it, at the start, in the middle and at the end', async () => {

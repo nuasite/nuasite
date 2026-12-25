@@ -1010,7 +1010,7 @@ export async function processHtml(
 			templateLists.set(id, list)
 			templateListNodes.add(node)
 			const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
-			list.itemMarks?.forEach((mark, i) => items[i]?.setAttribute(LIST_ITEM_ATTRIBUTE, mark))
+			list.itemMarks.forEach((mark, i) => items[i]?.setAttribute(LIST_ITEM_ATTRIBUTE, mark))
 			sourceLocationMap.set(id, { file: list.file, line: list.line })
 			// A new item is a copy of its neighbour, which must not claim the neighbour's place in the source.
 			for (const el of [node, ...node.querySelectorAll('*')]) {

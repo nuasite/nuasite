@@ -1,9 +1,9 @@
 /** What the page says of the lists written in its templates, shared by the server that writes it and the editor that reads it. */
 
 /**
- * On the items of a list whose items do not all have the same opening tag: the tag as the source has it, encoded
- * as a URI component. It stays true through saves and reloads, whatever becomes of the other items. The editor
- * puts a `+` before it on an item made from that one.
+ * On the items of a list edited as a whole: the item's opening tag as the source has it, encoded as a URI component.
+ * It stays true through saves and reloads, whatever becomes of the other items. The editor puts a `+` before it on an
+ * item made from that one.
  */
 export const LIST_ITEM_ATTRIBUTE = 'data-cms-list-item'
 

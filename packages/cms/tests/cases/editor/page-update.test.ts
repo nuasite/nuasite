@@ -579,6 +579,34 @@ describe('the dev server patches the page in edit mode', () => {
 		}
 	})
 
+	test('an edit of a list one item of which another person gave a tag of its own says what the page has now, also after a reload', async () => {
+		const mark = encodeURIComponent('<li class="a">')
+		const wide = encodeURIComponent('<li class="a wide">')
+		const marked = (first: string) => {
+			const rendered = withList(['Spade', 'Hose'], 'A')
+			rendered.html = rendered.html.replace('<li>', `<li class="${first === wide ? 'a wide' : 'a'}" data-cms-list-item="${first}">`)
+			rendered.html = rendered.html.replace('<li>', `<li class="a" data-cms-list-item="${mark}">`)
+			return rendered
+		}
+		for (const isReloaded of [false, true]) {
+			sentUpdates = []
+			sessionStorage.clear()
+			page = marked(mark)
+			await open()
+			el('cms-0').focus()
+			el('cms-0').children[1]!.append(' two')
+			el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			page = marked(wide)
+			updatePage()
+			await settle()
+			if (isReloaded) await open()
+
+			expect(await saveAllChanges(config)).toMatchObject({ success: true })
+			const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+			expect(sent).toMatchObject({ listItems: ['Spade', 'Hose two'], listItemMarks: [mark, mark], originalListItemMarks: [wide, mark] })
+		}
+	})
+
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {
 		page = withList(['Spade', 'Rake'], 'A')
 		await open()
