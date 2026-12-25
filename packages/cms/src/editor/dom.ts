@@ -227,7 +227,7 @@ const BLOCK_ELEMENTS = new Set(['div', 'p', 'section', 'article', 'header', 'foo
  * authored `&nbsp;` at a node edge still stays put in the source unless the edit
  * reaches it.
  */
-function normalizeEditorSpaces(text: string): string {
+export function normalizeEditorSpaces(text: string): string {
 	return text.replace(/\u00a0/g, (_match, offset: number, whole: string) => {
 		const before = whole[offset - 1]
 		const after = whole[offset + 1]

@@ -1,0 +1,305 @@
+/**
+ * Typing in a list edited as a whole (a manifest entry with `isList`): the `<ul>` or `<ol>` is the
+ * editable element and its `<li>` children are the items.
+ *
+ * What changes the items is done here rather than left to the browser. Left alone, browsers leave
+ * the list on Enter in an empty item, unwrap an item into loose text on Backspace, and carry
+ * inline styles over when they merge two.
+ */
+
+import { getEditableHtmlFromElement, normalizeEditorSpaces } from './dom.ts'
+
+/** The bullet or number a pasted line starts with, as other apps write a list into plain text. */
+const PASTED_BULLET = /^\s*(?:[-*+\u2022\u25E6\u25AA\u2023\u00B7\u2013]|\d{1,3}[.)])\s+/
+
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/
+
+/** The class Astro scopes a component's styles with under `scopedStyleStrategy: 'class'`. */
+const SCOPE_CLASS = /^astro-[a-z0-9]{8}$/
+
+function itemsOf(list: HTMLElement): HTMLElement[] {
+	return Array.from(list.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.tagName === 'LI')
+}
+
+/** The item holding `node`, or `null` when it is outside every item of `list`. */
+function itemHolding(list: HTMLElement, node: Node): HTMLElement | null {
+	return itemsOf(list).find(item => item.contains(node)) ?? null
+}
+
+function isBlank(item: HTMLElement): boolean {
+	return !item.textContent?.trim()
+}
+
+/** An item with nothing in it needs a line break to have a height and take the caret. */
+function keepOpen(item: HTMLElement): void {
+	if (!item.textContent && !item.querySelector('br')) item.replaceChildren(document.createElement('br'))
+}
+
+function putCaret(node: Node, offset: number): void {
+	const selection = window.getSelection()
+	if (!selection) return
+	const range = document.createRange()
+	range.setStart(node, offset)
+	range.collapse(true)
+	selection.removeAllRanges()
+	selection.addRange(range)
+}
+
+/**
+ * The selection inside `list` as a range that starts and ends in items. A browser can also put its
+ * ends in the list itself, between two items (Select all does).
+ */
+function rangeInItems(list: HTMLElement, range?: Range | null): { range: Range; first: HTMLElement; last: HTMLElement } | null {
+	const selection = window.getSelection()
+	const current = range ?? (selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null)
+	if (!current || !list.contains(current.startContainer) || !list.contains(current.endContainer)) return null
+
+	const items = itemsOf(list)
+	const wanted = current.cloneRange()
+	let first = itemHolding(list, current.startContainer)
+	let last = itemHolding(list, current.endContainer)
+	if (!first) {
+		first = items.find(item => current.comparePoint(item, 0) >= 0) ?? items.at(-1) ?? null
+		if (!first) return null
+		wanted.setStart(first, 0)
+	}
+	if (!last) {
+		last = current.collapsed ? first : items.findLast(item => current.comparePoint(item, 0) <= 0) ?? first
+		if (current.collapsed) wanted.collapse(true)
+		else wanted.setEnd(last, last.childNodes.length)
+	}
+	return { range: wanted, first, last }
+}
+
+/** Whether the selection reaches over more than one item of the list. */
+export function selectsSeveralItems(list: HTMLElement): boolean {
+	const at = rangeInItems(list)
+	return !!at && at.first !== at.last
+}
+
+/** Delete the selection, joining the items at its two ends. Leaves the caret there; `null` outside the list. */
+function deleteSelection(list: HTMLElement, range?: Range | null): { item: HTMLElement; caret: Range } | null {
+	const at = rangeInItems(list, range)
+	if (!at) return null
+	const { first, last, range: selected } = at
+	if (first === last) {
+		selected.deleteContents()
+		return { item: first, caret: selected }
+	}
+
+	const head = document.createRange()
+	head.setStart(selected.startContainer, selected.startOffset)
+	head.setEnd(first, first.childNodes.length)
+	head.deleteContents()
+	const rest = document.createRange()
+	rest.setStart(selected.endContainer, selected.endOffset)
+	rest.setEnd(last, last.childNodes.length)
+	const kept = rest.extractContents()
+
+	const items = itemsOf(list)
+	for (const item of items.slice(items.indexOf(first) + 1, items.indexOf(last) + 1)) item.remove()
+	const caret = joinAt(first, kept)
+	return { item: first, caret }
+}
+
+/** Append `content` to `item` and return the caret between the two. */
+function joinAt(item: HTMLElement, content: DocumentFragment): Range {
+	dropFillers(item)
+	const offset = item.childNodes.length
+	item.append(content)
+	keepOpen(item)
+	const caret = document.createRange()
+	caret.setStart(item, offset)
+	caret.collapse(true)
+	return caret
+}
+
+/** Remove the line breaks at the end of an item that only gave an empty line its height. */
+function dropFillers(item: HTMLElement): void {
+	while (item.lastChild && (item.lastChild.nodeName === 'BR' || item.lastChild.textContent === '')) item.lastChild.remove()
+}
+
+/** End the item at the caret and start another with what followed it. An empty item stays the only empty one. */
+export function splitItem(list: HTMLElement): boolean {
+	const at = deleteSelection(list)
+	if (!at) return false
+	const { item, caret } = at
+	if (isBlank(item)) {
+		keepOpen(item)
+		putCaret(item, 0)
+		return true
+	}
+	const next = newItemAfter(item, contentAfter(item, caret))
+	keepOpen(item)
+	putCaret(next, 0)
+	return true
+}
+
+function contentAfter(item: HTMLElement, caret: Range): DocumentFragment {
+	const rest = document.createRange()
+	rest.setStart(caret.startContainer, caret.startOffset)
+	rest.setEnd(item, item.childNodes.length)
+	const content = rest.extractContents()
+	// Splitting inside a `<strong>` leaves an empty one on the side that got no text.
+	for (const part of [content, item]) {
+		for (const el of Array.from(part.querySelectorAll('*'))) {
+			if (el.tagName !== 'BR' && el.tagName !== 'WBR' && !el.textContent && !el.querySelector('br')) el.remove()
+		}
+	}
+	return content
+}
+
+/** A new item after `item`, with its attributes: the page's scoped styles match on them. */
+function newItemAfter(item: HTMLElement, content: DocumentFragment): HTMLElement {
+	const next = item.cloneNode(false) as HTMLElement
+	next.removeAttribute('id')
+	next.append(content)
+	keepOpen(next)
+	item.after(next)
+	return next
+}
+
+/**
+ * Delete at the edge of an item, or over several of them: Backspace at the start of an item joins it
+ * to the one before, Delete at its end joins the next one. `false` when the browser's own deletion
+ * stays inside one item and is right.
+ */
+export function deleteAcrossItems(list: HTMLElement, direction: 'backward' | 'forward'): boolean {
+	const at = rangeInItems(list)
+	if (!at) return false
+	if (!at.range.collapsed) {
+		if (at.first === at.last) return false
+		const joined = deleteSelection(list)
+		if (joined) putCaret(joined.caret.startContainer, joined.caret.startOffset)
+		return true
+	}
+
+	const item = at.first
+	const beside = document.createRange()
+	beside.selectNodeContents(item)
+	if (direction === 'backward') beside.setEnd(at.range.startContainer, at.range.startOffset)
+	else beside.setStart(at.range.startContainer, at.range.startOffset)
+	// The template's own line breaks around the text are not visible, and are not something to delete.
+	if (/[^ \t\r\n\f]/.test(beside.toString()) ||(!isBlank(item) && beside.cloneContents().querySelector('br'))) return false
+
+	const items = itemsOf(list)
+	const index = items.indexOf(item)
+	const [target, removed] = direction === 'backward' ? [items[index - 1], item] : [item, items[index + 1]]
+	if (!target || !removed) {
+		// Nothing before the first item or after the last. An empty first item still goes, for the next one.
+		const next = items[index + 1]
+		if (direction === 'backward' && next && isBlank(item)) {
+			item.remove()
+			putCaret(next, 0)
+		}
+		return true
+	}
+	const content = document.createRange()
+	content.selectNodeContents(removed)
+	if (isBlank(removed)) content.deleteContents()
+	const caret = joinAt(target, content.extractContents())
+	removed.remove()
+	putCaret(caret.startContainer, caret.startOffset)
+	return true
+}
+
+/** Insert pasted text at `range`: its first line goes into the item there, each further line is an item. */
+export function insertLines(list: HTMLElement, text: string, range: Range | null): boolean {
+	const lines = text.split(LINE_BREAK)
+	const several = lines.filter(line => line.trim()).length > 1
+	const parts = several
+		? lines.map(line => line.replace(PASTED_BULLET, '').trim()).filter(Boolean)
+		// One line can be a piece of a sentence: its spaces and a leading dash are part of it.
+		: [lines.find(line => line.trim()) ?? lines[0]!]
+	if (!parts[0]) return false
+
+	const at = deleteSelection(list, range)
+	if (!at) return false
+	let { item } = at
+	if (parts.length === 1 && !isBlank(item)) {
+		const inserted = document.createTextNode(parts[0])
+		at.caret.insertNode(inserted)
+		putCaret(inserted, inserted.length)
+		return true
+	}
+	const rest = contentAfter(item, at.caret)
+	const restIsFiller = !rest.textContent
+	dropFillers(item)
+	item.append(document.createTextNode(parts[0]))
+	for (const part of parts.slice(1)) {
+		const content = document.createDocumentFragment()
+		content.append(document.createTextNode(part))
+		item = newItemAfter(item, content)
+	}
+	const inserted = item.lastChild!
+	if (!restIsFiller) item.append(rest)
+	putCaret(inserted, inserted.textContent!.length)
+	return true
+}
+
+/** Move the item with the caret one place up or down, keeping the caret in it. */
+export function moveItem(list: HTMLElement, direction: 'up' | 'down'): boolean {
+	const at = rangeInItems(list)
+	if (!at || at.first !== at.last) return false
+	const items = itemsOf(list)
+	const other = items[items.indexOf(at.first) + (direction === 'up' ? -1 : 1)]
+	if (!other) return false
+	const { startContainer, startOffset } = at.range
+	// The neighbour moves, not the item: taking the item out of the page would drop its caret.
+	if (direction === 'up') at.first.after(other)
+	else at.first.before(other)
+	putCaret(startContainer, startOffset)
+	return true
+}
+
+/** The inner HTML of each item as it is to be saved, without what editing and rendering added. */
+export function getListItems(list: HTMLElement): string[] {
+	return itemsOf(list).map(item => {
+		const copy = document.createElement('li')
+		copy.innerHTML = getEditableHtmlFromElement(item)
+		for (const el of Array.from(copy.querySelectorAll('*'))) {
+			for (const name of el.getAttributeNames()) {
+				if (name.startsWith('data-astro-') || name.startsWith('data-cms-')) el.removeAttribute(name)
+			}
+			const classes = (el.getAttribute('class') ?? '').split(/\s+/).filter(token => token && !SCOPE_CLASS.test(token))
+			if (classes.length > 0) el.setAttribute('class', classes.join(' '))
+			else el.removeAttribute('class')
+		}
+		const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+		while (texts.nextNode()) texts.currentNode.nodeValue = normalizeEditorSpaces(texts.currentNode.nodeValue ?? '')
+		dropFillers(copy)
+		return copy.innerHTML.trim()
+	})
+}
+
+/** The text of each item, one per line, as the manifest entry's `text` has it. */
+export function getListText(list: HTMLElement): string {
+	return itemsOf(list).map(item => normalizeEditorSpaces(item.textContent ?? '').replace(/\s+/g, ' ').trim()).join('\n')
+}
+
+/** Take over the typing in `list` that changes its items. `onChange` runs after each change made here. */
+export function setupListEditing(list: HTMLElement, onChange: () => void, signal: AbortSignal): void {
+	list.addEventListener('beforeinput', event => {
+		const type = event.inputType
+		if (type === 'insertParagraph' || type === 'insertLineBreak') {
+			event.preventDefault()
+			if (splitItem(list)) onChange()
+		} else if (type.startsWith('delete')) {
+			if (!deleteAcrossItems(list, type.endsWith('Forward') ? 'forward' : 'backward')) return
+			event.preventDefault()
+			onChange()
+		} else if (type === 'insertText' && selectsSeveralItems(list)) {
+			// The typed character itself is still the browser's to insert, at the caret left here.
+			deleteAcrossItems(list, 'backward')
+		}
+	}, { signal })
+	// What an input method composes cannot be prevented, so the items are joined before it starts.
+	list.addEventListener('compositionstart', () => {
+		if (selectsSeveralItems(list)) deleteAcrossItems(list, 'backward')
+	}, { signal })
+	list.addEventListener('keydown', event => {
+		if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+		event.preventDefault()
+		if (moveItem(list, event.key === 'ArrowUp' ? 'up' : 'down')) onChange()
+	}, { signal })
+}

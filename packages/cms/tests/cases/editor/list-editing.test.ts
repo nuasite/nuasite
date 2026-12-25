@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
+import { deleteAcrossItems, getListItems, insertLines, moveItem, selectsSeveralItems, splitItem } from '../../../src/editor/list-editing'
+import * as signals from '../../../src/editor/signals'
+import type { CmsConfig, SaveBatchRequest } from '../../../src/editor/types'
+
+/** A list with the selection where `|` stands in `markup`; two of them select what is between. */
+function listWith(markup: string): HTMLElement {
+	document.body.innerHTML = markup
+	const list = document.querySelector('ul')!
+	const ends: Array<[Node, number]> = []
+	const texts = document.createTreeWalker(list, NodeFilter.SHOW_TEXT)
+	while (texts.nextNode()) {
+		const text = texts.currentNode
+		for (let at = text.nodeValue!.indexOf('|'); at >= 0; at = text.nodeValue!.indexOf('|')) {
+			text.nodeValue = text.nodeValue!.replace('|', '')
+			ends.push([text, at])
+		}
+	}
+	const [start, end = start] = ends
+	if (start && end) {
+		const range = document.createRange()
+		range.setStart(...start)
+		range.setEnd(...end)
+		getSelection()!.removeAllRanges()
+		getSelection()!.addRange(range)
+	}
+	return list
+}
+
+/** The items with `|` put in where the caret is. */
+function shown(list: HTMLElement): string[] {
+	const range = getSelection()!.getRangeAt(0)
+	const mark = document.createTextNode('|')
+	range.cloneRange().insertNode(mark)
+	const items = getListItems(list)
+	mark.remove()
+	return items
+}
+
+afterEach(() => {
+	document.body.innerHTML = ''
+})
+
+describe('typing in a list', () => {
+	test('Enter splits the item at the caret and copies what styles it', () => {
+		const list = listWith('<ul><li data-astro-cid-x="" id="first">Spade| and hose</li></ul>')
+		splitItem(list)
+		expect(shown(list)).toEqual(['Spade', '| and hose'])
+		expect(list.children[1]!.hasAttribute('data-astro-cid-x')).toBe(true)
+		expect(list.children[1]!.id).toBe('')
+	})
+
+	test('Enter at the end starts an empty item, and Enter there adds no other', () => {
+		const list = listWith('<ul><li>Spade|</li><li>Hose</li></ul>')
+		splitItem(list)
+		splitItem(list)
+		expect(shown(list)).toEqual(['Spade', '|', 'Hose'])
+	})
+
+	test('Enter inside formatting keeps it on both sides', () => {
+		const list = listWith('<ul><li>A <strong>sharp| new</strong> spade</li></ul>')
+		splitItem(list)
+		expect(getListItems(list)).toEqual(['A <strong>sharp</strong>', '<strong> new</strong> spade'])
+	})
+
+	test('Backspace removes an empty item and puts the caret at the end of the one before', () => {
+		const list = listWith('<ul><li>Spade|</li><li>Hose</li></ul>')
+		splitItem(list)
+		expect(deleteAcrossItems(list, 'backward')).toBe(true)
+		expect(shown(list)).toEqual(['Spade|', 'Hose'])
+	})
+
+	test('Backspace at the start joins the item to the one before, Delete at the end joins the next', () => {
+		const back = listWith('<ul><li>Spade</li><li>\n\t|Hose</li></ul>')
+		expect(deleteAcrossItems(back, 'backward')).toBe(true)
+		expect(getListItems(back).map(item => item.replace(/\s+/g, ' '))).toEqual(['Spade Hose'])
+
+		const forward = listWith('<ul><li>Spade|</li><li>Hose</li></ul>')
+		expect(deleteAcrossItems(forward, 'forward')).toBe(true)
+		expect(shown(forward)).toEqual(['Spade|Hose'])
+	})
+
+	test('inside an item the browser deletes, and at the ends of the list nothing leaves it', () => {
+		expect(deleteAcrossItems(listWith('<ul><li>Sp|ade</li></ul>'), 'backward')).toBe(false)
+		const list = listWith('<ul><li>|Spade</li></ul>')
+		expect(deleteAcrossItems(list, 'backward')).toBe(true)
+		expect(shown(list)).toEqual(['|Spade'])
+	})
+
+	test('deleting a selection over several items joins its ends', () => {
+		const list = listWith('<ul><li>Spa|de</li><li>Rake</li><li>Ho|se</li><li>Pot</li></ul>')
+		expect(selectsSeveralItems(list)).toBe(true)
+		deleteAcrossItems(list, 'backward')
+		expect(shown(list)).toEqual(['Spa|se', 'Pot'])
+	})
+
+	test('deleting everything leaves one empty item to type in', () => {
+		const list = listWith('<ul><li>Spade</li><li>Hose</li></ul>')
+		const all = document.createRange()
+		all.selectNodeContents(list)
+		getSelection()!.removeAllRanges()
+		getSelection()!.addRange(all)
+		deleteAcrossItems(list, 'backward')
+		expect(list.children).toHaveLength(1)
+		expect(shown(list)).toEqual(['|'])
+	})
+
+	test('pasted lines become items without their bullets, a pasted phrase stays in the item', () => {
+		const list = listWith('<ul><li>Spade| set</li></ul>')
+		insertLines(list, 's\r\n- Rake\n\n2. Hose', null)
+		expect(shown(list)).toEqual(['Spades', 'Rake', 'Hose| set'])
+
+		const phrase = listWith('<ul><li>A <strong>new|</strong> spade</li></ul>')
+		insertLines(phrase, ' - sharp', null)
+		expect(getListItems(phrase)).toEqual(['A <strong>new - sharp</strong> spade'])
+	})
+
+	test('an item moves up and down with its caret, and stops at the ends', () => {
+		const list = listWith('<ul><li>Spade</li><li>Ra|ke</li><li>Hose</li></ul>')
+		expect(moveItem(list, 'up')).toBe(true)
+		expect(shown(list)).toEqual(['Ra|ke', 'Spade', 'Hose'])
+		expect(moveItem(list, 'up')).toBe(false)
+		moveItem(list, 'down')
+		moveItem(list, 'down')
+		expect(shown(list)).toEqual(['Spade', 'Hose', 'Ra|ke'])
+	})
+
+	test('what is saved leaves out what rendering and editing added', () => {
+		const list = listWith(
+			'<ul><li>Spade\u00a0<br></li><li><strong data-astro-cid-x="" class="astro-abcd1234">Hose</strong>'
+				+ ' <span class="font-bold" data-cms-styled="true" style="font-weight:700">reel</span></li></ul>',
+		)
+		expect(getListItems(list)).toEqual(['Spade', '<strong>Hose</strong> <span class="font-bold">reel</span>'])
+	})
+})
+
+describe('a list in edit mode', () => {
+	const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
+	const manifest = {
+		entries: {
+			'cms-0': {
+				id: 'cms-0',
+				tag: 'ul',
+				text: 'Spade\nHose',
+				isList: true,
+				sourcePath: 'src/pages/index.astro',
+				sourceLine: 1,
+				sourceSnippet: '<ul><li>Spade</li><li>Hose</li></ul>',
+			},
+		},
+		components: {},
+		componentDefinitions: {},
+	}
+	const realFetch = globalThis.fetch
+	let saved: SaveBatchRequest[] = []
+
+	beforeEach(() => {
+		saved = []
+		sessionStorage.clear()
+		clearHistory()
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input instanceof Request ? input.url : input)
+			if (url.includes('.json')) return Response.json(manifest)
+			if (init?.method === 'POST') {
+				saved.push(JSON.parse(String(init.body)))
+				return Response.json({ updated: 1 })
+			}
+			return new Response('Not found', { status: 404 })
+		}) as typeof fetch
+	})
+
+	afterEach(() => {
+		stopEditMode()
+		signals.pendingChanges.value = new Map()
+		globalThis.fetch = realFetch
+	})
+
+	function type(list: HTMLElement, inputType: string): boolean {
+		const event = new Event('beforeinput', { bubbles: true, cancelable: true })
+		Object.defineProperty(event, 'inputType', { value: inputType })
+		return list.dispatchEvent(event)
+	}
+
+	test('is one editable element whose items are saved together, and undo takes a new item back', async () => {
+		const list = listWith('<ul data-cms-id="cms-0"><li>Spade|</li><li>Hose</li></ul>')
+		await startEditMode(config)
+		expect(list.contentEditable).toBe('true')
+		signals.setCurrentEditingId('cms-0')
+
+		expect(type(list, 'insertParagraph')).toBe(false)
+		list.children[1]!.textContent = 'Rake'
+		list.dispatchEvent(new Event('input', { bubbles: true }))
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, newText: 'Spade\nRake\nHose' })
+
+		performUndo()
+		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
+		expect(signals.getPendingChange('cms-0')!.isDirty).toBe(false)
+		performRedo()
+		expect(getListItems(list)).toEqual(['Spade', 'Rake', 'Hose'])
+
+		expect(await saveAllChanges(config)).toEqual({ success: true, updated: 1 })
+		expect(saved[0]!.changes).toHaveLength(1)
+		expect(saved[0]!.changes[0]).toMatchObject({ originalValue: 'Spade\nHose', listItems: ['Spade', 'Rake', 'Hose'] })
+	})
+})

@@ -3,6 +3,8 @@ import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
+import { locateTemplateList, templateListText } from './handlers/template-list.ts'
+import { projectFiles } from './project/context.ts'
 import { processSeoFromHtml } from './seo-processor.ts'
 
 import { extractBackgroundImageClasses, extractColorClasses, extractTextStyleClasses } from './tailwind-colors.ts'
@@ -16,7 +18,7 @@ import type {
 	PageSeoData,
 	SeoOptions,
 } from './types.ts'
-import { generateStableId } from './utils.ts'
+import { generateStableId, resolveSourcePath } from './utils.ts'
 
 /** Type for parsed HTML element nodes from node-html-parser */
 type HTMLNode = ParsedHTMLElement
@@ -117,6 +119,11 @@ export interface ProcessHtmlOptions {
 	collectionDefinitions?: Record<string, CollectionDefinition>
 	/** Which elements are offered for editing (see {@link EditingMode}); defaults to `'auto'`. */
 	editing?: EditingMode
+	/**
+	 * Offer a list its `.astro` template spells out (text and inline formatting only) as one element
+	 * instead of one per item. Reads the template, so it is for the dev server; defaults to false.
+	 */
+	plainLists?: boolean
 }
 
 export interface ProcessHtmlResult {
@@ -250,6 +257,36 @@ function hasOnlyTextStyleClasses(classAttr: string): boolean {
 }
 
 /**
+ * Whether an element is formatting of the text around it, and so part of that text: a line break, a
+ * formatting tag, or a span that is bare or has only text styling classes.
+ */
+export function isInlineFormatting(tag: string, className: string): boolean {
+	if (tag === 'br' || tag === 'wbr') return true
+	if (tag === 'span') return !className.trim() || hasOnlyTextStyleClasses(className)
+	return INLINE_STYLE_TAGS.some(inline => inline === tag)
+}
+
+/** A list the page shows, when its template spells it out as a plain one (see `handlers/template-list.ts`). */
+async function findTemplateList(node: HTMLNode, attributeName: string, readSource: (file: string) => Promise<string | null>) {
+	const { 'data-astro-source-file': file, 'data-astro-source-loc': loc, 'data-astro-source-line': sourceLine } = node.attributes
+	const line = parseInt((loc || sourceLine || '').split(':')[0]!, 10)
+	if (!file?.endsWith('.astro') || Number.isNaN(line)) return null
+
+	const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
+	if (items.length === 0 || items.some(item => item.tagName.toLowerCase() !== 'li')) return null
+	// A nested list stays with the item it is in: an editable list inside an editable item would share its typing.
+	if (node.closest('li')) return null
+	// Something else already claims a part of it (an image, a component, a field address).
+	if ([node, ...node.querySelectorAll('*')].some(el => el.hasAttribute(attributeName) || el.hasAttribute('data-cms-component-id'))) return null
+
+	const content = await readSource(file)
+	if (content === null) return null
+	const itemHtml = items.map(item => item.innerHTML)
+	const located = locateTemplateList(content, line, node.tagName.toLowerCase(), itemHtml, isInlineFormatting)
+	return located && { ...located, file, text: templateListText(itemHtml) }
+}
+
+/**
  * Process HTML to inject CMS markers and extract manifest entries
  */
 export async function processHtml(
@@ -276,6 +313,7 @@ export async function processHtml(
 		pageFiles,
 		collectionDefinitions,
 		editing = 'auto',
+		plainLists = false,
 	} = options
 
 	const root = parse(html, {
@@ -805,6 +843,41 @@ export async function processHtml(
 		})
 	})
 
+	// List pass: a list its template spells out is one element, so its items can be added, removed and moved.
+	const templateLists = new Map<string, { line: number; source: string; text: string }>()
+	const templateListNodes = new Set<HTMLNode>()
+	const marksLists = plainLists && includeTags === null && !excludeTags.includes('li')
+	if (marksLists) {
+		const sources = new Map<string, Promise<string | null>>()
+		const readSource = (file: string) => {
+			let source = sources.get(file)
+			if (!source) sources.set(file, source = projectFiles().readFile(resolveSourcePath(file)).catch(() => null))
+			return source
+		}
+		for (const node of root.querySelectorAll('ul, ol')) {
+			if (excludeTags.includes(node.tagName.toLowerCase()) || leftToFields(node) || isInsideMarkdownWrapper(node)) continue
+			const list = await findTemplateList(node, attributeName, readSource)
+			if (!list) continue
+			const id = getNextId()
+			node.setAttribute(attributeName, id)
+			templateLists.set(id, list)
+			templateListNodes.add(node)
+			sourceLocationMap.set(id, { file: list.file, line: list.line })
+			// A new item is a copy of its neighbour, which must not claim the neighbour's place in the source.
+			for (const el of [node, ...node.querySelectorAll('*')]) {
+				el.removeAttribute('data-astro-source-file')
+				el.removeAttribute('data-astro-source-loc')
+				el.removeAttribute('data-astro-source-line')
+			}
+		}
+	}
+	const isInsideTemplateList = (node: HTMLNode): boolean => {
+		for (let current = node.parentNode as HTMLNode | null; current; current = current.parentNode as HTMLNode | null) {
+			if (templateListNodes.has(current)) return true
+		}
+		return false
+	}
+
 	// Third pass: collect candidate text elements (don't mark yet)
 	// We collect candidates first to filter out pure containers before marking
 	interface TextCandidate {
@@ -826,6 +899,7 @@ export async function processHtml(
 
 		// Skip elements inside markdown wrapper - they are edited via the markdown editor
 		if (isInsideMarkdownWrapper(node)) return
+		if (isInsideTemplateList(node)) return
 
 		// Skip inline text styling elements (strong, b, em, i, etc.)
 		// These should be part of their parent's text content, not separately editable
@@ -1029,7 +1103,9 @@ export async function processHtml(
 			// Check if this is the collection wrapper
 			const isCollectionWrapper = id === collectionWrapperId
 
-			const entryText = isImage ? (imageInfo.metadata.alt || imageInfo.metadata.src) : textWithPlaceholders.trim()
+			const templateList = templateLists.get(id)
+			const entryText = templateList?.text
+				?? (isImage ? (imageInfo.metadata.alt || imageInfo.metadata.src) : textWithPlaceholders.trim())
 			// For images/bg-images, use the source file we captured from ancestors if not in sourceLocationMap
 			const entrySourcePath = sourceLocation?.file || imageInfo?.sourceFile || bgImageInfo?.sourceFile || sourcePath
 
@@ -1055,7 +1131,8 @@ export async function processHtml(
 				sourcePath: entrySourcePath,
 				childCmsIds: childCmsIds.length > 0 ? childCmsIds : undefined,
 				sourceLine: sourceLocation?.line ?? imageInfo?.sourceLine ?? bgImageInfo?.sourceLine,
-				sourceSnippet: undefined,
+				sourceSnippet: templateList?.source,
+				...(templateList && { isList: true }),
 				variableName: undefined,
 				parentComponentId,
 				// Add collection info for the wrapper entry

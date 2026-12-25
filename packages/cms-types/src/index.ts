@@ -914,6 +914,9 @@ export interface ManifestEntry {
 	 *  expression (`{VAR}`) or a key whose value lives elsewhere. Such an entry is locked
 	 *  in the editor instead of failing on save. */
 	textResolved?: boolean
+	/** True for a `<ul>` or `<ol>` its template spells out with plain items: it is edited and saved
+	 *  as a whole. `text` holds one item per line, `sourceSnippet` the list and nothing else. */
+	isList?: boolean
 
 	// === Reference field metadata ===
 

@@ -63,6 +63,7 @@ import {
 	saveEditsToStorage,
 	saveImageEditsToStorage,
 } from './storage.ts'
+import { getListItems, getListText, insertLines, setupListEditing } from './list-editing.ts'
 import { STRINGS } from './strings.ts'
 import type { Attribute } from './types.ts'
 import type {
@@ -953,6 +954,12 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	const stylingAllowed = manifestEntry?.allowStyling !== false
 	// A marked field declared multi-line (`n.textarea()`) takes line breaks; the value is saved with `\n`.
 	const takesLineBreaks = getMarkedFieldType(signals.manifest.value, manifestEntry) === 'textarea'
+	const isList = manifestEntry.isList === true
+	if (isList) setupListEditing(el, () => el.dispatchEvent(new Event('input', { bubbles: true })), editModeSignal)
+	const insertText = (text: string, html: string, range: Range | null) => {
+		if (!isList) applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		else if (insertLines(el, text, range)) el.dispatchEvent(new Event('input', { bubbles: true }))
+	}
 
 	el.addEventListener('beforeinput', (e) => {
 		if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
@@ -989,7 +996,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		}
 		const selection = window.getSelection()
 		const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-		applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		insertText(text, html, range)
 	}, { signal: editModeSignal })
 
 	el.addEventListener('drop', (e) => {
@@ -1004,7 +1011,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			const selection = window.getSelection()
 			range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
 		}
-		applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		insertText(text, html, range)
 	}, { signal: editModeSignal })
 
 	// Setup color tracking for elements with colorClasses in manifest
@@ -1016,7 +1023,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	if (!signals.pendingChanges.value.has(cmsId)) {
 		const preEagerPaint = preEagerPaintDomState.get(cmsId)
 		const originalHTML = preEagerPaint?.html ?? el.innerHTML
-		const originalText = preEagerPaint?.text ?? getEditableTextFromElement(el)
+		const originalText = isList ? manifestEntry.text : preEagerPaint?.text ?? getEditableTextFromElement(el)
 
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 
@@ -1259,7 +1266,8 @@ export function handleElementChange(
 
 	// For styled content, use innerHTML as newText to preserve the styled spans
 	// For plain text, use the extracted text
-	const newText = hasStyled ? getEditableHtmlFromElement(el) : getEditableTextFromElement(el)
+	const isList = signals.manifest.value.entries[cmsId]?.isList === true
+	const newText = isList ? getListText(el) : hasStyled ? getEditableHtmlFromElement(el) : getEditableTextFromElement(el)
 
 	const textChanged = newText !== change.originalText
 	// Also consider as changed if HTML differs (e.g., styling like bold was applied)
@@ -1554,6 +1562,11 @@ async function saveDirtyChanges(
 				sourcePath: entry?.sourcePath ?? '',
 				sourceLine: entry?.sourceLine ?? 0,
 				sourceSnippet: entry?.sourceSnippet ?? '',
+			}
+
+			if (entry?.isList) {
+				payload.listItems = getListItems(change.element)
+				return payload
 			}
 
 			if (change.childCmsElements && change.childCmsElements.length > 0) {

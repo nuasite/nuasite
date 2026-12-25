@@ -4,12 +4,15 @@ import { parse as parseYaml, parseDocument, stringify as stringifyYaml, visit as
 import { pickSiblingTarget } from '../astro-image-paths.ts'
 import { getProjectRoot } from '../config.ts'
 import type { AttributeChangePayload, ChangePayload, SaveBatchRequest } from '../editor/types.ts'
+import { isInlineFormatting } from '../html-processor.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
 import type { CmsManifest, ManifestEntry } from '../types.ts'
 import { acquireFileLock, escapeRegex, escapeReplacement, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
 import { elementOnLine, findElements, lineEnd, lineStart, locateSnippet, NAMED_ENTITIES, pickElement, selfClosingSlash } from './element-span.ts'
+import { applyListChange } from './template-list.ts'
+import { escapeTemplateText } from './template-text.ts'
 
 export interface SaveBatchResponse {
 	updated: number
@@ -931,6 +934,12 @@ export function applyTextChange(
 ): { success: true; content: string } | { success: false; error: string } {
 	const { sourceSnippet: recordedSnippet, originalValue, newValue, htmlValue } = change
 
+	if (change.listItems) return applyListChange(content, change, change.listItems, isInlineFormatting)
+	// An editor older than the site does not know the list is one element: its plain text would merge the items.
+	if (manifest.entries[change.cmsId]?.isList) {
+		return { success: false, error: 'This editor cannot save a list as a whole. Reload the page to get the current one' }
+	}
+
 	if (!recordedSnippet || !originalValue) {
 		if (change.attributeChanges && change.attributeChanges.length > 0) {
 			return { success: true, content }
@@ -1263,21 +1272,6 @@ const TEMPLATE_SOURCE = /\.(astro|mdx)$/i
 
 function isTemplateSource(sourcePath: string | undefined): boolean {
 	return !!sourcePath && TEMPLATE_SOURCE.test(sourcePath)
-}
-
-const TEMPLATE_TEXT_ESCAPES: Record<string, string> = { '{': '&#123;', '}': '&#125;', '<': '&lt;' }
-
-/**
- * Spell typed text so a template reads it as text. The editor's own markup stays:
- * the `<br>` and `{{cms:…}}` markers of a plain value, and the tags of an html
- * value, whose text the browser already wrote with `&lt;` for a typed `<`.
- */
-function escapeTemplateText(text: string, html: boolean): string {
-	const markup = html ? /(<[^>]*>|\{\{cms:[^}]+\}\})/ : /(<br>|\{\{cms:[^}]+\}\})/
-	return text
-		.split(markup)
-		.map((part, i) => i % 2 === 1 ? part : part.replace(/[{}<]/g, ch => TEMPLATE_TEXT_ESCAPES[ch] ?? ch))
-		.join('')
 }
 
 /** Is `text`, as found in the element's content, the whole of a quoted string? */

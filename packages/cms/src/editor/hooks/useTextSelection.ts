@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { CSS, TIMING } from '../constants.ts'
+import { selectsSeveralItems } from '../list-editing.ts'
 import * as signals from '../signals.ts'
 import { getTextSelection, type TextSelection } from '../text-styling.ts'
 import { isElementInCmsUI, usePositionTracking } from './utils.ts'
@@ -89,7 +90,9 @@ export function useTextSelection(): TextSelectionState {
 				element = element.parentElement
 			}
 
-			if (!cmsElement) {
+			// A style wraps the selection in one span, which cannot reach over several list items.
+			const isList = cmsElement?.matches('ul, ol') && !!signals.manifest.value.entries[cmsElement.getAttribute(CSS.ID_ATTRIBUTE) ?? '']?.isList
+			if (!cmsElement || (isList && selectsSeveralItems(cmsElement))) {
 				setState(INITIAL_STATE)
 				return
 			}
