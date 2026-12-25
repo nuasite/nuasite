@@ -43,18 +43,26 @@ export function markdownRegionLookup(pageFiles: readonly string[], collections: 
 		if (!shown) return undefined
 		read ??= collectionsReadBy(pageFiles, collections)
 		const names = await read
-		const firstWords = text.match(/[\p{L}\p{N}]+/gu)?.slice(0, 5) ?? []
 		const found = await Promise.all(
 			all.filter(({ name }) => names.has(name)).map(async (entry) => {
 				const body = (await parseMarkdownContent(entry))?.body
-				// Parsing the markdown of a whole collection takes long, and few bodies hold these words.
-				if (!body || !firstWords.every(word => body.includes(word))) return []
-				return letters(markdownText(body)) === shown ? [entry] : []
+				return body && lettersOf(entry.file, body) === shown ? [entry] : []
 			}),
 		)
 		const [entry, ...others] = found.flat()
 		return others.length === 0 ? entry : undefined
 	}
+}
+
+/** What the body of each file reads as, kept until the body changes: parsing the markdown of a whole collection takes long. */
+const readBodies = new Map<string, { body: string; letters: string }>()
+
+function lettersOf(file: string, body: string): string {
+	const known = readBodies.get(file)
+	if (known?.body === body) return known.letters
+	const read = { body, letters: letters(markdownText(body)) }
+	readBodies.set(file, read)
+	return read.letters
 }
 
 /** Letters and digits alone: quotes, dashes and spacing change when markdown is rendered. */

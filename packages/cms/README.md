@@ -483,7 +483,7 @@ nua({ cms: { cmsConfig: { editing: 'mixed' } } })
 
 - `'auto'` (default): every text and image the editor can trace to a source by matching, as without the setting. `data-nua-field` is ignored.
 - `'mixed'`: the same, and an element marked with `data-nua-field` is edited through its address, never by matching.
-- `'explicit'`: only elements marked with `data-nua-field` (and components). Nothing in the page is found by matching. The SEO panel still edits the page's head (`<title>`, meta tags).
+- `'explicit'`: only elements marked with `data-nua-field` (and components). Nothing in the page is found by matching, except a whole Markdown body: it opens in the Markdown editor when its file, or the one entry that reads the same, is known. The SEO panel still edits the page's head (`<title>`, meta tags).
 
 It is read from the Astro config source like `locale`, so it only takes effect written as a string literal (or a top-level `const`) where the CMS options are passed. The Astro dev server and `createEditorHost` both read it; the editor host reads it again when `invalidate` is told the Astro config changed.
 

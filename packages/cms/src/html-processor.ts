@@ -2,6 +2,7 @@ import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedHTMLElement, parse } from 'node-html-parser'
 import path from 'node:path'
 import { getProjectRoot } from './config.ts'
+import { decodeEntities } from './handlers/element-span.ts'
 import { scannedCollection } from './handlers/field-ops.ts'
 import { findTemplateLists, locateTemplateList, templateListKey, templateListText } from './handlers/template-list.ts'
 import { projectFiles } from './project/context.ts'
@@ -26,6 +27,12 @@ import { generateStableId, resolveSourcePath } from './utils.ts'
 
 /** Type for parsed HTML element nodes from node-html-parser */
 type HTMLNode = ParsedHTMLElement
+
+/** The text an element shows. The parser leaves the inside of `<pre>` as one piece of text, its tags included. */
+function shownText(node: HTMLNode): string {
+	if (node.tagName === 'PRE') return decodeEntities(node.innerHTML.replace(/<[^>]*>/g, ''))
+	return node.childNodes.map(child => child.nodeType === 1 ? shownText(child as HTMLNode) : child.nodeType === 3 ? child.text : '').join('')
+}
 
 /** Check whether any ancestor of `node` (inclusive) has `data-astro-source-file`. */
 function hasAncestorSourceFile(node: HTMLNode): boolean {
@@ -800,7 +807,10 @@ export async function processHtml(
 		if (!findMarkdownRegion || !parent?.tagName || (ownId && fieldTargets.has(ownId))) return false
 		const children = parent.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
 		if (children[0] !== markerEl || children.some(child => child.hasAttribute('data-astro-source-file'))) return false
-		const entry = await findMarkdownRegion({ file, text: parent.text })
+		// Text of the template next to the body, or another body: the later markers are still in place here.
+		if (parent.childNodes.some(child => child.nodeType === 3 && child.text.trim())) return false
+		if (parent.querySelector('[data-cms-markdown-content]')) return false
+		const entry = await findMarkdownRegion({ file, text: shownText(parent) })
 		if (!entry) return false
 		const id = ownId ?? getNextId()
 		parent.setAttribute(attributeName, id)

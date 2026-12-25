@@ -1,3 +1,4 @@
+import type { EditingMode } from '@nuasite/cms-types'
 import { expect, test } from 'bun:test'
 import path from 'node:path'
 import { processHtml } from '../../src/html-processor'
@@ -29,8 +30,8 @@ withTempDir('An entry body on a page that is not its own', getCtx => {
 		await ctx.writeFile('src/content/pages/other.md', '---\ntitle: Other\n---\n\nSomething else.\n')
 	}
 
-	async function process(html: string, collections = { pages: collection('pages', 'welcome', 'other') }) {
-		const options = createOptions({ generateManifest: true, findMarkdownRegion: markdownRegionLookup([PAGE], collections) })
+	async function process(html: string, collections = { pages: collection('pages', 'welcome', 'other') }, editing: EditingMode = 'auto') {
+		const options = createOptions({ generateManifest: true, editing, findMarkdownRegion: markdownRegionLookup([PAGE], collections) })
 		const result = await processHtml(html, '/', options, sharedGenerator.getNextId)
 		expect(result.html).not.toContain('data-cms-markdown-content')
 		return { ...result, regions: Object.values(result.entries).filter(entry => entry.contentPath) }
@@ -61,6 +62,40 @@ withTempDir('An entry body on a page that is not its own', getCtx => {
 
 		await getCtx().writeFile('src/content/pages/copy.md', BODY)
 		expect((await process(`<div>${RENDERED}</div>`, { pages: collection('pages', 'welcome', 'copy') })).regions).toEqual([])
+	})
+
+	test('stays as it was next to another body, text of the template or a component in the same element', async () => {
+		await writePage(getCtx())
+		const body = (slug: string, text: string) =>
+			`<p data-cms-markdown-content="${path.join(getCtx().tempDir, `src/content/pages/${slug}.md`)}">${text}</p>`
+		const welcome = body('welcome', 'First')
+		for (
+			const inner of [
+				welcome + body('other', 'Something else.'),
+				`${welcome} Updated today`,
+				`${welcome}<aside data-astro-source-file="/project/src/components/Note.astro">Note</aside>`,
+			]
+		) {
+			expect((await process(`<div>${inner}</div>`)).regions).toEqual([])
+		}
+	})
+
+	test('is not certain when another one reads the same with markup or an entity in a word', async () => {
+		await writePage(getCtx())
+		await getCtx().writeFile('src/content/pages/a.md', 'Caf&eacute; **w**orld\n')
+		await getCtx().writeFile('src/content/pages/b.md', 'Café world\n')
+		const rendered = '<div><p data-cms-markdown-content>Café <strong>w</strong>orld</p></div>'
+		expect((await process(rendered, { pages: collection('pages', 'a', 'b') })).regions).toEqual([])
+	})
+
+	test('is found with a highlighted block of code in it, also when only marked elements are edited', async () => {
+		await writePage(getCtx())
+		await getCtx().writeFile(WELCOME, 'Run it:\n\n```html\n<b>bun</b> dev\n```\n')
+		const code = '<pre class="astro-code"><code><span class="line"><span>&lt;b&gt;bun&lt;/b&gt;</span> dev</span></code></pre>'
+		const html = `<div><p data-cms-markdown-content>Run it:</p>\n${code}</div>`
+		for (const editing of ['auto', 'explicit'] as const) {
+			expect((await process(html, undefined, editing)).regions.map(entry => entry.contentPath)).toEqual([WELCOME])
+		}
 	})
 
 	test('is not looked for in a collection the page does not read', async () => {
