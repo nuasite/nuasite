@@ -10,6 +10,7 @@ import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
 import type { CmsManifest, ManifestEntry } from '../types.ts'
 import { acquireFileLock, escapeRegex, escapeReplacement, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
+import { isWithin, moveRange, placeOf, type Range, SOURCE_CHANGED } from './change-place.ts'
 import { elementOnLine, findElements, lineEnd, lineStart, locateSnippet, NAMED_ENTITIES, pickElement, selfClosingSlash } from './element-span.ts'
 import { applyListChange } from './template-list.ts'
 import { escapeTemplateText } from './template-text.ts'
@@ -129,60 +130,85 @@ export async function applyChanges(
 	// the same save also edits that text, the element already shows the new one.
 	const newTextOf = new Map(changes.filter(isText).map(change => [change.cmsId, change.newValue]))
 	const identityOf = (cmsId: string): ElementIdentity | undefined => {
-		const entry = manifest.entries[cmsId]
+		const entry = originOf.get(cmsId) ?? manifest.entries[cmsId]
 		if (!entry) return undefined
 		const edited = newTextOf.get(cmsId)
-		return { tag: entry.tag, text: edited !== undefined ? [entry.text, edited] : entry.text }
+		return { tag: entry.tag, text: edited !== undefined ? [entry.text ?? '', edited] : entry.text }
+	}
+	const originOf = new Map(changes.flatMap(({ cmsId, origin }) => origin ? [[cmsId, origin]] : []))
+
+	const refuse = ({ cmsId }: ChangePayload, error: string) => failedChanges.push({ cmsId, error })
+	// All changes are judged on the file as it was read; the place of each then moves with what the others write.
+	const places = new Map<ChangePayload, Range>()
+	for (const change of sortedChanges) {
+		const place = placeOf(content, change, originUrl)
+		if (place) places.set(change, place)
+		else refuse(change, SOURCE_CHANGED)
 	}
 
 	for (const change of sortedChanges) {
-		// Handle image changes
-		if (change.imageChange) {
-			const result = await applyImageChange(newContent, change, absFilePath, originUrl)
-			if (result.success) {
-				newContent = result.content
-				if (result.fileOp) fileOps.push(result.fileOp)
-				appliedCount++
-			} else {
-				failedChanges.push({ cmsId: change.cmsId, error: result.error })
-			}
+		const place = places.get(change)
+		if (!place) continue
+		const result = await applyChange(newContent, change)
+		for (const failed of result.failed) refuse(change, failed)
+		if (result.content === undefined) continue
+		// The writers search on when a value is not where they look first. An import is where the image on the checked line gets its file.
+		if (!result.rewritesImport && !isWithin(newContent, result.content, place)) {
+			refuse(change, SOURCE_CHANGED)
 			continue
 		}
-
-		// Handle style class changes (colors, text styles, bg images)
-		if (change.styleChange) {
-			const result = applyColorChange(newContent, change, identityOf(change.cmsId))
-			if (result.success) {
-				newContent = result.content
-				appliedCount++
-			} else {
-				failedChanges.push({ cmsId: change.cmsId, error: result.error })
-			}
+		if (result.content === newContent) {
+			if (!saysTheSame(change) && result.failed.length === 0) refuse(change, 'Nothing in the source could be changed for this edit')
 			continue
 		}
-
-		// Handle attribute changes
-		if (change.attributeChanges && change.attributeChanges.length > 0) {
-			const result = applyAttributeChanges(newContent, change, identityOf(change.cmsId))
-			if (result.appliedCount > 0) {
-				newContent = result.content
-				appliedCount++
-			}
-			failedChanges.push(...result.failedChanges)
-			continue
-		}
-
-		// Text content change
-		const result = applyTextChange(newContent, change, manifest)
-		if (result.success) {
-			newContent = result.content
-			appliedCount++
-		} else {
-			failedChanges.push({ cmsId: change.cmsId, error: result.error })
-		}
+		const grownBy = result.content.length - newContent.length
+		const written = result.rewritesImport ? changedRange(newContent, result.content) : place
+		for (const [other, range] of places) places.set(other, moveRange(range, written, grownBy))
+		newContent = result.content
+		if (result.fileOp) fileOps.push(result.fileOp)
+		appliedCount++
 	}
 
 	return { newContent, appliedCount, failedChanges, fileOps }
+
+	/** `content` is missing when nothing of the change could be written. */
+	async function applyChange(
+		current: string,
+		change: ChangePayload,
+	): Promise<{ content?: string; failed: string[]; fileOp?: PendingFileOp; rewritesImport?: boolean }> {
+		if (change.attributeChanges?.length && !change.imageChange && !change.styleChange) {
+			const result = applyAttributeChanges(current, change, identityOf(change.cmsId))
+			return { content: result.appliedCount > 0 ? result.content : undefined, failed: result.failedChanges.map(({ error }) => error) }
+		}
+		if (change.imageChange) {
+			const result = await applyImageChange(current, change, absFilePath, originUrl)
+			if (!result.success) return { failed: [result.error] }
+			return { content: result.content, failed: [], fileOp: result.fileOp, rewritesImport: result.fileOp !== undefined }
+		}
+		// Style classes: colors, text styles, bg images
+		const result = change.styleChange
+			? applyColorChange(current, change, identityOf(change.cmsId))
+			: applyTextChange(current, change, manifest)
+		return result.success ? { content: result.content, failed: [] } : { failed: [result.error] }
+	}
+}
+
+/** Whether a change asks for the value the source has already. */
+function saysTheSame({ imageChange, styleChange, attributeChanges, originalValue, newValue, htmlValue }: ChangePayload): boolean {
+	if (imageChange) return false
+	if (styleChange) return styleChange.oldClass === styleChange.newClass
+	if (attributeChanges?.length) return attributeChanges.every(({ oldValue, newValue: value }) => oldValue === value)
+	return htmlValue === undefined && originalValue === newValue
+}
+
+/** The part of `before` that `after` has something else in. */
+function changedRange(before: string, after: string): Range {
+	const shorter = Math.min(before.length, after.length)
+	let start = 0
+	while (start < shorter && before[start] === after[start]) start++
+	let same = 0
+	while (same < shorter - start && before[before.length - 1 - same] === after[after.length - 1 - same]) same++
+	return { start, end: before.length - same }
 }
 
 export async function applyImageChange(
@@ -786,8 +812,10 @@ function replaceLiteralInSnippet(
 	snippet: string,
 	oldValue: string,
 	newValue: string,
+	line: number,
 ): string | undefined {
-	if (!content.includes(snippet)) return undefined
+	const at = locateSnippet(content, snippet, line)
+	if (at < 0) return undefined
 
 	const safeNewValue = escapeReplacement(newValue)
 	const escapedOld = escapeRegex(oldValue)
@@ -795,7 +823,7 @@ function replaceLiteralInSnippet(
 		const pattern = new RegExp(`${quote}(${escapedOld})${quote}`)
 		if (!pattern.test(snippet)) continue
 		const updated = snippet.replace(pattern, `${quote}${safeNewValue}${quote}`)
-		if (updated !== snippet) return content.replace(snippet, escapeReplacement(updated))
+		if (updated !== snippet) return content.slice(0, at) + updated + content.slice(at + snippet.length)
 	}
 	return undefined
 }
@@ -880,6 +908,7 @@ export function applyAttributeChanges(
 							snippet,
 							attrOldValue,
 							attrNewValue,
+							targetLine,
 						)
 						if (snippetResult) {
 							newContent = snippetResult
@@ -949,7 +978,7 @@ export function applyTextChange(
 
 	// An identical snippet can sit elsewhere in the file (a repeated card, the
 	// same heading twice), so the write is anchored at the element's own line.
-	const entry = manifest.entries[change.cmsId]
+	const entry = change.origin ?? manifest.entries[change.cmsId]
 	const pickIn = (snippet: string) => entry?.tag ? pickElement(snippet, findElements(snippet, 0, snippet.length, entry.tag), entry.text) : null
 
 	let lineSnippet = recordedSnippet
@@ -1010,6 +1039,11 @@ export function applyTextChange(
 	if (placeholderPattern.test(originalValue)) {
 		const typedPart = templateText ? asTemplateText : asText
 		return applyTextChangeWithPlaceholders(insideYaml, content, snippetAt, sourceSnippet, originalValue, newText, typedPart, innerFrom, innerTo)
+	}
+
+	// A child the original did not have can only be looked up by its ID, which may name another element by now.
+	if (change.origin && /\{\{cms:[^}]+\}\}/.test(newText)) {
+		return { success: false, error: 'Placeholder structure mismatch between original and new values' }
 	}
 
 	// No placeholders — resolve and match directly

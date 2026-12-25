@@ -259,8 +259,22 @@ export interface StyleChangePayload {
 	sourceSnippet?: string
 }
 
+/**
+ * What the edited element was when its edit began. The ID in a change names an element of one render only,
+ * so the server reads nothing about the element by it when this is sent.
+ */
+export interface ChangeOrigin {
+	/** Path of the page the element is on. */
+	page: string
+	tag: string
+	text?: string
+	variableName?: string
+	allowStyling?: boolean
+}
+
 export interface ChangePayload {
 	cmsId: string
+	origin?: ChangeOrigin
 	newValue: string
 	/** Original value to find and replace within the source snippet */
 	originalValue: string
@@ -553,7 +567,16 @@ export interface SeoEditorState {
 }
 
 /** Represents a pending SEO field change */
+/** Where a SEO tag was written, and with what value, when its edit began. */
+export interface SeoEditSource {
+	sourcePath: string
+	sourceLine: number
+	sourceSnippet: string
+	value: string
+}
+
 export interface PendingSeoChange {
+	source?: SeoEditSource
 	/** The SEO element's id */
 	id: string
 	/** Original value */
