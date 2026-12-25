@@ -351,7 +351,7 @@ export function MarkdownEditorOverlay() {
 		return (
 			<div
 				style={{ zIndex: Z_INDEX.MODAL }}
-				class="fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 px-5 py-3 bg-cms-dark/95 border border-white/15 rounded-cms-pill shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md"
+				class="fixed bottom-6 inset-x-4 mx-auto w-fit flex items-center gap-3 px-5 py-3 bg-cms-dark/95 border border-white/15 rounded-cms-pill shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-md"
 				data-cms-ui
 				onMouseDown={stopPropagation}
 				onClick={stopPropagation}
@@ -430,7 +430,7 @@ export function MarkdownEditorOverlay() {
 				}}
 			>
 				{/* Header */}
-				<div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
+				<div class="flex items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-white/10">
 					<div class="flex items-center gap-3 flex-1 min-w-0">
 						<div class="flex items-center text-white shrink-0">
 							<svg
@@ -454,17 +454,18 @@ export function MarkdownEditorOverlay() {
 							{(page.frontmatter.title as string) || (page.frontmatter.name as string) || (isDataCollection ? 'Entry name' : 'Page title')}
 						</span>
 						{activeCollectionDef && (
-							<span class="shrink-0 px-2 py-0.5 text-xs font-medium text-white/70 bg-white/10 rounded-full border border-white/15">
+							<span class="hidden sm:inline shrink-0 px-2 py-0.5 text-xs font-medium text-white/70 bg-white/10 rounded-full border border-white/15">
 								{activeCollectionDef.label}
 							</span>
 						)}
 					</div>
-					<div class="flex items-center gap-2 shrink-0">
+					<div class="flex items-center gap-1 sm:gap-2 shrink-0">
 						{!isDataCollection && (
 							<button
 								type="button"
 								onClick={() => setShowFrontmatter(!showFrontmatter)}
-								class={`px-3 py-2 text-sm rounded-cms-pill transition-colors flex items-center gap-1.5 ${
+								aria-label={`${showFrontmatter ? 'Hide' : 'Show'} Metadata`}
+								class={`px-2 sm:px-3 py-2 text-sm rounded-cms-pill transition-colors flex items-center gap-1.5 ${
 									showFrontmatter
 										? 'bg-white/20 text-white'
 										: 'text-white/70 hover:text-white hover:bg-white/10'
@@ -489,7 +490,8 @@ export function MarkdownEditorOverlay() {
 										d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
 									/>
 								</svg>
-								{showFrontmatter ? 'Hide' : 'Show'} Metadata
+								{/* On a phone the icons stand alone, so that Cancel and Save fit. */}
+								<span class="hidden sm:inline">{showFrontmatter ? 'Hide' : 'Show'} Metadata</span>
 								<svg
 									class={`w-3.5 h-3.5 transition-transform ${showFrontmatter ? 'rotate-180' : ''}`}
 									fill="none"
@@ -509,7 +511,8 @@ export function MarkdownEditorOverlay() {
 							<button
 								type="button"
 								onClick={handlePreview}
-								class={`px-3 py-2 text-sm rounded-cms-pill transition-colors flex items-center gap-1.5 ${
+								aria-label="Preview"
+								class={`px-2 sm:px-3 py-2 text-sm rounded-cms-pill transition-colors flex items-center gap-1.5 ${
 									isPreview
 										? 'bg-white/20 text-white'
 										: 'text-white/70 hover:text-white hover:bg-white/10'
@@ -534,7 +537,7 @@ export function MarkdownEditorOverlay() {
 										d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
 									/>
 								</svg>
-								Preview
+								<span class="hidden sm:inline">Preview</span>
 							</button>
 						)}
 						<CancelButton onClick={handleCancel} />
@@ -542,7 +545,13 @@ export function MarkdownEditorOverlay() {
 							{isSaving && <Spinner size="sm" className="text-cms-primary-text" />}
 							{isSaving
 								? (isCreateMode ? 'Creating...' : 'Saving...')
-								: (isCreateMode ? `Create ${collectionLabel}` : 'Save')}
+								: (isCreateMode
+									? (
+										<span>
+											Create<span class="hidden sm:inline">{` ${collectionLabel}`}</span>
+										</span>
+									)
+									: 'Save')}
 						</PrimaryButton>
 					</div>
 				</div>
