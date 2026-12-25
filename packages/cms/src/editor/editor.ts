@@ -6,7 +6,6 @@ import {
 	fetchPageManifest,
 	type FieldEdit,
 	fieldEntryKey,
-	getMarkdownContent,
 	readFieldHash,
 	saveBatchChanges,
 	saveFieldEdits,
@@ -2049,11 +2048,12 @@ async function saveDirtyChanges(
 		clearHistory()
 
 		// Close the dialogs whose edits were sent. An entry in the Markdown editor or the form of a new page was
-		// not: it has its own save, and closing it would lose what was typed there. An image can be picked for either.
+		// not: it has its own save, and closing it would lose what was typed there. An image can be picked for any
+		// dialog that stays open.
 		signals.closeAttributeEditor()
 		signals.closeColorEditor()
 		if (signals.dirtySeoChangesCount.value === 0) signals.closeSeoEditor()
-		if (!signals.isMarkdownEditorOpen.value && !signals.isCreatePageOpen.value) signals.resetMediaLibraryState()
+		if (!signals.isMarkdownEditorOpen.value && !signals.isCreatePageOpen.value && !signals.isSeoEditorOpen.value) signals.resetMediaLibraryState()
 
 		onStateChange?.()
 		return { success: true, updated: result.updated }
@@ -2173,7 +2173,7 @@ function setupMarkdownClickHandler(
 
 		// Fetch the markdown content from the API
 		try {
-			const result = await getMarkdownContent(config.apiBase, contentPath)
+			const result = await signals.readSavedEntry(config.apiBase, contentPath)
 
 			if (!result) {
 				signals.showToast(STRINGS.editor.markdownContentMissing, 'error')

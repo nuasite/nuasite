@@ -25,11 +25,14 @@ export function findSeoField(seo: PageSeoData | undefined, id: string): SeoField
 	return seoFields(seo).find(field => field.id === id)
 }
 
-/** Where the tag is written, to keep with an edit of it from its beginning. */
-export function seoEditSource(seo: PageSeoData | undefined, id: string): SeoEditSource | undefined {
+/**
+ * Where the tag is written, to keep with an edit made over `originalValue`. Unknown while `seo` has another value
+ * there: after a save it still names the place of the value that the save has replaced.
+ */
+export function seoEditSource(seo: PageSeoData | undefined, id: string, originalValue: string): SeoEditSource | undefined {
 	const field = findSeoField(seo, id)
-	if (!field?.sourcePath) return undefined
-	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: seoFieldValue(field) }
+	if (!field?.sourcePath || seoFieldValue(field) !== originalValue) return undefined
+	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: originalValue }
 }
 
 /**
@@ -38,8 +41,7 @@ export function seoEditSource(seo: PageSeoData | undefined, id: string): SeoEdit
  * server refuses.
  */
 export function seoChangePayload({ id, newValue, originalValue, source: known }: PendingSeoChange, seo?: PageSeoData): ChangePayload {
-	const current = known ? undefined : seoEditSource(seo, id)
-	const source = known ?? (current?.value === originalValue ? current : undefined)
+	const source = known ?? seoEditSource(seo, id, originalValue)
 	return {
 		cmsId: id,
 		newValue,

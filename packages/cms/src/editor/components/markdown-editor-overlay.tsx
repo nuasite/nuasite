@@ -10,11 +10,13 @@ import { MDX_EXPR_PREFIX } from '../milkdown-mdx-plugin.tsx'
 import {
 	config,
 	currentMarkdownPage,
+	currentPageCollection,
 	isMarkdownPreview,
 	manifest,
 	markdownEditorState,
 	pendingCollectionEntries,
 	resetMarkdownEditorState,
+	setMarkdownPage,
 	showConfirmDialog,
 	showToast,
 	startRedirectCountdown,
@@ -22,12 +24,25 @@ import {
 } from '../signals.ts'
 import { clearMarkdownDraft } from '../storage.ts'
 import { STRINGS } from '../strings.ts'
-import type { FieldDefinition } from '../types.ts'
+import type { FieldDefinition, MarkdownPageEntry } from '../types.ts'
 import { CreateModeFrontmatter, EditModeFrontmatter } from './frontmatter-fields.tsx'
 import { FrontmatterSidebar, partitionFields } from './frontmatter-sidebar.tsx'
 import { MarkdownInlineEditor } from './markdown-inline-editor.tsx'
 import { CancelButton, PrimaryButton } from './modal-shell.tsx'
 import { Spinner } from './spinner.tsx'
+
+/** Whether the entry still has the values that were sent, or the user went on editing while the save ran. */
+function hasSameValues(sent: MarkdownPageEntry, now: MarkdownPageEntry): boolean {
+	const values = ({ slug, content, frontmatter }: MarkdownPageEntry) => JSON.stringify([slug, content, frontmatter])
+	return values(sent) === values(now)
+}
+
+/** The fields as an update writes them: one that was empty in the create form, which leaves it out, and still is, stays out. */
+function withoutUntouchedFields(sent: Record<string, unknown>, now: Record<string, unknown>): Record<string, unknown> {
+	const written = omitEmptyOnCreate(sent)
+	const filled = omitEmptyOnCreate(now)
+	return Object.fromEntries(Object.entries(now).filter(([key]) => key in filled || key in written))
+}
 
 /**
  * Wrapper component that renders the editor in place of markdown content.
@@ -69,6 +84,7 @@ export function MarkdownEditorOverlay() {
 	const originalHTMLRef = useRef<string | null>(null)
 	const previewTargetRef = useRef<HTMLElement | null>(null)
 	const editorInstanceRef = useRef<Editor | null>(null)
+	const reportChangesRef = useRef(() => {})
 
 	// Lock page scroll while the modal overlay is visible (not during preview).
 	// scrollbar-gutter: stable reserves space for the scrollbar so the page
@@ -146,61 +162,75 @@ export function MarkdownEditorOverlay() {
 		))
 	}, [])
 
-	const handleSave = useCallback(
-		async (content: string) => {
-			if (isSaving) return
-			const currentPage = currentMarkdownPage.value
-			if (!currentPage) return
+	/** The entry's body as the page will show it: what a preview shows there, or else what the editor holds. */
+	const readShownHTML = useCallback((wrapper: HTMLElement): string | null => {
+		if (isMarkdownPreview.value) return wrapper.innerHTML
+		try {
+			return editorInstanceRef.current?.ctx.get(editorViewCtx).dom.innerHTML ?? null
+		} catch {
+			return null
+		}
+	}, [])
 
-			setIsSaving(true)
-			try {
-				await flushPendingEntries()
-				const result = await updateMarkdownPage(config.value.apiBase, {
-					filePath: currentPage.filePath,
-					content,
-					frontmatter: currentPage.frontmatter,
-				})
+	const handleSave = useCallback(async () => {
+		if (isSaving) return
+		reportChangesRef.current()
+		const sent = currentMarkdownPage.value
+		if (!sent) return
+		// An entry opened from the collections browser need not be the one that the page shows.
+		const isOnPage = !isDataCollection
+			&& (markdownEditorState.value.activeElementId !== null || currentPageCollection.value?.sourcePath === sent.filePath)
+		const wrapper = isOnPage ? findMarkdownWrapper() : null
+		const sentHTML = wrapper && readShownHTML(wrapper)
 
-				if (result.success) {
-					// Keep the preview HTML in place so user sees changes immediately
-					// If not in preview mode, inject editor HTML into the page element
-					if (editorInstanceRef.current && !isPreview) {
-						const el = findMarkdownWrapper()
-						if (el) {
-							try {
-								const view = editorInstanceRef.current.ctx.get(editorViewCtx)
-								el.innerHTML = view.dom.innerHTML
-							} catch {
-								// If we can't get editor HTML, leave the page as-is
-							}
-						}
-					}
-					// Clear the original ref without restoring — we want to keep the new content visible
-					originalHTMLRef.current = null
-					setIsPreview(false)
-					isMarkdownPreview.value = false
-					setIsSaving(false)
-
-					clearMarkdownDraft(currentPage.filePath)
-					showToast(STRINGS.markdown.saveSuccess, 'success')
-					// Clear pending entry navigation so editor doesn't auto-open after save
-					sessionStorage.removeItem(STORAGE_KEYS.PENDING_ENTRY_NAVIGATION)
-					resetMarkdownEditorState()
-				} else {
-					showToast(result.error || STRINGS.markdown.saveFailed, 'error')
-					setIsSaving(false)
-				}
-			} catch (error) {
-				const message = error instanceof Error ? error.message : 'Unknown error'
-				showToast(STRINGS.markdown.saveFailedDetails(message), 'error')
-				setIsSaving(false)
+		setIsSaving(true)
+		try {
+			await flushPendingEntries()
+			const result = await updateMarkdownPage(config.value.apiBase, {
+				filePath: sent.filePath,
+				content: sent.content,
+				frontmatter: sent.frontmatter,
+			})
+			if (!result.success) {
+				showToast(result.error || STRINGS.markdown.saveFailed, 'error')
+				return
 			}
-		},
-		[isSaving, isPreview, findMarkdownWrapper],
-	)
+
+			showToast(STRINGS.markdown.saveSuccess, 'success')
+			// Clear pending entry navigation so editor doesn't auto-open after save
+			sessionStorage.removeItem(STORAGE_KEYS.PENDING_ENTRY_NAVIGATION)
+			// Show what was saved at once; an open preview stays, and goes back to it when it closes.
+			if (wrapper && sentHTML !== null) {
+				if (isMarkdownPreview.value) originalHTMLRef.current = sentHTML
+				else wrapper.innerHTML = sentHTML
+			}
+
+			reportChangesRef.current()
+			const now = currentMarkdownPage.value
+			if (now?.filePath === sent.filePath && !hasSameValues(sent, now)) {
+				// What was typed while the save ran was not sent: it stays in the editor, unsaved, with its draft.
+				setMarkdownPage({ ...now, isDirty: true })
+				return
+			}
+			clearMarkdownDraft(sent.filePath)
+			// The editor was closed meanwhile, and can hold another entry.
+			if (now?.filePath !== sent.filePath) return
+			// Clear the original ref without restoring: the page keeps showing what was saved
+			originalHTMLRef.current = null
+			setIsPreview(false)
+			isMarkdownPreview.value = false
+			resetMarkdownEditorState()
+		} catch (error) {
+			const message = error instanceof Error ? error.message : 'Unknown error'
+			showToast(STRINGS.markdown.saveFailedDetails(message), 'error')
+		} finally {
+			setIsSaving(false)
+		}
+	}, [isSaving, isDataCollection, findMarkdownWrapper])
 
 	const handleCreate = useCallback(async () => {
 		if (isSaving) return
+		reportChangesRef.current()
 		const currentPage = currentMarkdownPage.value
 		const opts = markdownEditorState.value.createOptions
 		if (!currentPage || !opts) return
@@ -242,6 +272,28 @@ export function MarkdownEditorOverlay() {
 				const redirectUrl = resolveCreateRedirectUrl(opts.collectionDefinition.entries ?? [], slug)
 
 				showToast(STRINGS.markdown.pageCreated, 'success')
+				reportChangesRef.current()
+				const { currentPage: now, createOptions: optionsNow } = markdownEditorState.value
+				// The form was closed meanwhile, and another one can be open.
+				if (!now || optionsNow !== opts) return
+				if (!hasSameValues(currentPage, now)) {
+					// What was typed while the entry was created was not sent: it stays, unsaved. The next save has to
+					// go to the new file; without its path the form stays one for a new entry.
+					if (!result.filePath) return
+					markdownEditorState.value = {
+						...markdownEditorState.value,
+						mode: 'edit',
+						createOptions: undefined,
+						currentPage: {
+							...now,
+							filePath: result.filePath,
+							slug: result.slug ?? slug,
+							frontmatter: withoutUntouchedFields(currentPage.frontmatter, now.frontmatter),
+							isDirty: true,
+						},
+					}
+					return
+				}
 				resetMarkdownEditorState()
 				if (redirectUrl) {
 					startRedirectCountdown(redirectUrl, title.trim())
@@ -262,6 +314,8 @@ export function MarkdownEditorOverlay() {
 		if (!editorInstanceRef.current || !activeId) return
 
 		if (!isPreview) {
+			// The preview takes the editor down, and with it a change that is not reported yet.
+			reportChangesRef.current()
 			// Enter preview — inject editor HTML into the markdown wrapper element.
 			const el = findMarkdownWrapper()
 			if (!el) {
@@ -387,12 +441,7 @@ export function MarkdownEditorOverlay() {
 					Back to Editor
 				</button>
 				<PrimaryButton
-					onClick={() => {
-						const currentContent = currentMarkdownPage.value?.content
-						if (currentContent !== undefined) {
-							handleSave(currentContent)
-						}
-					}}
+					onClick={() => handleSave()}
 					disabled={isSaving}
 					className="px-3 py-1.5 flex items-center gap-1.5"
 				>
@@ -422,10 +471,7 @@ export function MarkdownEditorOverlay() {
 					if (isCreateMode) {
 						handleCreate()
 					} else {
-						const currentContent = currentMarkdownPage.value?.content
-						if (currentContent !== undefined) {
-							handleSave(currentContent)
-						}
+						handleSave()
 					}
 				}}
 			>
@@ -617,10 +663,11 @@ export function MarkdownEditorOverlay() {
 									elementId={page.slug || 'new-page'}
 									initialContent={page.content}
 									isMdx={isMdx}
-									onSave={isCreateMode ? () => handleCreate() : handleSave}
+									onSave={() => isCreateMode ? handleCreate() : handleSave()}
 									onCancel={handleCancel}
-									onEditorReady={(editor) => {
+									onEditorReady={(editor, reportChanges) => {
 										editorInstanceRef.current = editor
+										reportChangesRef.current = reportChanges
 									}}
 								/>
 							</div>

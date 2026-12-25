@@ -7,7 +7,7 @@ import {
 	startEditMode,
 	stopEditMode,
 } from '../../../src/editor/editor'
-import { canUndo, clearHistory, performUndo } from '../../../src/editor/history'
+import { canUndo, clearHistory, performRedo, performUndo, recordChange } from '../../../src/editor/history'
 import {
 	listPageElements,
 	matchPageElements,
@@ -19,7 +19,7 @@ import {
 import * as signals from '../../../src/editor/signals'
 import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
-import type { ChangePayload, CmsConfig, CmsManifest, ManifestEntry, PageSeoData } from '../../../src/editor/types'
+import type { ChangePayload, CmsConfig, CmsManifest, CollectionDefinition, ManifestEntry, PageSeoData } from '../../../src/editor/types'
 
 const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
 
@@ -61,6 +61,8 @@ let isPageManifestDown = false
 /** Elements whose every change the server refuses. */
 let refuse: string[] = []
 let beforeManifestAnswer: (url: string) => Promise<void> | void = () => {}
+/** The file of a collection entry, as it is when it is read. */
+let readEntryFile: () => Promise<Record<string, unknown>> = async () => ({})
 
 function renderLines(): string {
 	if (page) return page.html
@@ -121,6 +123,7 @@ beforeEach(async () => {
 			if (refuse.length > 0) return Response.json({ updated: 0, errors: refuse.map(cmsId => ({ cmsId, error: 'Refused' })) })
 			return Response.json({ updated: changes.length })
 		}
+		if (url.includes('/markdown/content')) return Response.json(await readEntryFile())
 		if (url.includes('/index.json')) {
 			manifestRequests++
 			await beforeManifestAnswer(url)
@@ -906,6 +909,74 @@ describe('while a save runs, on a page the server does not update', () => {
 		beforeSaveAnswer = () => signals.setMarkdownPage(entry)
 		expect((await saveAllChanges(config)).success).toBe(true)
 		expect(signals.currentMarkdownPage.value).toMatchObject({ content: 'Typed', isDirty: true })
+	})
+
+	test('an entry opened while a save runs, or read just before it, has what the save wrote', async () => {
+		const filePath = 'src/content/posts/a.md'
+		const definition: CollectionDefinition = {
+			name: 'posts',
+			label: 'Posts',
+			path: 'src/content/posts',
+			entryCount: 1,
+			fields: [],
+			fileExtension: 'md',
+		}
+		for (const opened of ['during', 'before'] as const) {
+			await open()
+			let title = 'Garden'
+			let read = () => {}
+			const isRead = new Promise<void>(resolve => {
+				read = resolve
+			})
+			readEntryFile = async () => {
+				const file = { filePath, content: 'Body', frontmatter: { title } }
+				read()
+				await new Promise(resolve => setTimeout(resolve, 5))
+				return file
+			}
+			const openEntry = () => signals.openMarkdownEditorForEntry('posts', 'a', filePath, definition)
+			type('cms-0', 'Sent')
+			let opening: Promise<void> | undefined
+			if (opened === 'before') {
+				opening = openEntry()
+				await isRead
+			}
+			beforeSaveAnswer = async () => {
+				opening ??= openEntry()
+				await new Promise(resolve => setTimeout(resolve, 20))
+				title = 'Sent'
+			}
+			await saveAllChanges(config)
+			await opening
+			expect(signals.currentMarkdownPage.value).toMatchObject({ frontmatter: { title: 'Sent' }, isDirty: false })
+			signals.resetMarkdownEditorState()
+		}
+	})
+
+	test('the media library stays open for the SEO editor that stays open', async () => {
+		type('cms-0', 'Sent')
+		beforeSaveAnswer = () => {
+			signals.openSeoEditor()
+			signals.setPendingSeoChange('cms-seo-0', { id: 'cms-seo-0', originalValue: 'Old', newValue: 'Typed', isDirty: true })
+			signals.openMediaLibraryWithCallback(() => {})
+		}
+		expect((await saveAllChanges(config)).success).toBe(true)
+		expect(signals.isMediaLibraryOpen.value).toBe(true)
+	})
+
+	test('undo of an SEO value after a save that was refused in part leaves a change against the saved value', async () => {
+		const change = { type: 'seo', cmsId: 'cms-seo-0', previousValue: 'Old', currentValue: 'Sent', originalValue: 'Old', wasDirty: false } as const
+		signals.setPendingSeoChange('cms-seo-0', { id: 'cms-seo-0', originalValue: 'Old', newValue: 'Sent', isDirty: true })
+		recordChange(change)
+		type('cms-0', 'Refused')
+		refuse = ['cms-0']
+		expect((await saveAllChanges(config)).success).toBe(false)
+		expect(signals.dirtySeoChangesCount.value).toBe(0)
+		performUndo()
+		performUndo()
+		expect(signals.getPendingSeoChange('cms-seo-0')).toMatchObject({ originalValue: 'Sent', newValue: 'Old', isDirty: true })
+		performRedo()
+		expect(signals.dirtySeoChangesCount.value).toBe(0)
 	})
 })
 

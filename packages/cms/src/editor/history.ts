@@ -247,10 +247,10 @@ const undoRegistry: UndoHandlers = {
 	},
 	seo: {
 		applyReverse: (action) => {
-			applySeoState(action.cmsId, action.previousValue, action.originalValue, action.wasDirty)
+			applySeoState(action.cmsId, action.previousValue, action.originalValue)
 		},
 		applyForward: (action) => {
-			applySeoState(action.cmsId, action.currentValue, action.originalValue, true)
+			applySeoState(action.cmsId, action.currentValue, action.originalValue)
 		},
 	},
 }
@@ -370,15 +370,17 @@ function applyAttributeState(
 function applySeoState(
 	cmsId: string,
 	value: string,
-	originalValue: string,
-	isDirty: boolean,
+	recordedOriginal: string,
 ): void {
+	const change = signals.getPendingSeoChange(cmsId)
+	// A save since the step was recorded has changed what the source says.
+	const originalValue = change?.originalValue ?? recordedOriginal
 	signals.setPendingSeoChange(cmsId, {
 		id: cmsId,
-		source: signals.getPendingSeoChange(cmsId)?.source,
+		source: change?.source,
 		originalValue,
 		newValue: value,
-		isDirty,
+		isDirty: value !== originalValue,
 	})
 }
 

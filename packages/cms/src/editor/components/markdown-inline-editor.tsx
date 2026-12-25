@@ -1,4 +1,4 @@
-import { defaultValueCtx, Editor, editorViewCtx, rootCtx } from '@milkdown/core'
+import { defaultValueCtx, Editor, editorViewCtx, rootCtx, serializerCtx } from '@milkdown/core'
 import { listener, listenerCtx } from '@milkdown/plugin-listener'
 import {
 	commonmark,
@@ -40,7 +40,8 @@ export interface MarkdownInlineEditorProps {
 	isMdx?: boolean
 	onSave: (content: string) => void
 	onCancel: () => void
-	onEditorReady?: (editor: Editor) => void
+	/** Milkdown reports a change only after a pause in typing; `reportChanges` does it at once. */
+	onEditorReady?: (editor: Editor, reportChanges: () => void) => void
 }
 
 export function MarkdownInlineEditor({
@@ -88,6 +89,19 @@ export function MarkdownInlineEditor({
 		if (!editorRef.current) return
 
 		let cleanupTracking: (() => void) | undefined
+		let reported: string | undefined
+
+		const markdownOf = ({ ctx }: Editor) => ctx.get(serializerCtx)(ctx.get(editorViewCtx).state.doc)
+		const report = (markdown: string) => {
+			reported = markdown
+			setContent(markdown)
+			updateMarkdownContent(markdown)
+		}
+		const reportChanges = () => {
+			if (!editorInstanceRef.current) return
+			const markdown = markdownOf(editorInstanceRef.current)
+			if (markdown !== reported) report(markdown)
+		}
 
 		const initEditor = async () => {
 			try {
@@ -95,10 +109,7 @@ export function MarkdownInlineEditor({
 					.config((ctx) => {
 						ctx.set(rootCtx, editorRef.current)
 						ctx.set(defaultValueCtx, initialContentRef.current)
-						ctx.get(listenerCtx).markdownUpdated((_, markdown) => {
-							setContent(markdown)
-							updateMarkdownContent(markdown)
-						})
+						ctx.get(listenerCtx).markdownUpdated((_, markdown) => report(markdown))
 					})
 					.use(commonmark)
 
@@ -128,8 +139,9 @@ export function MarkdownInlineEditor({
 				const editor = await builder.create()
 
 				editorInstanceRef.current = editor
+				reported ??= markdownOf(editor)
 				setIsReady(true)
-				onEditorReadyRef.current?.(editor)
+				onEditorReadyRef.current?.(editor, reportChanges)
 
 				// Set up selection change listener with shallow equality check
 				cleanupTracking = setupFormatTracking(editor, setActiveFormats)

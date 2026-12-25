@@ -1109,7 +1109,42 @@ export function createsEntriesInHost(definition: CollectionDefinition): boolean 
 	return opensEntriesInParent.value && isEditedInHost(definition)
 }
 
+/** Resolves when no save of the page runs. */
+async function pageSaveEnd(): Promise<void> {
+	while (isSaving.value) {
+		await new Promise<void>(resolve => {
+			const stop = isSaving.subscribe(saving => {
+				if (saving) return
+				stop()
+				resolve()
+			})
+		})
+	}
+}
+
+/**
+ * The entry's file as no running save of the page is about to change it: the Markdown editor sends the whole
+ * entry back, so with one read before the save wrote it, it would undo the save.
+ */
+export async function readSavedEntry(apiBase: string, filePath: string): ReturnType<typeof getMarkdownContent> {
+	let isOld = false
+	const stop = isSaving.subscribe(saving => {
+		if (saving) isOld = true
+	})
+	try {
+		for (;;) {
+			await pageSaveEnd()
+			isOld = false
+			const entry = await getMarkdownContent(apiBase, filePath)
+			if (!isOld) return entry
+		}
+	} finally {
+		stop()
+	}
+}
+
 async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) => boolean): Promise<boolean> {
+	if (isSaving.value) await pageSaveEnd()
 	// Refresh manifest to get the latest content
 	try {
 		await loadManifest()
@@ -1128,7 +1163,7 @@ async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) =>
 	let frontmatter: Record<string, unknown>
 	let content: string
 	try {
-		const result = await getMarkdownContent(config.value.apiBase, collection.sourcePath)
+		const result = await readSavedEntry(config.value.apiBase, collection.sourcePath)
 		if (result) {
 			frontmatter = result.frontmatter as Record<string, unknown>
 			content = result.content
@@ -1343,6 +1378,9 @@ export async function openMarkdownEditorForEntry(
 		return
 	}
 
+	// Not before a running save of the page ends: nothing may be typed over an entry that is not loaded yet.
+	if (isSaving.value) await pageSaveEnd()
+
 	// Open the editor immediately with placeholder content so the modal
 	// transition feels seamless — content streams in once fetched.
 	markdownEditorState.value = {
@@ -1367,7 +1405,7 @@ export async function openMarkdownEditorForEntry(
 	let content: string
 
 	try {
-		const result = await getMarkdownContent(config.value.apiBase, sourcePath)
+		const result = await readSavedEntry(config.value.apiBase, sourcePath)
 		if (!isStillTargeted()) return
 		if (!result) {
 			resetMarkdownEditorState()

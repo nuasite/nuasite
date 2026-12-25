@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'preact/hooks'
 import { saveBatchChanges } from '../api.ts'
-import { isApplyingUndoRedo, recordChange } from '../history.ts'
+import { forgetHistory, isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
 import { seoChangePayload, seoEditSource } from '../seo-fields.ts'
 import { shownPageUrl } from '../shown-page.ts'
@@ -167,7 +167,7 @@ export function SeoEditor() {
 		const isDirty = newValue !== originalValue
 		const change: PendingSeoChange = {
 			id,
-			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id),
+			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id, originalValue),
 			originalValue,
 			newValue,
 			isDirty,
@@ -202,6 +202,8 @@ export function SeoEditor() {
 				// What was typed while the save ran was not sent: it stays in the form, unsaved.
 				markSeoChangesSaved(dirtyChanges)
 				if (dirtySeoChangesCount.value === 0) {
+					// As after a save of the page: an undo would show the values from before the save as the saved ones.
+					forgetHistory(new Set(pendingSeoChanges.value.keys()))
 					clearPendingSeoChanges()
 					closeSeoEditor()
 				}

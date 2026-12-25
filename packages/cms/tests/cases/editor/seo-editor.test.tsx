@@ -3,6 +3,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { SeoEditor } from '../../../src/editor/components/seo-editor'
+import { canUndo } from '../../../src/editor/history'
 import * as signals from '../../../src/editor/signals'
 
 let host: HTMLElement | null = null
@@ -16,19 +17,24 @@ afterEach(async () => {
 	document.body.innerHTML = ''
 })
 
-test('what is typed while the SEO editor saves stays in the form, unsaved', async () => {
+test('what is typed while the SEO editor saves stays in the form, unsaved, and is saved to where the source has it', async () => {
 	let answer = () => {}
 	const answered = new Promise<void>(resolve => {
 		answer = resolve
 	})
-	const save = async () => {
+	const sent: Array<{ changes: unknown[] }> = []
+	const save = async (_url: unknown, init?: RequestInit) => {
+		sent.push(JSON.parse(String(init?.body)))
 		await answered
 		return Response.json({ updated: 1 })
 	}
 	const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(save, { preconnect: () => {} }))
 	try {
-		const title = { id: 'cms-seo-0', content: 'Old', sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: '<title>Old</title>' }
-		const manifest = { entries: {}, components: {}, componentDefinitions: {}, seo: { title } }
+		const manifestWith = (content: string) => {
+			const title = { id: 'cms-seo-0', content, sourcePath: 'src/pages/index.astro', sourceLine: 3, sourceSnippet: `<title>${content}</title>` }
+			return { entries: {}, components: {}, componentDefinitions: {}, seo: { title } }
+		}
+		const manifest = manifestWith('Old')
 		host = document.body.appendChild(document.createElement('div'))
 		const root = host
 		await act(() => {
@@ -45,7 +51,8 @@ test('what is typed while the SEO editor saves stays in the form, unsaved', asyn
 			})
 
 		await type('Sent')
-		await act(() => [...root.querySelectorAll('button')].find(button => button.textContent === 'Save Changes')!.click())
+		const clickSave = () => act(() => [...root.querySelectorAll('button')].find(button => button.textContent === 'Save Changes')!.click())
+		await clickSave()
 		await type('Sent and more')
 		await act(async () => {
 			answer()
@@ -60,6 +67,18 @@ test('what is typed while the SEO editor saves stays in the form, unsaved', asyn
 		expect(signals.totalDirtyCount.value).toBe(1)
 		await type('Sent')
 		expect(signals.totalDirtyCount.value).toBe(0)
+
+		// Typed before the manifest has the saved value, saved after.
+		await type('Sent again')
+		await act(() => {
+			signals.manifest.value = manifestWith('Sent')
+		})
+		await clickSave()
+		await act(() => new Promise(resolve => setTimeout(resolve, 10)))
+		expect(sent.at(-1)?.changes).toMatchObject([{ newValue: 'Sent again', originalValue: 'Sent', sourceSnippet: '<title>Sent</title>' }])
+		expect(signals.isSeoEditorOpen.value).toBe(false)
+		// Nothing is left to undo into a value that would pass for the saved one.
+		expect(canUndo.value).toBe(false)
 	} finally {
 		fetchSpy.mockRestore()
 	}
