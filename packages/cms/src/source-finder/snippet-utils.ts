@@ -801,6 +801,23 @@ export async function enhanceManifestWithSourceSnippets(
 		// An element marked with a field address is edited through it: no snippet is looked up.
 		if (entry.fieldAddress) return [id, entry] as const
 
+		// A whole list was read from its template while marking; only its attributes are still to be traced.
+		if (entry.isList && entry.sourcePath && entry.sourceLine && entry.sourceSnippet) {
+			const listed: ManifestEntry = { ...entry, sourceHash: generateSourceHash(entry.sourceSnippet) }
+			try {
+				const { lines } = await readFileWithCache(resolveSourcePath(entry.sourcePath))
+				const openingTag = extractOpeningTagWithLine(lines, entry.sourceLine - 1, entry.tag)
+				if (openingTag) {
+					const line = openingTag.startLine + 1
+					if (entry.attributes) listed.attributes = await updateAttributeSources(openingTag.snippet, entry.attributes, entry.sourcePath, line, lines)
+					if (entry.colorClasses) listed.colorClasses = updateColorClassSources(openingTag.snippet, entry.colorClasses, entry.sourcePath, line, lines)
+				}
+			} catch {
+				// The file cannot be read any more: the list keeps what marking found.
+			}
+			return [id, listed] as const
+		}
+
 		// Handle image entries specially - find the line with src attribute
 		if (entry.imageMetadata?.src) {
 			// Astro `image()` URLs (`/_image?href=/@fs/.../src/content/<collection>/<...>`)

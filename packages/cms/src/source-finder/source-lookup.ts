@@ -99,6 +99,17 @@ export function pageSourceLookup(pageFiles: readonly string[], renderedFiles: re
 	}
 }
 
+/** The project's templates a page can be rendered from (absolute): those among `pageFiles` and every one they import, directly or not. */
+export async function pageTemplates(pageFiles: readonly string[]): Promise<string[]> {
+	const known = projectTemplatesAmong(pageFiles)
+	let added: readonly string[] = [...known]
+	while (added.length > 0) {
+		added = await importedTemplates(added, known)
+		known.push(...added)
+	}
+	return known
+}
+
 /** The project's templates `files` import (absolute), other than those `known`. */
 async function importedTemplates(files: readonly string[], known: readonly string[]): Promise<string[]> {
 	const seen = new Set(known)

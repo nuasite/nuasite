@@ -258,6 +258,8 @@ export interface ChangePayload {
 	/** HTML content when the element contains styled text (spans with Tailwind classes) */
 	htmlValue?: string
 	childCmsIds?: string[]
+	/** The items of a list edited as a whole (the entry's `isList`), each as its inner HTML, in order */
+	listItems?: string[]
 	/** Whether this change contains styled inline text */
 	hasStyledContent?: boolean
 	/** Image change details when replacing an image */

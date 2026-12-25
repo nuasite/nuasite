@@ -30,6 +30,7 @@ import {
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
+import { getListItems, getListText, insertLines, listTextOfHtml, setupListEditing } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -470,6 +471,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 	const savedContent = new Map([...sentEdits?.values() ?? []].map(({ id, content }) => [id, content]))
 	const { matched, guessed } = matchPageElements(withSavedContent(session.page, after, savedContent), after)
 	const renumbered = [...matched].some(([id, next]) => next.id !== id)
+	const manifest = freshManifest ?? renumberManifest(session.manifest, matched)
 	if (sentEdits) {
 		sentEdits = new Map([...sentEdits].flatMap(([sentId, sent]): Array<[string, SentEdit]> => {
 			const next = matched.get(sent.id)
@@ -524,7 +526,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 		for (const [id, { el }, change] of texts) {
 			// An element that still shows its edit holds the newest content: what is nested in it may have been edited since.
 			const intact = change.element === el && isIntact(el, id)
-			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }
+			const shownText = () => manifest.entries[id]?.isList ? getListText(el) : getEditableTextFromElement(el)
+			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: shownText() }
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
@@ -615,7 +618,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 		const next: EditSession = {
 			...session,
-			manifest: freshManifest ?? renumberManifest(session.manifest, matched),
+			manifest,
 			signal: editModeAbortController!.signal,
 			savedEdits,
 			savedImageEdits,
@@ -687,7 +690,7 @@ function restoreCaret(before: EditSession, matched: ReadonlyMap<string, PageElem
 	if (active !== el) el.focus({ preventScroll: true })
 	const now = readTextSelection(el)
 	const { selection } = caret
-	if (now?.start !== selection.start || now.end !== selection.end) writeTextSelection(el, selection)
+	if (now?.start !== selection.start || now.end !== selection.end || now.item !== selection.item) writeTextSelection(el, selection)
 	caret = { el, selection }
 }
 
@@ -953,6 +956,12 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	const stylingAllowed = manifestEntry?.allowStyling !== false
 	// A marked field declared multi-line (`n.textarea()`) takes line breaks; the value is saved with `\n`.
 	const takesLineBreaks = getMarkedFieldType(signals.manifest.value, manifestEntry) === 'textarea'
+	const isList = manifestEntry.isList === true
+	if (isList) setupListEditing(el, () => el.dispatchEvent(new Event('input', { bubbles: true })), editModeSignal)
+	const insertText = (text: string, html: string, range: Range | null) => {
+		if (!isList) applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		else if (insertLines(el, text, range)) el.dispatchEvent(new Event('input', { bubbles: true }))
+	}
 
 	el.addEventListener('beforeinput', (e) => {
 		if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
@@ -989,7 +998,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 		}
 		const selection = window.getSelection()
 		const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-		applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		insertText(text, html, range)
 	}, { signal: editModeSignal })
 
 	el.addEventListener('drop', (e) => {
@@ -1004,7 +1013,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			const selection = window.getSelection()
 			range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
 		}
-		applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		insertText(text, html, range)
 	}, { signal: editModeSignal })
 
 	// Setup color tracking for elements with colorClasses in manifest
@@ -1016,12 +1025,19 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	if (!signals.pendingChanges.value.has(cmsId)) {
 		const preEagerPaint = preEagerPaintDomState.get(cmsId)
 		const originalHTML = preEagerPaint?.html ?? el.innerHTML
-		const originalText = preEagerPaint?.text ?? getEditableTextFromElement(el)
+		const originalText = isList ? listTextOfHtml(originalHTML) : preEagerPaint?.text ?? getEditableTextFromElement(el)
 
 		logDebug(config.debug, 'Setting up element:', cmsId, 'originalText:', originalText)
 
 		const childCmsElements = getChildCmsElements(el)
-		const savedEdit = savedEdits[cmsId]
+		let savedEdit: SavedEdits[string] | undefined = savedEdits[cmsId]
+		if (isList && savedEdit && savedEdit.originalText !== originalText) {
+			// The source has other items by now: restoring the edit would remove those it does not know.
+			savedEdit = undefined
+			el.innerHTML = originalHTML
+			removeStoredEdits(new Set([cmsId]))
+			signals.showToast(STRINGS.editor.unsavedListDropped, 'info')
+		}
 
 		let currentHTML = originalHTML
 		let newText = originalText
@@ -1259,7 +1275,8 @@ export function handleElementChange(
 
 	// For styled content, use innerHTML as newText to preserve the styled spans
 	// For plain text, use the extracted text
-	const newText = hasStyled ? getEditableHtmlFromElement(el) : getEditableTextFromElement(el)
+	const isList = signals.manifest.value.entries[cmsId]?.isList === true
+	const newText = isList ? getListText(el) : hasStyled ? getEditableHtmlFromElement(el) : getEditableTextFromElement(el)
 
 	const textChanged = newText !== change.originalText
 	// Also consider as changed if HTML differs (e.g., styling like bold was applied)
@@ -1554,6 +1571,11 @@ async function saveDirtyChanges(
 				sourcePath: entry?.sourcePath ?? '',
 				sourceLine: entry?.sourceLine ?? 0,
 				sourceSnippet: entry?.sourceSnippet ?? '',
+			}
+
+			if (entry?.isList) {
+				payload.listItems = getListItems(change.element)
+				return payload
 			}
 
 			if (change.childCmsElements && change.childCmsElements.length > 0) {

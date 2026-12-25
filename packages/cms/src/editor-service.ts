@@ -333,6 +333,7 @@ async function markHtml(
 			pageFiles: await headLookupFiles(pagePath, config),
 			collectionDefinitions: manifestWriter.getCollectionDefinitions(),
 			editing: manifestWriter.getEditingMode(),
+			plainLists: true,
 		},
 		idGenerator,
 	)

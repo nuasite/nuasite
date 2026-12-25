@@ -42,6 +42,7 @@ export const STRINGS = {
 		editLostToUpdate: 'The page changed and an unsaved edit no longer has a place on it',
 		editedElsewhere: 'Something you are editing was also changed elsewhere. Saving will replace that change with yours',
 		manifestNotLoaded: 'The page changed and could not be loaded again. Your edits are kept, try saving once more',
+		unsavedListDropped: 'An unsaved change of a list was dropped: the list has changed since you made it',
 		markdownNotInManifest: 'Markdown element not found in manifest',
 		noMarkdownPath: 'No markdown file path configured for this element',
 		markdownContentMissing: 'Markdown content not found',

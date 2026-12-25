@@ -453,6 +453,60 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(el('cms-1').textContent).toBe('more')
 	})
 
+	/** A page with a list edited as a whole and a paragraph after it. */
+	const withList = (items: string[], other: string) => ({
+		html: `<ul data-cms-id="cms-0">${items.map(item => `\n\t<li>${item}</li>`).join('')}\n</ul><p data-cms-id="cms-1">${other}</p>`,
+		entries: { 'cms-0': { tag: 'ul', text: items.join('\n'), isList: true }, 'cms-1': { text: other } },
+	})
+	/** Add an item at the end of the list, as Enter and typing do. */
+	const addItem = (text: string) => {
+		signals.setCurrentEditingId('cms-0')
+		el('cms-0').focus()
+		const item = document.createElement('li')
+		item.innerHTML = text || '<br>'
+		el('cms-0').append(item)
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		return item
+	}
+
+	test('an unsaved edit of a list stays with its caret and its undo step', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		const empty = addItem('')
+		getSelection()!.setBaseAndExtent(empty, 0, empty, 0)
+		document.dispatchEvent(new Event('selectionchange'))
+
+		page = withList(['Spade', 'Rake'], 'B')
+		updatePage()
+		await settle()
+		expect([...el('cms-0').children].map(item => item.textContent)).toEqual(['Spade', 'Rake', 'Hose', ''])
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Spade\nRake' })
+		expect(el('cms-0').lastElementChild!.contains(getSelection()!.anchorNode)).toBe(true)
+		expect(toasts()).toEqual([])
+
+		expect(canUndo.value).toBe(true)
+		while (canUndo.value) performUndo()
+		expect([...el('cms-0').children].map(item => item.textContent)).toEqual(['Spade', 'Rake'])
+		expect(signals.totalDirtyCount.value).toBe(0)
+	})
+
+	test('a saved list is not taken for another element, and its next edit is kept', async () => {
+		page = withList(['Spade', 'Rake'], 'A')
+		await open()
+		addItem('Hose')
+		expect(await saveAllChanges(config)).toMatchObject({ success: true })
+		page = withList(['Spade', 'Rake', 'Hose'], 'A')
+		updatePage()
+		await settle()
+		expect(signals.totalDirtyCount.value).toBe(0)
+		addItem('Pot')
+		updatePage()
+		await settle()
+		expect(signals.getPendingChange('cms-0')).toMatchObject({ isDirty: true, originalText: 'Spade\nRake\nHose', newText: 'Spade\nRake\nHose\nPot' })
+		expect(toasts()).toEqual([])
+	})
+
 	test('a replaced image is followed through updates, one that shifts it included', async () => {
 		const withImage = (before: string[]) => ({
 			html: before.map((text, i) => `<p data-cms-id="cms-${i}">${text}</p>`).join('')
