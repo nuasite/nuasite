@@ -39,20 +39,31 @@ let refusals: string[]
 /** Otherwise the new render comes a moment after the answer. */
 let isRenderedAtOnce: boolean
 
-const line = (name: Name, value: string) => `<x-${name}>${value}</x-${name}>`
+/** The title and the description are written on one line, as the props of a layout can be. */
+let isOneLine: boolean
+/** The page each save names. */
+let savedUrls: string[]
+/** Runs when the manifest is asked for, before the answer. */
+let onManifestLoad: (() => void) | undefined
+
 const names = Object.keys(START) as Name[]
+const line = (name: Name, values: Record<Name, string>) => {
+	const shared: Name[] = isOneLine && (name === 'title' || name === 'description') ? ['title', 'description'] : [name]
+	return shared.map(each => `<x-${each}>${values[each]}</x-${each}>`).join('')
+}
 
 function write(change: ChangePayload): string | undefined {
 	const attribute = change.attributeChanges?.[0]
 	const snippet = attribute?.sourceSnippet ?? change.styleChange?.sourceSnippet ?? change.sourceSnippet
-	const name = names.find(candidate => line(candidate, source[candidate]) === snippet)
+	const places = names.filter(candidate => line(candidate, source) === snippet)
+	const name = places.length > 1 ? places.find(place => source[place] === change.originalValue) : places[0]
 	if (!name) return `No "${snippet}" in the source`
 	source[name] = attribute?.newValue ?? change.styleChange?.newClass ?? change.imageChange?.newSrc ?? change.listItems?.join('\n') ?? change.newValue
 	return undefined
 }
 
 function pageManifest() {
-	const at = (name: Name) => ({ sourcePath: 'src/pages/index.astro', sourceLine: names.indexOf(name) + 1, sourceSnippet: line(name, rendered[name]) })
+	const at = (name: Name) => ({ sourcePath: 'src/pages/index.astro', sourceLine: names.indexOf(name) + 1, sourceSnippet: line(name, rendered) })
 	return {
 		entries: {
 			'cms-0': { id: 'cms-0', tag: 'h1', text: rendered.heading, ...at('heading') },
@@ -89,12 +100,16 @@ beforeEach(async () => {
 	rendered = { ...START }
 	refusals = []
 	isRenderedAtOnce = false
+	isOneLine = false
+	savedUrls = []
+	onManifestLoad = undefined
 	sessionStorage.clear()
 	Object.defineProperty(window, 'location', { value: { pathname: '/', href: 'http://localhost/' }, writable: true })
 	const respond = async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input)
 		if (url.includes('/update')) {
-			const { changes }: { changes: ChangePayload[] } = JSON.parse(String(init?.body))
+			const { changes, meta }: { changes: ChangePayload[]; meta: { url: string } } = JSON.parse(String(init?.body))
+			savedUrls.push(meta.url)
 			const errors = changes.flatMap(change => {
 				const error = write(change)
 				return error ? [{ cmsId: change.cmsId, error }] : []
@@ -108,6 +123,7 @@ beforeEach(async () => {
 			}
 			return Response.json({ updated: changes.length - errors.length, ...(errors.length > 0 && { errors }) })
 		}
+		onManifestLoad?.()
 		return Response.json(pageManifest())
 	}
 	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
@@ -229,7 +245,82 @@ describe('SEO values', () => {
 		await settle()
 		expect(source.title).toBe('Theirs')
 		expect(signals.totalDirtyCount.value).toBe(1)
+
+		await act(() => discardAllChanges())
+		await openForm()
+		await typeOver('Theirs', 'Garden 3')
+		await saveForm()
+		await settle()
+		expect(source.title).toBe('Garden 3')
 	})
+
+	test('a value someone else changed before the first save can be edited after Discard', async () => {
+		source.title = 'Theirs'
+		rendered = { ...source }
+		for (const value of ['Garden 1', 'Garden 2']) {
+			await openForm()
+			await typeOver('Garden 0', value)
+			await saveForm()
+			await settle()
+			expect(source.title).toBe('Theirs')
+			await act(() => discardAllChanges())
+		}
+		await openForm()
+		await typeOver('Theirs', 'Garden 3')
+		await saveForm()
+		await settle()
+		expect(source.title).toBe('Garden 3')
+	})
+
+	for (const savedWith of ['the toolbar', 'the SEO editor', 'a host'] as const) {
+		test(`two values on one line are saved one after the other with ${savedWith}`, async () => {
+			isOneLine = true
+			await signals.loadManifest()
+			for (const n of [1, 2]) {
+				for (const [name, label] of [['title', 'Garden'], ['description', 'About']] as const) {
+					if (savedWith === 'a host') {
+						const changes = [{ id: `seo-${name}`, value: `${label} ${n}` }]
+						await handleHostFormMessage({ type: 'cms-set-seo', pathname: '/', changes } as CmsInboundMessage)
+					} else {
+						await openForm()
+						await typeOver(`${label} ${n - 1}`, `${label} ${n}`)
+						if (savedWith === 'the toolbar') await act(() => saveAllChanges(config).then(() => {}))
+						else await saveForm()
+					}
+					await settle()
+					expect(refusals).toEqual([])
+					expect(source[name]).toBe(`${label} ${n}`)
+				}
+			}
+		})
+
+		test(`a save with ${savedWith} names the page it began on, and leaves the values of the page opened meanwhile`, async () => {
+			const save = async (value: string, shown: string) => {
+				if (savedWith === 'a host') {
+					const changes = [{ id: 'seo-title', value }]
+					await handleHostFormMessage({ type: 'cms-set-seo', pathname: '/', changes } as CmsInboundMessage)
+					return settle()
+				}
+				await openForm()
+				await typeOver(shown, value)
+				if (savedWith === 'the toolbar') await act(() => saveAllChanges(config).then(() => {}))
+				else await saveForm()
+				await settle()
+			}
+			await save('Garden 1', 'Garden 0')
+			const other = { id: 'seo-title', originalValue: 'Other', newValue: 'Other, edited', isDirty: true }
+			onManifestLoad = () => {
+				onManifestLoad = undefined
+				Object.defineProperty(window, 'location', { value: { pathname: '/other', href: 'http://localhost/other' }, writable: true })
+				notePageShown()
+				signals.pendingSeoChanges.value = new Map([['seo-title', other]])
+			}
+			await save('Garden 2', 'Garden 1')
+			expect(savedUrls).toEqual(['http://localhost/', 'http://localhost/'])
+			expect(source.title).toBe('Garden 2')
+			expect(signals.getPendingSeoChange('seo-title')).toEqual(other)
+		})
+	}
 })
 
 describe('edits of the page, saved after edit mode has ended', () => {

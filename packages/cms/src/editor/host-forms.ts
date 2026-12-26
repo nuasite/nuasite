@@ -263,15 +263,13 @@ async function saveSeo(rawChanges: unknown, requestId: { requestId?: string }): 
 	if (changes.length === 0) return { type: 'cms-seo-result', ...requestId, success: true, updated: 0, seo: withSeoValues(seo, values) }
 
 	const visit = currentVisit()
-	const result = await saveBatchChanges(signals.config.value.apiBase, {
-		changes: await signals.placeSeoChanges(changes),
-		meta: { source: 'host-seo', url: window.location.href },
-	})
+	const meta = { source: 'host-seo', url: window.location.href }
+	const result = await saveBatchChanges(signals.config.value.apiBase, { changes: await signals.placeSeoChanges(changes), meta })
 	const errors = result.errors?.map(e => e.error)
 	if (errors?.length) return seoFailure(requestId, 'failed', errors)
 	// On another page by now, the IDs name its tags.
 	if (visit === currentVisit()) {
-		for (const change of changes) signals.setPendingSeoChange(change.id, { ...change, originalValue: change.newValue })
+		for (const change of changes) signals.setPendingSeoChange(change.id, { ...change, originalValue: change.newValue, savedOver: change.originalValue })
 	}
 	return { type: 'cms-seo-result', ...requestId, success: true, updated: result.updated, seo: withSeoValues(seo, values) }
 }

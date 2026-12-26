@@ -381,6 +381,7 @@ function applySeoState(
 		id: cmsId,
 		source: change?.source,
 		originalValue,
+		savedOver: change?.savedOver,
 		newValue: value,
 		isDirty: value !== originalValue,
 	})

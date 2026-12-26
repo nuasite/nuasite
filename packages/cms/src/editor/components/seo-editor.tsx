@@ -3,7 +3,7 @@ import { saveBatchChanges } from '../api.ts'
 import { forgetHistory, isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
 import { seoEditSource } from '../seo-fields.ts'
-import { shownPageUrl } from '../shown-page.ts'
+import { currentVisit, shownPageUrl } from '../shown-page.ts'
 import {
 	closeSeoEditor,
 	config,
@@ -169,6 +169,7 @@ export function SeoEditor() {
 			id,
 			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id, originalValue),
 			originalValue,
+			savedOver: existing?.savedOver,
 			newValue,
 			isDirty,
 		}
@@ -185,20 +186,18 @@ export function SeoEditor() {
 		if (dirtyChanges.length === 0) return
 
 		setIsSaving(true)
+		const visit = currentVisit()
+		const meta = { source: 'seo-editor', url: shownPageUrl() }
 		try {
-			const result = await saveBatchChanges(config.value.apiBase, {
-				changes: await placeSeoChanges(dirtyChanges),
-				meta: {
-					source: 'seo-editor',
-					url: shownPageUrl(),
-				},
-			})
+			const result = await saveBatchChanges(config.value.apiBase, { changes: await placeSeoChanges(dirtyChanges), meta })
 
 			if (result.errors && result.errors.length > 0) {
 				const details = result.errors.map(e => e.error).join('; ')
 				showToast(STRINGS.seo.saveFailed(details), 'error')
 			} else {
 				showToast(STRINGS.seo.saveSuccess(result.updated), 'success')
+				// On another page by now, the IDs name its tags.
+				if (visit !== currentVisit()) return
 				// What was typed while the save ran was not sent: it stays in the form, unsaved.
 				markSeoChangesSaved(dirtyChanges)
 				if (dirtySeoChangesCount.value === 0) {

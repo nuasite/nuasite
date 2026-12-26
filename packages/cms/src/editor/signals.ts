@@ -753,19 +753,27 @@ export async function loadManifest(): Promise<void> {
 	if (visit === currentVisit()) setManifest(loaded)
 }
 
+/** The visit of the page whose SEO values were sent last. */
+let seoSentOnVisit: number | null = null
+
 /**
- * SEO changes as the server takes them. Only edit mode loads the manifest again after a save, so one that does
- * not have the value a change was made over is loaded anew first.
+ * SEO changes as the server takes them. Only edit mode loads the manifest again after a save, so it is loaded anew
+ * when it does not have the value a change was made over, and always once SEO values of this page were sent: a save
+ * also changes the snippet of the other values on its line. All places are then the new manifest's.
  */
 export async function placeSeoChanges(changes: readonly PendingSeoChange[]): Promise<ChangePayload[]> {
+	if (changes.length === 0) return []
 	// Not read again after the wait: the manifest can be another page's by then, with the same IDs.
 	let { seo } = manifest.value as { seo?: PageSeoData }
-	if (changes.some(({ id, originalValue, source }) => !source && !seoEditSource(seo, id, originalValue))) {
-		const visit = currentVisit()
+	const visit = currentVisit()
+	const isOld = seoSentOnVisit === visit
+	seoSentOnVisit = visit
+	if (isOld || changes.some(({ id, originalValue, source }) => !source && !seoEditSource(seo, id, originalValue))) {
 		try {
 			const loaded: CmsManifest & { seo?: PageSeoData } = await fetchPageManifest()
 			seo = loaded.seo
 			if (visit === currentVisit()) setManifest(loaded)
+			return changes.map(change => seoChangePayload({ ...change, source: undefined }, seo))
 		} catch (err) {
 			console.error('[CMS] Failed to load the manifest for SEO changes:', err)
 		}
@@ -773,19 +781,34 @@ export async function placeSeoChanges(changes: readonly PendingSeoChange[]): Pro
 	return changes.map(change => seoChangePayload(change, seo))
 }
 
+function seoValueIn(source: CmsManifest, id: string): string | undefined {
+	const field = findSeoField((source as { seo?: PageSeoData }).seo, id)
+	return field && seoFieldValue(field)
+}
+
+/** Whether the manifest still has the value from before the save of this one, so the saved value has to be remembered. */
+function isSavedSince({ id, savedOver }: PendingSeoChange, source: CmsManifest): boolean {
+	return savedOver !== undefined && seoValueIn(source, id)?.trim() === savedOver.trim()
+}
+
 export function setManifest(newManifest: CmsManifest): void {
-	const valueIn = (source: CmsManifest, id: string) => {
-		const field = findSeoField((source as { seo?: PageSeoData }).seo, id)
-		return field && seoFieldValue(field)
-	}
 	batch(() => {
 		// A saved SEO value is kept only until the source says another one than before the save.
-		for (const { id, isDirty } of pendingSeoChanges.value.values()) {
-			const value = valueIn(newManifest, id)
-			if (!isDirty && value !== undefined && value !== valueIn(manifest.value, id)) deletePendingSeoChange(id)
+		for (const change of pendingSeoChanges.value.values()) {
+			const value = seoValueIn(newManifest, change.id)
+			if (change.isDirty || value === undefined) continue
+			if (value !== seoValueIn(manifest.value, change.id) || !isSavedSince(change, newManifest)) deletePendingSeoChange(change.id)
 		}
 		manifest.value = newManifest
 	})
+}
+
+/** Drop the unsaved SEO values. Those saved last stay while the manifest does not have them. */
+export function discardSeoChanges(): void {
+	const saved = [...pendingSeoChanges.value].filter(([, change]) => isSavedSince(change, manifest.value))
+	pendingSeoChanges.value = new Map(
+		saved.map(([id, change]) => [id, { ...change, newValue: change.originalValue, source: undefined, isDirty: false }]),
+	)
 }
 
 export function setEnabled(enabled: boolean): void {
@@ -862,8 +885,14 @@ export const getPendingSeoChange = _pendingSeoChangesHelpers.get
 /** Mark SEO changes as saved with the values that were sent. A value changed since then stays unsaved, over the sent one. */
 export function markSeoChangesSaved(sent: readonly PendingSeoChange[]): void {
 	batch(() => {
-		for (const { id, newValue } of sent) {
-			updatePendingSeoChange(id, change => ({ ...change, originalValue: newValue, source: undefined, isDirty: change.newValue !== newValue }))
+		for (const { id, originalValue, newValue } of sent) {
+			updatePendingSeoChange(id, change => ({
+				...change,
+				originalValue: newValue,
+				savedOver: originalValue,
+				source: undefined,
+				isDirty: change.newValue !== newValue,
+			}))
 		}
 	})
 }
@@ -1756,6 +1785,7 @@ export function resetAllState(): void {
 		isEnabled.value = false
 		isEditing.value = false
 		forgetPageShown()
+		seoSentOnVisit = null
 		showingOriginal.value = false
 		currentEditingId.value = null
 		currentComponentId.value = null

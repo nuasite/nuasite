@@ -1652,14 +1652,10 @@ export function discardAllChanges(onStateChange?: () => void): void {
 	signals.pendingBgImageChanges.value.forEach(showOriginalBgImage)
 
 	cleanupHighlightSystem()
-	const seoChanges = signals.pendingSeoChanges.value
-	for (const entry of Object.values(signals.changeRegistry)) {
-		entry.mapSignal.value = new Map()
+	signals.discardSeoChanges()
+	for (const { mapSignal } of Object.values(signals.changeRegistry)) {
+		if (mapSignal !== signals.pendingSeoChanges) mapSignal.value = new Map()
 	}
-	// The manifest may not have the SEO values saved last, so those stay.
-	signals.pendingSeoChanges.value = new Map(
-		[...seoChanges].map(([id, change]) => [id, { ...change, newValue: change.originalValue, source: undefined, isDirty: false }]),
-	)
 	clearAllEditsFromStorage()
 	clearHistory()
 	stopEditMode(onStateChange)
@@ -1735,6 +1731,7 @@ async function saveDirtyChanges(
 
 	signals.isSaving.value = true
 	const visit = currentVisit()
+	const url = shownPageUrl()
 	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
 	sentEdits = new Map(sent.map(id => [id, {
 		id,
@@ -1947,7 +1944,7 @@ async function saveDirtyChanges(
 				changes,
 				meta: {
 					source: 'inline-editor',
-					url: shownPageUrl(),
+					url,
 				},
 			})
 			: { updated: 0 }
