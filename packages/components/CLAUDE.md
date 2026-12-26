@@ -51,7 +51,7 @@ Cloudflare Image Transform wrapper:
 
 Render a field reference from `fieldsOf(entry)` (`@nuasite/cms-types`, re-exported by `@nuasite/cms/fields`) and mark it for the CMS editor:
 
-- `Text` spreads `editable(field)`: `data-nua-field`, plus `data-nua-fallback` for a fallback-locale value
+- `Text` spreads `editable(field)`: `data-nua-field`, plus `data-nua-fallback` for a fallback-locale value. A ref from `propsOf(Astro)` gives `data-nua-prop`
 - `List` sets `data-nua-list` on the container, renders the function child per item through `Astro.slots.render('default', [item, index])`, and wraps each item in `itemAs` with `data-nua-item`
 - `Image` takes the same `field` prop (`src` from it when not given, plus `data-nua-field`)
 

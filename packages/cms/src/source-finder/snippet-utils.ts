@@ -885,8 +885,8 @@ export async function enhanceManifestWithSourceSnippets(
 
 	// Process entries in parallel for better performance
 	const entryPromises = Object.entries(entries).map(async ([id, entry]) => {
-		// An element marked with a field address is edited through it: no snippet is looked up.
-		if (entry.fieldAddress) return [id, entry] as const
+		// An element marked with a field or prop address is edited through it: no snippet is looked up.
+		if (entry.fieldAddress || entry.propAddress) return [id, entry] as const
 
 		// A whole list was read from its template while marking; only its attributes are still to be traced.
 		if (entry.isList && entry.sourcePath && entry.sourceLine && entry.sourceSnippet) {
@@ -1292,7 +1292,7 @@ export async function enhanceManifestWithSourceSnippets(
 
 		for (const [id, entry] of Object.entries(enhanced)) {
 			const text = entry.text?.trim()
-			if (!text || entry.referenceCollection || entry.fieldAddress) continue
+			if (!text || entry.referenceCollection || entry.fieldAddress || entry.propAddress) continue
 
 			let source: SourceLocation | undefined
 			if (entry.collectionName) {

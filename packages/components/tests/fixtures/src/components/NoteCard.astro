@@ -1,0 +1,16 @@
+---
+import { fieldsOf, propsOf } from '@nuasite/cms-types'
+import Text from '../../../../src/text/index.astro'
+import SectionTitle from './SectionTitle.astro'
+
+interface Props {
+	heading: string
+	note?: string
+}
+const p = propsOf(Astro as { props: Props })
+const f = fieldsOf({ collection: 'site', id: 'site', data: { name: 'Example' } })
+---
+<SectionTitle title="Own" />
+<SectionTitle title={p.heading} />
+<SectionTitle title={f.name} />
+<Text field={p.note} as="p" />

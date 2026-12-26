@@ -473,6 +473,38 @@ translations:
 
 With `{ locale }`, the fields of `translations[locale]` are lifted next to the shared ones: `f.title` reads `translations.en.title` and its path says so, so a template never spells `translations`. A key both shared and translated reads the translation. With `fallbackLocale`, a value the locale lacks is shown from the fallback, also below an object the locale holds (`seo.description` when the locale has only `seo.title`), while the ref keeps the requested locale's address (an edit writes the translation, never over the fallback) and carries `fallbackFrom`. A list is one value, taken whole from the locale that holds it, because its items need not line up across locales; the items of a list shown from the fallback carry addresses in a list the locale does not have yet, so a write to one of them first copies the whole list into the locale. On an entry that has `translations`, a key it holds nowhere is taken as translated: the shared fields are the ones held once and filled when the entry was created. Without `locale`, or on an entry with no `translations`, the tree mirrors `data`.
 
+### Prop References
+
+A component's text often comes in as a prop: `<SectionTitle title="Our garden" />`. `propsOf(Astro)` gives a reference for each prop, and `editable(ref)` marks the element that shows it. An edit is then written into the tag that uses the component, into exactly that one, however many others say the same:
+
+```astro
+---
+// src/components/SectionTitle.astro
+import { editable, type FieldRef, type PropRef, propsOf } from '@nuasite/cms/fields'
+
+interface Props {
+	id: string
+	title: string | FieldRef<string> | PropRef<string>
+	level?: 2 | 3
+}
+const { id, level = 2 } = Astro.props
+const p = propsOf(Astro)
+const title = p.title.value
+const Tag = level === 2 ? 'h2' : 'h3'
+---
+
+<Tag id={id} {...editable(p.title)}>{title}<a href={`#${id}`}><span aria-hidden="true">#</span><span class="sr-only">Link to {title}</span></a></Tag>
+```
+
+- **Only the element's own text is edited.** The elements beside it (the link above) stay as they are, and what they take from the prop follows after the save. Render a default yourself, as with `level`: `p.title.value` is what the component was given.
+- **The mark is `data-nua-prop="src/components/SectionTitle.astro#title"`.** `<Text field={p.title} as="h2" />` of [`@nuasite/components`](../components) writes it too. By hand it is `data-nua-prop="#title"`, or with the file in front, which a tag held in a variable (`<Tag>`) needs.
+- **It works in every editing mode**, and matching never looks into a marked element. The component has to be under `componentDirs`.
+- **Refs can be handed on**, to a prop whose type takes them, as `title` above does, and whose text the component shows from `p.title.value`. `Astro.props.title` is then the reference, and would show as `[object Object]`. A component that gives its own `p.heading` to another one's `title` stays the one whose tag is edited. A field reference (`title={f.title}`) stays the field, so the edit goes into the content entry. Where a prop only ever gets a string, `title: string` and `{title}` from `Astro.props` do.
+- **The text is locked where there is no literal to write**, and a click says why (`propLock` in the page's manifest): the tag gives an expression (`expression`), can give the prop with a spread (`spread`) or does not give it (`default`), the element shows something else than the value (`other-text`), or it is not certain which tag rendered the component (`place`, see [Component Operations](#component-operations)). An item of a loop is locked as an expression.
+- Images are not covered: `editable()` of a prop on an `<img>` does nothing.
+
+`propsOf` is new in 0.73.0. **A site needs `@nuasite/nua` 0.73.0 or newer before it imports it**, also when the preview it is edited in runs a newer version: the site is built with its own. `nua check` reports the import where `package.json` asks for an older version. Until the site is updated, write the attribute by hand: an older version leaves it alone, and a newer editor reads it.
+
 ### Editing Mode
 
 `cmsConfig.editing` decides which elements of a page the inline editor offers. For a site set up to edit only what its code marks, step by step, see [Marking editable fields](./docs/editable-fields.md).
@@ -483,7 +515,7 @@ nua({ cms: { cmsConfig: { editing: 'mixed' } } })
 
 - `'auto'` (default): every text and image the editor can trace to a source by matching, as without the setting. `data-nua-field` is ignored.
 - `'mixed'`: the same, and an element marked with `data-nua-field` is edited through its address, never by matching.
-- `'explicit'`: only elements marked with `data-nua-field` (and components). Nothing in the page is found by matching, except a whole Markdown body: it opens in the Markdown editor when its file, or the one entry that reads the same, is known. The SEO panel still edits the page's head (`<title>`, meta tags).
+- `'explicit'`: only elements marked with `data-nua-field` or `data-nua-prop` (and components). Nothing in the page is found by matching, except a whole Markdown body: it opens in the Markdown editor when its file, or the one entry that reads the same, is known. The SEO panel still edits the page's head (`<title>`, meta tags).
 
 It is read from the Astro config source like `locale`, so it only takes effect written as a string literal (or a top-level `const`) where the CMS options are passed. The Astro dev server and `createEditorHost` both read it; the editor host reads it again when `invalidate` is told the Astro config changed.
 

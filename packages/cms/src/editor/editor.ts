@@ -1,3 +1,4 @@
+import { parsePropAddress } from '@nuasite/cms-types'
 import { SPLIT_LIST_ATTRIBUTE } from '../list-item.ts'
 import type { CmsOpenEntryMessage } from '../types.ts'
 import {
@@ -44,6 +45,7 @@ import {
 	setupListEditing,
 } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
+import { hasOwnText, setupOwnText, writeOwnText } from './own-text.ts'
 import {
 	listPageElements,
 	matchPageElements,
@@ -174,13 +176,13 @@ function notifySplitList(el: HTMLElement): void {
 	signals.showToast(message, 'info')
 }
 
-export function notifyLockedElement(): void {
+function notifyLockedElement(message: string): void {
 	const now = Date.now()
 	if (now - lastLockedToastAt < FORMATTING_BLOCKED_TOAST_COOLDOWN_MS) {
 		return
 	}
 	lastLockedToastAt = now
-	signals.showToast(STRINGS.editor.lockedElement, 'info')
+	signals.showToast(message, 'info')
 }
 
 /** CMS IDs being located, per edit session (its signal), so repeated clicks share one search. */
@@ -198,6 +200,13 @@ function handleLockedClick(event: Event, session: EditSession): void {
 	if (target instanceof HTMLElement && !isEditorClickFor(target, event)) return
 	stopEditorClick(event)
 	const id = target instanceof HTMLElement ? target.getAttribute(CSS.ID_ATTRIBUTE) : null
+	const entry = id ? session.manifest.entries[id] : undefined
+	// The place of a prop is not searched for: it is known, or it is known why it cannot be written.
+	if (entry?.propLock) {
+		const prop = parsePropAddress(entry.propAddress ?? '')?.prop ?? ''
+		notifyLockedElement(STRINGS.editor.propLock[entry.propLock](prop))
+		return
+	}
 	const locating = locatingEntries.get(session.signal) ?? new Set<string>()
 	locatingEntries.set(session.signal, locating)
 	if (id && !locating.has(id)) {
@@ -206,7 +215,7 @@ function handleLockedClick(event: Event, session: EditSession): void {
 			.catch(() => {})
 			.finally(() => locating.delete(id))
 	}
-	notifyLockedElement()
+	notifyLockedElement(STRINGS.editor.lockedElement)
 }
 
 async function locateLockedEntry(id: string, session: EditSession): Promise<void> {
@@ -285,6 +294,8 @@ function applyPlainTextInsert(el: HTMLElement, text: string, html: string, range
  * - Inline HTML elements (strong, b, em, i, etc.)
  */
 function hasStyledContent(el: HTMLElement): boolean {
+	// The elements beside a text of its own are the component's.
+	if (hasOwnText(el)) return false
 	// Check for spans with explicit styling attribute
 	if (el.querySelector('[data-cms-styled]') !== null) {
 		return true
@@ -700,8 +711,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 
 	let lost = 0
 	const lostTexts: string[] = []
-	const keepText = ({ currentHTML }: PendingChange) => {
-		lostTexts.push(readableText(currentHTML))
+	const keepText = ({ element, newText, currentHTML }: PendingChange) => {
+		lostTexts.push(hasOwnText(element) ? newText : readableText(currentHTML))
 	}
 	/** The unsaved changes of one kind, each with the element it belongs to now. One that belongs to none is taken off the page. */
 	type Carried<C> = Array<[id: string, element: PageElement, change: C]>
@@ -748,7 +759,7 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
 			// With formatting still there it does not: the edit took that off.
 			if (!intact && !change.hasStyledContent && base.text === newText && !hasStyledContent(el)) continue
-			if (!intact && !showsTheSame(base.html, change.originalHTML)) noteOther(id)
+			if (!intact && !showsTheSame(base.html, change.originalHTML, el)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {
 				originalText: base.text,
@@ -1183,8 +1194,11 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 	const takesLineBreaks = getMarkedFieldType(signals.manifest.value, manifestEntry) === 'textarea'
 	const isList = manifestEntry.isList === true
 	if (isList) setupListEditing(el, () => el.dispatchEvent(new Event('input', { bubbles: true })), editModeSignal)
+	const isOwnText = hasOwnText(el)
 	const insertText = (text: string, html: string, range: Range | null) => {
-		if (!isList) applyPlainTextInsert(el, text, html, range, !stylingAllowed)
+		if (isOwnText) {
+			if (writeOwnText(el, range, collapseToSingleLine(text))) el.dispatchEvent(new Event('input', { bubbles: true }))
+		} else if (!isList) applyPlainTextInsert(el, text, html, range, !stylingAllowed)
 		else if (insertLines(el, text, range)) el.dispatchEvent(new Event('input', { bubbles: true }))
 	}
 
@@ -1204,6 +1218,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			notifyFormattingBlocked()
 		}
 	}, { signal: editModeSignal })
+	if (isOwnText) setupOwnText(el, editModeSignal)
 
 	// Paste and drop are intercepted on every editable element, not just the non-styleable
 	// ones: native paste of multi-line content makes the browser insert <div>/<br>, which
@@ -1500,7 +1515,7 @@ export function handleElementChange(
 
 	const textChanged = newText !== change.originalText
 	// Also consider as changed if HTML differs (e.g., styling like bold was applied)
-	const htmlChanged = newHTML !== change.originalHTML
+	const htmlChanged = newHTML !== change.originalHTML && !hasOwnText(el)
 	const isDirty = textChanged || htmlChanged
 
 	const updatedChildElements = change.childCmsElements?.map(child => {
@@ -1777,6 +1792,8 @@ async function saveDirtyChanges(
 				payload.originalListItemMarks = listItemMarksOfHtml(change.originalHTML)
 				return payload
 			}
+			const prop = entry?.propAddress ? parsePropAddress(entry.propAddress)?.prop : undefined
+			if (prop !== undefined) return { ...payload, propName: prop }
 
 			if (change.childCmsElements && change.childCmsElements.length > 0) {
 				payload.childCmsIds = change.childCmsElements.map(c => c.id)

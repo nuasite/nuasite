@@ -4,6 +4,7 @@
  * helper can swap them in without touching call sites.
  */
 import type { SplitListReason } from '../list-item.ts'
+import type { PropLock } from '../types.ts'
 import type { InsertPosition } from './types.ts'
 
 export const STRINGS = {
@@ -40,6 +41,14 @@ export const STRINGS = {
 		formattingBlocked: "Formatting isn't available — this text is used as a plain value",
 		unsupportedPaste: "Only text can be pasted here — images and files aren't supported",
 		lockedElement: "This text can't be edited here: it isn't certain which place in the source it comes from",
+		/** By `PropLock`. */
+		propLock: {
+			expression: prop => `This text can't be edited here: the page's code works out "${prop}" of the component`,
+			spread: prop => `This text can't be edited here: "${prop}" can come to the component with others at once ({...})`,
+			default: prop => `This text can't be edited here: it is the component's own default, "${prop}" is not set on this page`,
+			'other-text': prop => `This text can't be edited here: the component shows something else than its "${prop}"`,
+			place: () => "This text can't be edited here: it isn't certain which use of the component it belongs to",
+		} satisfies Record<PropLock, (prop: string) => string>,
 		/** By `SplitListReason`. */
 		splitList: {
 			link: "Items can't be added here: this list has a link in it, so each item is edited on its own",

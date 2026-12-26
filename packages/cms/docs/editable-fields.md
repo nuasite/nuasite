@@ -93,6 +93,11 @@ and render the same field's value yourself:
 <p {...editable(home.hero.lead)}>{home.hero.lead.value}</p>
 ```
 
+A text that a page gives a component as a prop (`<SectionTitle title="Our garden" />`) can stay in the page: mark the
+element with the prop, `{...editable(p.title)}` over `const p = propsOf(Astro)`, and an edit is written into that tag.
+See [Prop References](../README.md#prop-references), also for the version a site needs. `nua check` reports a prop the
+component does not have as `markers/bad-prop`.
+
 Values that are computed rather than written by an editor stay unmarked: a link to a post's own page, a date
 formatted for display, a CSS class.
 

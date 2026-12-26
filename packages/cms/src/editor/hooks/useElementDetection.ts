@@ -43,6 +43,13 @@ function selectsComponentOf(el: HTMLElement, ev: MouseEvent, manifest: CmsManife
 	return ev.altKey && !!componentId && offersBlockEditor(manifest, componentId)
 }
 
+/** Whether a click here says why a text marked with a prop cannot be edited (`handleLockedClick`); its component is selected with Alt or beside it. */
+function isOnLockedProp(ev: MouseEvent, manifest: CmsManifest): boolean {
+	if (ev.altKey) return false
+	const locked = document.elementsFromPoint(ev.clientX, ev.clientY)[0]?.closest(`[${CSS.LOCKED_ATTRIBUTE}]`)
+	return !!manifest.entries[locked?.getAttribute(CSS.ID_ATTRIBUTE) ?? '']?.propLock
+}
+
 /**
  * Check if an element is currently selected (either as component or select-mode element).
  */
@@ -269,7 +276,7 @@ export function useElementDetection(): OutlineState {
 					rect,
 					isComponent: false,
 					componentName: undefined,
-					tagName: undefined,
+					tagName: cmsEl.tagName.toLowerCase(),
 					element: cmsEl,
 					cmsId,
 				})
@@ -277,7 +284,7 @@ export function useElementDetection(): OutlineState {
 			}
 
 			// Check for component at position
-			const component = componentUnder(ev, manifest)
+			const component = isOnLockedProp(ev, manifest) ? null : componentUnder(ev, manifest)
 			if (component) {
 				// Hide hover outline if this component is already selected
 				if (component.id === signals.currentComponentId.value) {
@@ -392,7 +399,7 @@ export function useComponentClickHandler({
 			}
 
 			// Check for component click
-			const component = componentUnder(ev, manifest)
+			const component = isOnLockedProp(ev, manifest) ? null : componentUnder(ev, manifest)
 			if (component) {
 				ev.preventDefault()
 				ev.stopPropagation()

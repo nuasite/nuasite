@@ -289,6 +289,8 @@ export interface ChangePayload {
 	/** HTML content when the element contains styled text (spans with Tailwind classes) */
 	htmlValue?: string
 	childCmsIds?: string[]
+	/** The prop the text is written in, for an element marked with one; `sourceSnippet` is then the tag that gives it */
+	propName?: string
 	/** The items of a list edited as a whole (the entry's `isList`), each as its inner HTML, in order */
 	listItems?: string[]
 	/** What the server marked each of `listItems` with (`LIST_ITEM_ATTRIBUTE`), empty where it did not */

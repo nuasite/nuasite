@@ -14,6 +14,8 @@
  * Nothing here needs Node or the DOM: it runs in a template, in a Worker, anywhere.
  */
 
+import { isPropRef, type PropRef } from './prop-refs.ts'
+
 /** A value rendered as one piece: text, a number, a date, an image, a reference. */
 type Leaf = string | number | boolean | bigint | Date | null | undefined
 
@@ -167,9 +169,12 @@ function isGroup(value: unknown): value is Record<string, unknown> {
  * The attributes that mark an element as showing a field: `data-nua-field` with the ref's
  * address (`data-nua-list` for a list), and `data-nua-fallback` when the value is the
  * fallback locale's. Spread them onto the element: `<h1 {...editable(f.title)}>`.
+ * A component's own prop (see `propsOf`) is marked with `data-nua-prop`.
  */
-export function editable(ref: FieldRef): Record<string, string> {
-	const attributes: Record<string, string> = isListRef(ref) ? { 'data-nua-list': ref.address } : { 'data-nua-field': ref.address }
+export function editable(ref: FieldRef | PropRef): Record<string, string> {
+	const attributes: Record<string, string> = isPropRef(ref) ? { 'data-nua-prop': ref.propAddress } : {}
+	if (!isFieldRef(ref)) return attributes
+	attributes[isListRef(ref) ? 'data-nua-list' : 'data-nua-field'] = ref.address
 	if (ref.fallbackFrom !== undefined) attributes['data-nua-fallback'] = ref.fallbackFrom
 	return attributes
 }
@@ -185,6 +190,12 @@ export function itemAddress(list: FieldRef, index: number): string {
  */
 export function isListRef(ref: FieldRef): ref is ListRef {
 	return typeof ref === 'object' && ref !== null && LIST in ref
+}
+
+/** Whether a value is a ref from `fieldsOf`, one of a value the entry does not hold included. */
+export function isFieldRef(value: unknown): value is FieldRef {
+	return isRecord(value) && 'value' in value && typeof value.address === 'string' && typeof value.path === 'string'
+		&& parseFieldAddress(value.address) !== null
 }
 
 /** Split an address into its parts, or `null` when it is not one. */

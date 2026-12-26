@@ -8,10 +8,23 @@ import { isInlineFormatting } from '../html-processor.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
+import { projectRelativeSource } from '../source-finder/source-files.ts'
 import type { CmsManifest, ManifestEntry } from '../types.ts'
 import { acquireFileLock, escapeRegex, escapeReplacement, normalizePagePath, relativeImportPath, resolveAndValidatePath } from '../utils.ts'
 import { isWithin, moveRange, placeOf, type Range, SOURCE_CHANGED } from './change-place.ts'
-import { elementOnLine, findElements, lineEnd, lineStart, locateSnippet, NAMED_ENTITIES, pickElement, selfClosingSlash } from './element-span.ts'
+import {
+	decodeEntities,
+	elementOnLine,
+	findElements,
+	lineEnd,
+	lineStart,
+	locateSnippet,
+	NAMED_ENTITIES,
+	pickElement,
+	selfClosingSlash,
+} from './element-span.ts'
+import { showsLiteral } from './prop-source.ts'
+import { propLiteral, type TagAttribute } from './tag-attributes.ts'
 import { applyListChange } from './template-list.ts'
 import { escapeTemplateText } from './template-text.ts'
 
@@ -39,14 +52,14 @@ export async function handleUpdate(
 		}
 		: manifestWriter.getGlobalManifest()
 
-	// Group changes by source file
+	// Group changes by source file, which the entries of one page spell in more than one way
 	const changesByFile: Record<string, ChangePayload[]> = {}
 	for (const change of changes) {
-		const filePath = change.sourcePath
-		if (!filePath) {
+		if (!change.sourcePath) {
 			errors.push({ cmsId: change.cmsId, error: 'No file path in change payload' })
 			continue
 		}
+		const filePath = projectRelativeSource(change.sourcePath)
 		if (!changesByFile[filePath]) {
 			changesByFile[filePath] = []
 		}
@@ -150,8 +163,8 @@ export async function applyChanges(
 		const place = places.get(change)
 		if (!place) continue
 		// The snippet of a value in the frontmatter can reach down to where it is used, over what another change has just written.
-		const isRewritten = !newContent.includes(change.sourceSnippet)
-		const result = await applyChange(newContent, isRewritten ? { ...change, sourceSnippet: newContent.slice(place.start, place.end) } : change)
+		const isRewritten = change.propName === undefined && !newContent.includes(change.sourceSnippet)
+		const result = await applyChange(newContent, isRewritten ? { ...change, sourceSnippet: newContent.slice(place.start, place.end) } : change, place)
 		for (const failed of result.failed) refuse(change, failed)
 		if (result.content === undefined) continue
 		// The writers search on when a value is not where they look first. An import is where the image on the checked line gets its file.
@@ -160,12 +173,16 @@ export async function applyChanges(
 			continue
 		}
 		if (result.content === newContent) {
-			if (!saysTheSame(change) && result.failed.length === 0) refuse(change, 'Nothing in the source could be changed for this edit')
+			// A tag can give the prop what was typed already: another element that shows it was edited the same.
+			const isDone = change.propName !== undefined || saysTheSame(change)
+			if (!isDone && result.failed.length === 0) refuse(change, 'Nothing in the source could be changed for this edit')
 			continue
 		}
 		const grownBy = result.content.length - newContent.length
-		const written = result.rewritesImport ? changedRange(newContent, result.content) : place
-		for (const [other, range] of places) places.set(other, moveRange(range, written, grownBy))
+		const changed = changedRange(newContent, result.content)
+		const written = result.rewritesImport ? changed : place
+		// The place of a prop is one tag, and has to stay it when something else on its line is written.
+		for (const [other, range] of places) places.set(other, moveRange(range, other.propName === undefined ? written : changed, grownBy))
 		newContent = result.content
 		if (result.fileOp) fileOps.push(result.fileOp)
 		appliedCount++
@@ -177,6 +194,7 @@ export async function applyChanges(
 	async function applyChange(
 		current: string,
 		change: ChangePayload,
+		place: Range,
 	): Promise<{ content?: string; failed: string[]; fileOp?: PendingFileOp; rewritesImport?: boolean }> {
 		if (change.attributeChanges?.length && !change.imageChange && !change.styleChange) {
 			const result = applyAttributeChanges(current, change, identityOf(change.cmsId))
@@ -190,6 +208,8 @@ export async function applyChanges(
 		// Style classes: colors, text styles, bg images
 		const result = change.styleChange
 			? applyColorChange(current, change, identityOf(change.cmsId))
+			: change.propName !== undefined
+			? applyPropChange(current, change, change.propName, place)
 			: applyTextChange(current, change, manifest)
 		return result.success ? { content: result.content, failed: [] } : { failed: [result.error] }
 	}
@@ -958,6 +978,42 @@ export function applyAttributeChanges(
 	return { content: newContent, appliedCount: attrApplied, failedChanges }
 }
 
+/**
+ * Write the literal a component's tag, which `place` is, gives a prop. The content stays as it is when the tag
+ * gives the new value already: another element that shows the prop was edited the same in this save.
+ */
+function applyPropChange(
+	content: string,
+	{ originalValue, newValue }: ChangePayload,
+	prop: string,
+	{ start, end }: Range,
+): { success: true; content: string } | { success: false; error: string } {
+	const tag = content.slice(start, end)
+	const literal = propLiteral(tag, prop)
+	if (typeof literal === 'string') return { success: false, error: SOURCE_CHANGED }
+	if (literal.value === newValue) return { success: true, content }
+	if (!showsLiteral(originalValue, literal)) return { success: false, error: SOURCE_CHANGED }
+	// The quotes are written anew too.
+	const before = content.slice(0, start + literal.start - 1)
+	return { success: true, content: before + spellLiteral(tag, literal, newValue) + content.slice(start + literal.end + 1) }
+}
+
+/** `value` as a literal in place of `literal`, quotes included, in its spelling where that can say it. */
+function spellLiteral(tag: string, { start, end, quote, isJs }: NonNullable<TagAttribute['literal']>, value: string): string {
+	const string = `"${escapeJsString(value, '"', false)}"`
+	if (isJs) {
+		if (quote !== '`' || !/`|\$\{/.test(value)) {
+			return quote + escapeJsString(value, quote, /\\u00a0/i.test(tag.slice(start, end))) + quote
+		}
+		// Astro's compiler does not read the escapes of a template literal in a tag.
+		return /=\s*`$/.test(tag.slice(0, start)) ? `{${string}}` : string
+	}
+	// An attribute has no escapes: Astro 7 gives the component an entity as it is written, and reads a backslash
+	// as one of JavaScript. A string of an expression says the same to every compiler.
+	const fitting = [quote, quote === '"' ? "'" : '"'].find(mark => !value.includes(mark))
+	return fitting && !/\\|&[#\w]/.test(value) ? fitting + value + fitting : `{${string}}`
+}
+
 export function applyTextChange(
 	content: string,
 	change: ChangePayload,
@@ -972,6 +1028,10 @@ export function applyTextChange(
 	// An editor older than the site does not know the list is one element: its plain text would merge the items.
 	if (manifest.entries[change.cmsId]?.isList) {
 		return { success: false, error: 'This editor cannot save a list as a whole. Reload the page to get the current one' }
+	}
+	// Nor which prop of the tag the text is.
+	if (manifest.entries[change.cmsId]?.propAddress) {
+		return { success: false, error: 'This editor cannot save a prop of a component. Reload the page to get the current one' }
 	}
 
 	if (!recordedSnippet || !originalValue) {

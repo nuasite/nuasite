@@ -57,7 +57,10 @@ function isAmbiguous(lines: string, { origin }: ChangePayload): boolean {
 	return candidates.filter(candidate => pickElement(lines, [candidate], origin.text, { from: 0, to: 0 })).length > 1
 }
 
-/** The lines a change may write to in the file as it was read, or `null` when its source is not there any more. */
+/**
+ * The lines a change may write to in the file as it was read, or `null` when its source is not there any more.
+ * For a prop it is the tag alone: another one on the line can give the same value.
+ */
 export function placeOf(content: string, change: ChangePayload, pageUrl: string): Range | null {
 	const { origin } = change
 	if (origin && normalizePagePath(origin.page) !== normalizePagePath(pageUrl)) return null
@@ -72,7 +75,16 @@ export function placeOf(content: string, change: ChangePayload, pageUrl: string)
 	// A class to replace has to be there; one that is only added says nothing of what was there before.
 	const oldClass = change.styleChange?.oldClass
 	if (oldClass && !new RegExp(`(?<![\\w:-])${escapeRegex(oldClass)}(?![\\w-])`).test(content.slice(ranges[0]!.start, ranges[0]!.end))) return null
-	return { start: Math.min(...ranges.map(range => range.start)), end: Math.max(...ranges.map(range => range.end)) }
+	const place = { start: Math.min(...ranges.map(range => range.start)), end: Math.max(...ranges.map(range => range.end)) }
+	return change.propName === undefined ? place : onlyTagIn(content, place, change.sourceSnippet)
+}
+
+/** Where the lines have the tag `snippet` is. A second one just like it on them leaves open which is meant. */
+function onlyTagIn(content: string, { start, end }: Range, snippet: string): Range | null {
+	const lines = content.slice(start, end)
+	const at = lines.indexOf(snippet)
+	if (at < 0 || at !== lines.lastIndexOf(snippet)) return null
+	return { start: start + at, end: start + at + snippet.length }
 }
 
 /** Whether `after` differs from `before` in the range only. */

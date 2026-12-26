@@ -6,8 +6,8 @@
  * it outside Node (a Cloudflare Worker, for example). Everything here must stay importable
  * there: no `node:*` built-ins and no Astro integration code.
  */
-export { editable, FIELD_TYPES, fieldsOf, isFieldType, isListRef, itemAddress, parseFieldAddress } from '@nuasite/cms-types'
-export type { FieldEntry, FieldRef, FieldsOfOptions, FieldTree, ListRef, LocalizedData } from '@nuasite/cms-types'
+export { editable, FIELD_TYPES, fieldsOf, isFieldType, isListRef, itemAddress, parseFieldAddress, propsOf } from '@nuasite/cms-types'
+export type { FieldEntry, FieldRef, FieldsOfOptions, FieldTree, ListRef, LocalizedData, PropRef, PropRefs } from '@nuasite/cms-types'
 export type { CollectionLayout, CollectionLayoutSection, PathnameSegment, PathnameSpec } from '@nuasite/cms-types'
 export { defineCmsCollection, defineCmsSingleton, n } from './field-types.ts'
 export type { DateHints, FileHints, ImageHints, LayoutHints, NumberHints, TextareaHints, TextHints, VideoHints } from './field-types.ts'

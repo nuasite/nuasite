@@ -13,16 +13,25 @@
  *   value of an entry (`{post.data.title}`, `{f.title.value}`) with no marker on it or around it. The
  *   editor then finds its source by matching the text, which is the guess the markers exist to replace.
  *
+ * A component marks an element with a prop of its own the same way, `{...editable(p.title)}` over `propsOf(Astro)`,
+ * or a literal `data-nua-prop="#title"`:
+ *
+ * - `markers/bad-prop` (error): the marker names a prop the component's `Props` does not have, or another component.
+ *   The element is then locked for good, or shows the wrong reason.
+ * - `markers/old-version` (error or warning): a file imports `propsOf`, and the project's `package.json` asks for a
+ *   nuasite from before it. A preview that runs a newer one works, the site's own build fails on the import.
+ *
  * Only what the source states is judged. A tree or an entry this cannot trace to a `getEntry` or
  * `getCollection` imported from `astro:content`, or a `fieldsOf` imported from nuasite, in the same file (a
  * prop, a helper's return value) is left alone. A collection is called undeclared only when the config's
  * `collections` export was read whole, an entry missing only for a `glob()` collection whose files could be
- * listed, and a field undeclared only when the collection's field list is known to be complete.
+ * listed, and a field undeclared only when the collection's field list is known to be complete. A prop is unknown
+ * only when the file declares `Props` itself as a plain list: an interface that extends nothing, or an object type.
  */
 
 import { parse as parseBabel, parseExpression } from '@babel/parser'
 import type * as t from '@babel/types'
-import { type EditingMode, parseFieldAddress } from '@nuasite/cms-types'
+import { type EditingMode, parseFieldAddress, parsePropAddress } from '@nuasite/cms-types'
 import { normalizeBase } from './check-entries.ts'
 import type { CheckFinding } from './check.ts'
 import { type DeclaredCollection, findLoadedContentConfig, type ParsedConfig, readContentConfig } from './content-config-ast.ts'
@@ -63,6 +72,8 @@ type Binding =
 	| { kind: 'entry'; collection: string; id: string | null }
 	| { kind: 'entries'; collection: string }
 	| { kind: 'tree'; collection: string; id: string | null; localized: boolean }
+	/** The component's own props, from `propsOf(Astro)`. */
+	| { kind: 'props' }
 
 type Scope = ReadonlyMap<string, Binding>
 
@@ -115,6 +126,8 @@ const LOCAL_DECLARATION = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*|\{[^}]*\}|\[[
 export async function checkFieldMarkers(fs: CmsFileSystem, sources: MarkerCheckSource[], ports: MarkerCheckPorts): Promise<CheckFinding[]> {
 	const uses: MarkerUse[] = []
 	const unmarked: UnmarkedText[] = []
+	const findings: CheckFinding[] = []
+	const propsOfImports: Array<Position & { file: string }> = []
 	for (const { file, source } of sources) {
 		let root: AstroTemplateNode
 		try {
@@ -122,13 +135,12 @@ export async function checkFieldMarkers(fs: CmsFileSystem, sources: MarkerCheckS
 		} catch {
 			continue
 		}
-		const frontmatter = root.children?.find(node => node.type === 'frontmatter')?.value ?? ''
-		const { scope, names } = frontmatterBindings(frontmatter)
-		walk(root, { file, scope, names, marked: false, inlineText: true, uses, unmarked })
+		const frontmatter = root.children?.find(node => node.type === 'frontmatter')
+		const { scope, names, props, propsOfLine } = frontmatterBindings(frontmatter?.value ?? '')
+		if (propsOfLine !== undefined) propsOfImports.push({ file, line: (frontmatter?.position?.start.line ?? 1) + propsOfLine - 1 })
+		walk(root, { file, scope, names, props, marked: false, inlineText: true, uses, unmarked, findings })
 	}
-	if (uses.length === 0 && unmarked.length === 0) return []
-
-	const findings: CheckFinding[] = []
+	if (propsOfImports.length > 0) findings.push(...await oldVersionFindings(fs, propsOfImports))
 	if (unmarked.length > 0 && (await editingMode(fs)) === 'mixed') findings.push(...unmarked.map(unmarkedFinding))
 	if (uses.length === 0) return findings
 
@@ -246,8 +258,59 @@ function unmarkedFinding(text: UnmarkedText): CheckFinding {
 	}
 }
 
+/** The first release and the first pre-release with `propsOf`. */
+const PROPS_OF_SINCE = { release: [0, 73, 0], beta: 8 } as const
+
+/** Whether a version has `propsOf`: `null` when it cannot be read. */
+function hasPropsOf(version: string): boolean | null {
+	const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(version)
+	if (!match) return null
+	const { release, beta } = PROPS_OF_SINCE
+	for (const [index, wanted] of release.entries()) {
+		const own = Number(match[index + 1])
+		if (own !== wanted) return own > wanted
+	}
+	return match[4] === undefined || Number(match[4]) >= beta
+}
+
+/** The imports of `propsOf` in a project whose `package.json` asks for a nuasite from before it. A range this cannot read is not judged. */
+async function oldVersionFindings(fs: CmsFileSystem, imports: Array<Position & { file: string }>): Promise<CheckFinding[]> {
+	let manifest: unknown
+	try {
+		manifest = JSON.parse(await fs.readFile('package.json'))
+	} catch {
+		return []
+	}
+	const listed = ['dependencies', 'devDependencies'].flatMap((field) => {
+		const ranges: unknown = typeof manifest === 'object' && manifest !== null ? Reflect.get(manifest, field) : undefined
+		return typeof ranges === 'object' && ranges !== null ? Object.entries(ranges) : []
+	})
+	const since = PROPS_OF_SINCE.release.join('.')
+	for (const [name, range] of listed) {
+		if (!['@nuasite/nua', '@nuasite/cms', '@nuasite/cms-types'].includes(name) || typeof range !== 'string') continue
+		const lowest = range.replace(/^[\^~]/, '')
+		if (hasPropsOf(lowest) !== false) continue
+		// A range from a pre-release of the first version on also takes that version; what is installed is not known here.
+		const canHaveIt = range !== lowest && lowest.startsWith(`${since}-`)
+		return imports.map(({ file, line }) => ({
+			severity: canHaveIt ? 'warning' : 'error',
+			code: 'markers/old-version',
+			file,
+			...at({ line }),
+			message: canHaveIt
+				? `propsOf is new in ${since}, and package.json also allows ${name} ${lowest}, which does not have it.`
+				: `propsOf is new in ${since}, and package.json asks for ${name} ${range}, so the site's build fails on this import.`,
+			hint: `Update ${name} to ^${since}, or write data-nua-prop="#<prop>" on the element without the import.`,
+		}))
+	}
+	return []
+}
+
 interface WalkContext {
 	file: string
+	/** The names in the file's `Props`; `null` when they are not all known. */
+	props: ReadonlySet<string> | null
+	findings: CheckFinding[]
 	scope: Scope
 	/** The local names of the functions these rules know, from the file's imports. */
 	names: Names
@@ -289,6 +352,39 @@ function markerAttribute(attribute: AstroTemplateAttribute, tag: AstroTemplateNo
 	// The compiler does not place every kind of attribute; the element it sits on is the next best position.
 	const position = at(attribute.position?.start ?? tag.position?.start ?? {})
 	const record = (use: Omit<MarkerUse, 'file' | 'line' | 'column'>) => context.uses.push({ file: context.file, ...position, ...use })
+	const checkProp = (prop: string, written: string) => {
+		if (!context.props || context.props.has(prop)) return
+		context.findings.push({
+			severity: 'error',
+			code: 'markers/bad-prop',
+			file: context.file,
+			...position,
+			field: prop,
+			message: `${written} names "${prop}", which is not a prop of this component, so the element cannot be edited.`,
+			hint: `Declare "${prop}" in Props, or mark the prop this element shows.`,
+		})
+	}
+
+	if (attribute.name === 'data-nua-prop') {
+		if (attribute.kind !== 'quoted') return true
+		const written = `data-nua-prop="${attribute.value}"`
+		const address = parsePropAddress(attribute.value)
+		if (address && (address.file === undefined || address.file === context.file.replaceAll('\\', '/'))) {
+			checkProp(address.prop, written)
+			return true
+		}
+		context.findings.push({
+			severity: 'error',
+			code: 'markers/bad-prop',
+			file: context.file,
+			...position,
+			message: address
+				? `${written} names another component, so the element cannot be edited.`
+				: `${written} is not the address of a prop, so the element cannot be edited.`,
+			hint: 'Write data-nua-prop="#<prop>" with a prop of this component.',
+		})
+		return true
+	}
 
 	if (MARKER_ATTRIBUTES.has(attribute.name) && attribute.kind === 'quoted') {
 		const parsed = parseFieldAddress(attribute.value)
@@ -304,8 +400,12 @@ function markerAttribute(attribute: AstroTemplateAttribute, tag: AstroTemplateNo
 		const call = expressionOf(code)
 		if (!call || call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || context.names.get(call.callee.name) !== 'editable') return false
 		const [argument] = call.arguments
-		const ref = argument && argument.type !== 'SpreadElement' && argument.type !== 'ArgumentPlaceholder' ? treePath(argument, context.scope) : null
-		if (ref) record({ ...ref, written: `editable(${code.slice(code.indexOf('(') + 1, code.lastIndexOf(')')).trim()})` })
+		if (!argument || argument.type === 'SpreadElement' || argument.type === 'ArgumentPlaceholder') return true
+		const written = `editable(${code.slice(code.indexOf('(') + 1, code.lastIndexOf(')')).trim()})`
+		const ref = treePath(argument, context.scope)
+		if (ref) record({ ...ref, written })
+		const prop = propOf(argument, context.scope)
+		if (prop !== null) checkProp(prop, written)
 		return true
 	}
 
@@ -324,6 +424,11 @@ function markerAttribute(attribute: AstroTemplateAttribute, tag: AstroTemplateNo
 	// `<Text field={f.title} />` and the other field components of `@nuasite/components`, which spread `editable(field)` themselves.
 	if (attribute.name === 'field' && tag.type === 'component') {
 		const expression = expressionOf(attribute.value)
+		const prop = expression ? propOf(expression, context.scope) : null
+		if (prop !== null) {
+			checkProp(prop, `field={${attribute.value.trim()}}`)
+			return true
+		}
 		const ref = expression ? treePath(expression, context.scope) : null
 		if (!ref) return false
 		record({ ...ref, written: `field={${attribute.value.trim()}}` })
@@ -346,6 +451,42 @@ function propertyName(member: t.MemberExpression | t.OptionalMemberExpression): 
 	if (property.type === 'StringLiteral') return property.value
 	if (property.type === 'NumericLiteral') return String(property.value)
 	return null
+}
+
+/** The prop a ref over `propsOf(Astro)` names: `title` of `p.title`, also of `p.title.items[0]` where the prop holds a field tree. */
+function propOf(expression: t.Node, scope: Scope): string | null {
+	let node: t.Node = expression
+	let name: string | null = null
+	while (node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression' || node.type === 'TSNonNullExpression') {
+		if (node.type !== 'TSNonNullExpression') name = propertyName(node)
+		node = node.type === 'TSNonNullExpression' ? node.expression : node.object
+	}
+	return node.type === 'Identifier' && scope.get(node.name)?.kind === 'props' ? name : null
+}
+
+/** The prop names a component's own `Props` lists; `null` when the file has none, or one that takes names from elsewhere. */
+function declaredProps(body: t.Statement[]): Set<string> | null {
+	const names = new Set<string>()
+	let isDeclared = false
+	for (const statement of body) {
+		const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+		let members: t.TSTypeElement[]
+		if (declaration?.type === 'TSInterfaceDeclaration' && declaration.id.name === 'Props') {
+			if (declaration.extends?.length) return null
+			members = declaration.body.body
+		} else if (declaration?.type === 'TSTypeAliasDeclaration' && declaration.id.name === 'Props') {
+			if (declaration.typeAnnotation.type !== 'TSTypeLiteral') return null
+			members = declaration.typeAnnotation.members
+		} else continue
+		isDeclared = true
+		for (const member of members) {
+			if (member.type !== 'TSPropertySignature' && member.type !== 'TSMethodSignature') return null
+			if (member.key.type === 'Identifier' && !member.computed) names.add(member.key.name)
+			else if (member.key.type === 'StringLiteral') names.add(member.key.value)
+			else return null
+		}
+	}
+	return isDeclared ? names : null
 }
 
 /**
@@ -447,7 +588,7 @@ function identifiersIn(code: string, into: Set<string>): void {
 }
 
 /** The functions these rules read, by the name a file imports them under. */
-type Known = 'getEntry' | 'getCollection' | 'fieldsOf' | 'editable'
+type Known = 'getEntry' | 'getCollection' | 'fieldsOf' | 'propsOf' | 'editable'
 type Names = ReadonlyMap<string, Known>
 
 /** Where each function has to come from to be the one these rules know: a site's own `getEntry` may do anything. */
@@ -455,6 +596,7 @@ const KNOWN_IMPORTS: Record<Known, ReadonlySet<string>> = {
 	getEntry: new Set(['astro:content']),
 	getCollection: new Set(['astro:content']),
 	fieldsOf: new Set(['@nuasite/cms/fields', '@nuasite/cms', '@nuasite/cms-types']),
+	propsOf: new Set(['@nuasite/cms/fields', '@nuasite/cms', '@nuasite/cms-types']),
 	editable: new Set(['@nuasite/cms/fields', '@nuasite/cms', '@nuasite/cms-types']),
 }
 
@@ -464,11 +606,13 @@ function isKnown(name: string): name is Known {
 
 /**
  * What the frontmatter imports and binds: the local names of the {@link Known} functions, and the names bound to
- * an entry (`getEntry`), a list of them (`getCollection`) or a tree (`fieldsOf`).
+ * an entry (`getEntry`), a list of them (`getCollection`), a tree (`fieldsOf`) or the component's props (`propsOf`).
+ * With them the names in its `Props`, and the line `propsOf` is imported on.
  */
-function frontmatterBindings(code: string): { scope: Scope; names: Names } {
+function frontmatterBindings(code: string): { scope: Scope; names: Names; props: ReadonlySet<string> | null; propsOfLine?: number } {
 	const scope = new Map<string, Binding>()
 	const names = new Map<string, Known>()
+	let propsOfLine: number | undefined
 	let file: t.File
 	try {
 		file = parseBabel(code, {
@@ -479,14 +623,16 @@ function frontmatterBindings(code: string): { scope: Scope; names: Names } {
 			allowAwaitOutsideFunction: true,
 		})
 	} catch {
-		return { scope, names }
+		return { scope, names, props: null }
 	}
 	for (const statement of file.program.body) {
 		if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
 		for (const specifier of statement.specifiers) {
 			if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
 			const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value
-			if (isKnown(imported) && KNOWN_IMPORTS[imported].has(statement.source.value)) names.set(specifier.local.name, imported)
+			if (!isKnown(imported) || !KNOWN_IMPORTS[imported].has(statement.source.value)) continue
+			names.set(specifier.local.name, imported)
+			if (imported === 'propsOf') propsOfLine = specifier.loc?.start.line
 		}
 	}
 	for (const statement of file.program.body) {
@@ -500,7 +646,7 @@ function frontmatterBindings(code: string): { scope: Scope; names: Names } {
 			if (statement.kind === 'let') scope.delete(declarator.id.name)
 		}
 	}
-	return { scope, names }
+	return { scope, names, props: declaredProps(file.program.body), propsOfLine }
 }
 
 /** `await x`, `x as T`, `x!` and `(x)` all stand for `x` here. */
@@ -539,6 +685,8 @@ function bindingOf(init: t.Node, scope: Scope, names: Names): Binding | null {
 			if (entry?.kind !== 'entry') return null
 			return { kind: 'tree', collection: entry.collection, id: entry.id, localized: second !== undefined }
 		}
+		case 'propsOf':
+			return first?.type === 'Identifier' && first.name === 'Astro' ? { kind: 'props' } : null
 		default:
 			return null
 	}

@@ -189,6 +189,18 @@ and only fails when an editor saves the element:
   the text. Text written in the template itself is not reported: it is edited in
   the template.
 
+A component marks a prop of its own with `{...editable(p.title)}` over
+`propsOf(Astro)`, `<Text field={p.title} />` or `data-nua-prop="#title"`:
+
+- `markers/bad-prop` (error): the marker names a prop that is not in the
+  component's `Props`, or another component. Judged only when the file declares
+  `Props` as a plain list (an interface that extends nothing, or an object type).
+- `markers/old-version` (error): a file imports `propsOf`, and `package.json`
+  asks for an `@nuasite/nua` from before 0.73.0, so the site's own build fails
+  on the import. A warning when the range starts at an older pre-release of
+  0.73.0. A `nua` that old does not have this rule itself; it is for a check run
+  with a newer one.
+
 Only what a file states is judged: a tree built by `fieldsOf()` over a
 `getEntry()` or `getCollection()` in the same file, each imported from
 `astro:content` or nuasite. A tree or entry that comes in as a prop is left

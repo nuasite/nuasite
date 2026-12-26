@@ -1,0 +1,7 @@
+---
+import { editable, propsOf } from '@nuasite/cms-types'
+
+const p = propsOf<{ title: unknown }>(Astro as unknown as { props: { title: unknown } })
+const Tag = 'h2'
+---
+<Tag {...editable(p.title)}>{p.title.value}<span aria-hidden="true">#</span></Tag>

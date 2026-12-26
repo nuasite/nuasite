@@ -6,6 +6,7 @@ import {
 	setElementHighlight,
 } from './components/highlight-overlay.ts'
 import { CSS } from './constants.ts'
+import { hasOwnText, ownTextOf } from './own-text.ts'
 import type { ChildCmsElement, ManifestEntry } from './types.ts'
 
 /**
@@ -274,8 +275,10 @@ function extractTextFromChildNodes(parentNode: HTMLElement): string {
  * Extract plain text content from a CMS element.
  * Styled spans are reduced to their text content (not HTML).
  * Nested CMS elements are replaced with {{cms:id}} placeholders.
+ * Of an element with a text of its own (`OWN_TEXT_ATTRIBUTE`) it is only that.
  */
 export function getEditableTextFromElement(el: HTMLElement): string {
+	if (hasOwnText(el)) return normalizeEditorSpaces(ownTextOf(el)).trim()
 	return extractTextFromChildNodes(el).trim()
 }
 

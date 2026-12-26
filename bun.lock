@@ -92,6 +92,7 @@
         "yaml": "catalog:parsers",
       },
       "devDependencies": {
+        "@astrojs/compiler-rs": "catalog:astro",
         "@babel/types": "^7.29.0",
         "@milkdown/core": "catalog:editor",
         "@milkdown/plugin-listener": "catalog:editor",
