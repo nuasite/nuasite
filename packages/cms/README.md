@@ -499,6 +499,12 @@ In edit mode, hovering an item of a marked list (`data-nua-item`) shows controls
 
 An address of an entry the scan does not know, or a path the collection's fields do not declare (its schema, or the fields inferred from its data when it declares none), is refused before anything is written. An edit whose `baseHash` no longer matches the file answers `409`. `fallbackFrom` is the locale the page showed the value from (`data-nua-fallback`): a list on the way that the requested locale lacks is first copied whole from that locale. The written value is not checked against the field's type.
 
+## Lists
+
+A `<ul>` or `<ol>` that a template spells out is edited as a whole: <kbd>Enter</kbd> adds an item, <kbd>Backspace</kbd> at the start of one joins it to the one before, <kbd>Alt</kbd> with an arrow key moves it. Its items hold text and inline formatting, and can have plain attributes. An item keeps its opening tag as written; a new one gets the tag of the item it was made from, without an `id` or another attribute that belongs to one item only (`title`, `value`, `data-*-id`, `aria-label` and the like).
+
+Any other list keeps its items as separate elements, each edited on its own, and <kbd>Enter</kbd> says why: a link, a nested list, an image or a component in an item, an expression or a directive (`class:list`) in the list, other text in the same block, or no certain place in the source.
+
 ## Component Operations
 
 Components in `componentDirs` (default: `src/components/`) are scanned for props and registered as insertable/removable elements. The editor can:

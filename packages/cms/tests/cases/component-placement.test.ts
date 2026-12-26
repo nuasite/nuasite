@@ -161,6 +161,38 @@ describe('a component without an element around it', () => {
 		expect(await fs.readFile(PAGE)).toBe(page('\t<Steps />\n\t<Steps />'))
 	})
 
+	test('its list with classes on the items is saved into its own template, unless that changed meanwhile', async () => {
+		const template = '<p>Bring:</p>\n<ul>\n\t<li id="top" class="first">Spade</li>\n\t<li class="mb-2">Hose</li>\n</ul>\n'
+		const items = '<li id="top" class="first" ' // The attributes the dev server adds come after.
+		const rendered = el(STEPS, '1:1', 'p', 'Bring:')
+			+ el(STEPS, '2:1', 'ul', `${items}data-astro-source-file="/project/${STEPS}">Spade</li><li class="mb-2">Hose</li>`)
+		const { fs, host, manifest, marked } = await open(page('\t<Steps />'), main(rendered), { [STEPS]: template })
+		const { id, text, sourcePath, sourceLine, sourceSnippet } = Object.values(manifest.entries).find(entry => entry.isList)!
+		const [spade, hose] = [...marked.matchAll(/data-cms-list-item="([^"]+)"/g)].map(match => match[1])
+		const change = {
+			cmsId: id,
+			sourceFileHash: generateSourceHash(template),
+			originalValue: text,
+			newValue: '',
+			sourcePath,
+			sourceLine,
+			sourceSnippet,
+			originalListItems: ['Spade', 'Hose'],
+			listItems: ['Hose', 'Spade', 'Rake'],
+			listItemMarks: [hose, spade, `+${spade}`],
+		}
+
+		await fs.writeFile(STEPS, template.replace('class="mb-2"', 'class="mb-4"'))
+		expect((await post(host, 'update', { changes: [change] })).updated).toBe(0)
+		expect(await fs.readFile(STEPS)).toBe(template.replace('class="mb-2"', 'class="mb-4"'))
+
+		await fs.writeFile(STEPS, template)
+		expect((await post(host, 'update', { changes: [change] })).updated).toBe(1)
+		expect(await fs.readFile(STEPS)).toBe(
+			'<p>Bring:</p>\n<ul>\n\t<li class="mb-2">Hose</li>\n\t<li id="top" class="first">Spade</li>\n\t<li class="first">Rake</li>\n</ul>\n',
+		)
+	})
+
 	test('handed over to another component in part has no certain place', async () => {
 		const template = "---\nimport Box from './Box.astro'\n---\n<Box><p>One</p></Box>\n<p>Two</p>\n"
 		const body = main(box(el(STEPS, '4:6', 'p', 'One')) + el(STEPS, '5:1', 'p', 'Two'))

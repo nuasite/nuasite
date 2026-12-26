@@ -1,3 +1,4 @@
+import { SPLIT_LIST_ATTRIBUTE } from '../list-item.ts'
 import type { CmsOpenEntryMessage } from '../types.ts'
 import {
 	fetchManifest,
@@ -32,7 +33,16 @@ import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, t
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
-import { getListItems, getListText, insertLines, listItemsOfHtml, listTextOfHtml, setupListEditing } from './list-editing.ts'
+import {
+	getListItemMarks,
+	getListItems,
+	getListText,
+	insertLines,
+	listItemMarksOfHtml,
+	listItemsOfHtml,
+	listTextOfHtml,
+	setupListEditing,
+} from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
 import {
 	listPageElements,
@@ -130,6 +140,7 @@ const FORMATTING_BLOCKED_TOAST_COOLDOWN_MS = 3000
 let lastFormattingBlockedToastAt = 0
 let lastLockedToastAt = 0
 let lastUnsupportedPasteToastAt = 0
+let lastSplitListToastAt = 0
 
 // Signals listener cleanup on stopEditMode. Aborting removes every listener
 // attached with { signal } in the current edit session in one shot.
@@ -151,6 +162,16 @@ function notifyUnsupportedPaste(): void {
 	}
 	lastUnsupportedPasteToastAt = now
 	signals.showToast(STRINGS.editor.unsupportedPaste, 'info')
+}
+
+/** Say why Enter adds no item to the list this element is in, when the server said why its items are edited one by one. */
+function notifySplitList(el: HTMLElement): void {
+	const reason = el.closest('li')?.parentElement?.getAttribute(SPLIT_LIST_ATTRIBUTE)
+	const message = Object.entries(STRINGS.editor.splitList).find(([key]) => key === reason)?.[1]
+	const now = Date.now()
+	if (!message || now - lastSplitListToastAt < FORMATTING_BLOCKED_TOAST_COOLDOWN_MS) return
+	lastSplitListToastAt = now
+	signals.showToast(message, 'info')
 }
 
 export function notifyLockedElement(): void {
@@ -213,6 +234,7 @@ export function _resetToastThrottles(): void {
 	lastFormattingBlockedToastAt = 0
 	lastLockedToastAt = 0
 	lastUnsupportedPasteToastAt = 0
+	lastSplitListToastAt = 0
 }
 
 // Inline CMS fields are single-line text runs — typed Enter is blocked in `beforeinput`, so
@@ -1175,6 +1197,7 @@ function wireElement(el: HTMLElement, session: EditSession): void {
 			if (takesLineBreaks && insertLineBreakAtSelection(el)) {
 				el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }))
 			}
+			if (!takesLineBreaks && !isList && !manifestEntry.fieldAddress) notifySplitList(el)
 		}
 		if (!stylingAllowed && e.inputType?.startsWith('format')) {
 			e.preventDefault()
@@ -1749,7 +1772,9 @@ async function saveDirtyChanges(
 
 			if (entry?.isList) {
 				payload.listItems = getListItems(change.element)
+				payload.listItemMarks = getListItemMarks(change.element)
 				payload.originalListItems = listItemsOfHtml(change.originalHTML)
+				payload.originalListItemMarks = listItemMarksOfHtml(change.originalHTML)
 				return payload
 			}
 

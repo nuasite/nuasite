@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { _resetToastThrottles, saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
-import { deleteAcrossItems, getListItems, insertLines, moveItem, selectsSeveralItems, splitItem } from '../../../src/editor/list-editing'
+import {
+	deleteAcrossItems,
+	getListItemMarks,
+	getListItems,
+	insertLines,
+	moveItem,
+	selectsSeveralItems,
+	splitItem,
+} from '../../../src/editor/list-editing'
 import * as signals from '../../../src/editor/signals'
 import { loadEditsFromStorage } from '../../../src/editor/storage'
 import { STRINGS } from '../../../src/editor/strings'
@@ -59,6 +67,22 @@ describe('typing in a list', () => {
 		splitItem(list)
 		splitItem(list)
 		expect(shown(list)).toEqual(['Spade', '|', 'Hose'])
+	})
+
+	test('Enter at the start puts the empty item before, and Backspace takes it back: the text stays in its own item', () => {
+		const list = listWith('<ul><li id="first">\n\t|Spade</li><li>Hose</li></ul>')
+		splitItem(list)
+		expect(shown(list)).toEqual(['', '|Spade', 'Hose'])
+		expect(list.children[1]!.id).toBe('first')
+		deleteAcrossItems(list, 'backward')
+		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
+		expect(list.children[0]!.id).toBe('first')
+	})
+
+	test('Enter inside an element with an id leaves the id on one side', () => {
+		const list = listWith('<ul><li><strong id="x">Spa|de</strong></li></ul>')
+		splitItem(list)
+		expect(getListItems(list)).toEqual(['<strong id="x">Spa</strong>', '<strong>de</strong>'])
 	})
 
 	test('Enter inside formatting keeps it on both sides', () => {
@@ -131,6 +155,17 @@ describe('typing in a list', () => {
 		const phrase = listWith('<ul><li>A <strong>new|</strong> spade</li></ul>')
 		insertLines(phrase, ' - sharp', null)
 		expect(getListItems(phrase)).toEqual(['A <strong>new - sharp</strong> spade'])
+	})
+
+	test('lines pasted at the start of an item leave its text in the item, with what belongs to it only', () => {
+		const list = listWith('<ul><li id="hose" class="last" aria-label="The hose">|Hose</li></ul>')
+		insertLines(list, 'Alpha\nBeta\nGamma ', null)
+		expect(shown(list)).toEqual(['Alpha', 'Beta', 'Gamma|Hose'])
+		expect([...list.children].map(item => [item.id, item.className, item.getAttribute('aria-label')])).toEqual([
+			['', 'last', null],
+			['', 'last', null],
+			['hose', 'last', 'The hose'],
+		])
 	})
 
 	test('an item moves up and down with its caret, and stops at the ends', () => {
@@ -237,6 +272,45 @@ describe('a list in edit mode', () => {
 		Object.defineProperty(event, 'inputType', { value: 'insertParagraph' })
 		list.dispatchEvent(event)
 		expect(getListItems(list)).toEqual(['Spade', 'Hose'])
+	})
+
+	test('sends which item of the source each one is, a new one by the item it was made from, through undo and redo', async () => {
+		const list = listWith(
+			'<ul data-cms-id="cms-0"><li id="a" class="a" data-cms-list-item="0-x">Spade|</li><li data-cms-list-item="1-x">Hose</li></ul>',
+		)
+		await startEditMode(config)
+		signals.setCurrentEditingId('cms-0')
+		type(list, 'insertParagraph')
+		list.children[1]!.textContent = 'Rake'
+		list.dispatchEvent(new Event('input', { bubbles: true }))
+		performUndo()
+		expect(getListItemMarks(list)).toEqual(['0-x', '1-x'])
+		performRedo()
+		expect([...list.children].map(item => [item.id, item.className])).toEqual([['a', 'a'], ['', 'a'], ['', '']])
+
+		await saveAllChanges(config)
+		expect(saved[0]!.changes[0]).toMatchObject({ listItems: ['Spade', 'Rake', 'Hose'], listItemMarks: ['0-x', '+0-x', '1-x'] })
+	})
+
+	test('Enter in an item edited on its own says why it adds none, and says nothing outside of such a list', async () => {
+		const entry = { ...manifest.entries['cms-0'], tag: 'li', text: 'Spade', isList: undefined }
+		globalThis.fetch = (async () => Response.json({ ...manifest, entries: { 'cms-0': entry } })) as unknown as typeof fetch
+		const enter = async (markup: string) => {
+			stopEditMode()
+			signals.resetAllState()
+			_resetToastThrottles()
+			document.body.innerHTML = markup
+			await startEditMode(config)
+			const el = document.querySelector<HTMLElement>('[data-cms-id]')!
+			expect(el.contentEditable).toBe('true')
+			expect(type(el, 'insertParagraph')).toBe(false)
+			return signals.toasts.value.map(toast => toast.message)
+		}
+		for (const [reason, message] of Object.entries(STRINGS.editor.splitList)) {
+			expect(await enter(`<ul data-cms-split-list="${reason}"><li data-cms-id="cms-0">Spade</li></ul>`)).toEqual([message])
+		}
+		expect(await enter('<ul data-cms-split-list="constructor"><li data-cms-id="cms-0">Spade</li></ul>')).toEqual([])
+		expect(await enter('<ul data-cms-split-list="link"></ul><p data-cms-id="cms-0">Spade</p>')).toEqual([])
 	})
 
 	test('is one editable element whose items are saved together, and undo takes a new item back', async () => {
