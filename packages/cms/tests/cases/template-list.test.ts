@@ -132,7 +132,7 @@ withTempDir('A list its template spells out', getCtx => {
 		const SAME = '<ul>\n\t<li class="mb-2">TypeScript</li>\n\t<li class="mb-2">Rust &amp; C</li>\n</ul>\n'
 		const MIXED =
 			'<ul>\n\t<li id="a" class="first" value="1">Spade</li>\n\t<li\n\t\tclass=\'mb-2\' hidden>Rake</li>\n\t<li class="last" data-id="7">Hose</li>\n</ul>\n'
-		const [FIRST, SECOND, LAST] = ['<li id="a" class="first" value="1">', '<li\n\t\tclass=\'mb-2\' hidden>', '<li class="last" data-id="7">']
+		const [FIRST, SECOND, LAST] = ['<li id="a" class="first" value="1">', "<li\n\t\tclass='mb-2' hidden>", '<li class="last" data-id="7">']
 		const body = (saved: string) => saved.replace(/^<ul>\n\t|\n<\/ul>\n$/g, '').split(/(?<=<\/li>)\n\t/)
 
 		/** The list as the page shows it, in the editor's hands. */
