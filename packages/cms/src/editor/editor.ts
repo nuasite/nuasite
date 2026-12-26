@@ -1,16 +1,7 @@
 import { parsePropAddress } from '@nuasite/cms-types'
 import { SPLIT_LIST_ATTRIBUTE } from '../list-item.ts'
 import type { CmsOpenEntryMessage } from '../types.ts'
-import {
-	fetchManifest,
-	fetchPageManifest,
-	type FieldEdit,
-	fieldEntryKey,
-	getMarkdownContent,
-	readFieldHash,
-	saveBatchChanges,
-	saveFieldEdits,
-} from './api.ts'
+import { fetchManifest, fetchPageManifest, type FieldEdit, fieldEntryKey, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
 import { CSS, TIMING } from './constants.ts'
 import {
 	cleanupHighlightSystem,
@@ -63,7 +54,6 @@ import {
 	writeTextSelection,
 } from './page-update.ts'
 import { postToParent } from './post-message.ts'
-import { seoChangePayload } from './seo-fields.ts'
 import { currentVisit, notePageShown, shownPageUrl } from './shown-page.ts'
 import * as signals from './signals.ts'
 import {
@@ -87,6 +77,7 @@ import type {
 	CmsConfig,
 	CmsManifest,
 	ManifestEntry,
+	PageSeoData,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -1661,8 +1652,9 @@ export function discardAllChanges(onStateChange?: () => void): void {
 	signals.pendingBgImageChanges.value.forEach(showOriginalBgImage)
 
 	cleanupHighlightSystem()
-	for (const entry of Object.values(signals.changeRegistry)) {
-		entry.mapSignal.value = new Map()
+	signals.discardSeoChanges()
+	for (const { mapSignal } of Object.values(signals.changeRegistry)) {
+		if (mapSignal !== signals.pendingSeoChanges) mapSignal.value = new Map()
 	}
 	clearAllEditsFromStorage()
 	clearHistory()
@@ -1713,7 +1705,8 @@ export async function saveAllChanges(
 		runningSave = null
 		sentEdits = null
 		// What was saved, and maybe the lines below it, is not what the origins say. Not every server updates the page at once.
-		if (isSent && session && editSession === session && !pageUpdate) loadUpdatedManifest(session)
+		// Edit mode can also have started while the save ran.
+		if (isSent && editSession && (editSession === session || !session) && !pageUpdate) loadUpdatedManifest(editSession)
 	})
 	return save
 }
@@ -1738,6 +1731,7 @@ async function saveDirtyChanges(
 
 	signals.isSaving.value = true
 	const visit = currentVisit()
+	const url = shownPageUrl()
 	const sent = [dirtyChanges, dirtyImageChanges, dirtyColorChanges, dirtyBgImageChanges, dirtyAttributeChanges].flatMap(list => list.map(([id]) => id))
 	sentEdits = new Map(sent.map(id => [id, {
 		id,
@@ -1941,7 +1935,7 @@ async function saveDirtyChanges(
 		})
 
 		// Add SEO changes to the payload
-		dirtySeoChanges.forEach(([, change]) => changes.push(seoChangePayload(change)))
+		changes.push(...await signals.placeSeoChanges(dirtySeoChanges.map(([, change]) => change)))
 
 		if (fieldEdits.length > 0) await fieldBaseHashesLoading
 		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
@@ -1950,7 +1944,7 @@ async function saveDirtyChanges(
 				changes,
 				meta: {
 					source: 'inline-editor',
-					url: shownPageUrl(),
+					url,
 				},
 			})
 			: { updated: 0 }
@@ -2030,17 +2024,7 @@ async function saveDirtyChanges(
 				}))
 			})
 
-			// Update all dirty SEO changes to mark as saved
-			dirtySeoChanges.forEach(([cmsId]) => {
-				if (!refused.has(cmsId)) {
-					signals.updatePendingSeoChange(cmsId, (c) => ({
-						...c,
-						originalValue: c.newValue,
-						source: undefined,
-						isDirty: false,
-					}))
-				}
-			})
+			signals.markSeoChangesSaved(dirtySeoChanges.map(([, sent]) => sent).filter(({ id }) => !refused.has(id)))
 		})
 		setEditPlaces(placesOf(listPageElements(renderedState)))
 
@@ -2056,13 +2040,13 @@ async function saveDirtyChanges(
 		saveUnsavedEditsToStorage()
 		clearHistory()
 
-		// Close all open dialogs after save
+		// Close the dialogs whose edits were sent. An entry in the Markdown editor or the form of a new page was
+		// not: it has its own save, and closing it would lose what was typed there. An image can be picked for any
+		// dialog that stays open.
 		signals.closeAttributeEditor()
-		signals.closeSeoEditor()
 		signals.closeColorEditor()
-		signals.resetMediaLibraryState()
-		signals.resetMarkdownEditorState()
-		signals.resetCreatePageState()
+		if (signals.dirtySeoChangesCount.value === 0) signals.closeSeoEditor()
+		if (!signals.isMarkdownEditorOpen.value && !signals.isCreatePageOpen.value && !signals.isSeoEditorOpen.value) signals.resetMediaLibraryState()
 
 		onStateChange?.()
 		return { success: true, updated: result.updated }
@@ -2155,6 +2139,7 @@ function setupMarkdownClickHandler(
 		stopEditorClick(e)
 
 		logDebug(config.debug, 'Markdown element clicked:', cmsId)
+		const isDuringSave = signals.isSaving.value
 
 		// Refresh manifest to get the latest content
 		try {
@@ -2182,14 +2167,20 @@ function setupMarkdownClickHandler(
 
 		// Fetch the markdown content from the API
 		try {
-			const result = await getMarkdownContent(config.apiBase, contentPath)
+			const result = await signals.readSavedEntry(config.apiBase, contentPath)
 
 			if (!result) {
 				signals.showToast(STRINGS.editor.markdownContentMissing, 'error')
 				return
 			}
 			// Edit mode was set up again while this loaded (e.g. the host took over entry editing).
-			if (signal.aborted) return
+			if (signal.aborted) {
+				// After a save the page update does it, and the element can have another ID now.
+				if (isDuringSave && editSession && !signals.opensEntriesInParent.value) signals.showToast(STRINGS.editor.markdownPageUpdated, 'info')
+				return
+			}
+			// An editor opened while this loaded can hold unsaved text: it stays.
+			if (signals.isMarkdownEditorOpen.value) return
 
 			// Set the markdown page data
 			signals.setMarkdownPage({

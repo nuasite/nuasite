@@ -1,19 +1,20 @@
 import { useCallback, useState } from 'preact/hooks'
 import { saveBatchChanges } from '../api.ts'
-import { isApplyingUndoRedo, recordChange } from '../history.ts'
+import { forgetHistory, isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
-import { seoChangePayload, seoEditSource } from '../seo-fields.ts'
-import { shownPageUrl } from '../shown-page.ts'
+import { seoEditSource } from '../seo-fields.ts'
+import { currentVisit, shownPageUrl } from '../shown-page.ts'
 import {
-	clearPendingSeoChanges,
 	closeSeoEditor,
 	config,
 	dirtySeoChangesCount,
 	getPendingSeoChange,
 	isSeoEditorOpen,
 	manifest,
+	markSeoChangesSaved,
 	openMediaLibraryWithCallback,
 	pendingSeoChanges,
+	placeSeoChanges,
 	setPendingSeoChange,
 	showToast,
 } from '../signals.ts'
@@ -146,10 +147,12 @@ export function SeoEditor() {
 	const handleFieldChange = useCallback((
 		id: string,
 		newValue: string,
-		originalValue: string,
+		renderedValue: string,
 	) => {
-		// Record undo action before updating signal
 		const existing = getPendingSeoChange(id)
+		// The source can have a saved value that the manifest does not say yet.
+		const originalValue = existing?.originalValue ?? renderedValue
+		// Record undo action before updating signal
 		if (!isApplyingUndoRedo) {
 			recordChange({
 				type: 'seo',
@@ -164,8 +167,9 @@ export function SeoEditor() {
 		const isDirty = newValue !== originalValue
 		const change: PendingSeoChange = {
 			id,
-			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id),
+			source: (existing?.isDirty ? existing.source : undefined) ?? seoEditSource(seoData, id, originalValue),
 			originalValue,
+			savedOver: existing?.savedOver,
 			newValue,
 			isDirty,
 		}
@@ -182,29 +186,32 @@ export function SeoEditor() {
 		if (dirtyChanges.length === 0) return
 
 		setIsSaving(true)
+		const visit = currentVisit()
+		const meta = { source: 'seo-editor', url: shownPageUrl() }
 		try {
-			const result = await saveBatchChanges(config.value.apiBase, {
-				changes: dirtyChanges.map(seoChangePayload),
-				meta: {
-					source: 'seo-editor',
-					url: shownPageUrl(),
-				},
-			})
+			const result = await saveBatchChanges(config.value.apiBase, { changes: await placeSeoChanges(dirtyChanges), meta })
 
 			if (result.errors && result.errors.length > 0) {
 				const details = result.errors.map(e => e.error).join('; ')
 				showToast(STRINGS.seo.saveFailed(details), 'error')
 			} else {
 				showToast(STRINGS.seo.saveSuccess(result.updated), 'success')
-				clearPendingSeoChanges()
-				closeSeoEditor()
+				// On another page by now, the IDs name its tags.
+				if (visit !== currentVisit()) return
+				// What was typed while the save ran was not sent: it stays in the form, unsaved.
+				markSeoChangesSaved(dirtyChanges)
+				if (dirtySeoChangesCount.value === 0) {
+					// As after a save of the page: an undo would show the values from before the save as the saved ones.
+					forgetHistory(new Set(pendingSeoChanges.value.keys()))
+					closeSeoEditor()
+				}
 			}
 		} catch (error) {
 			showToast(error instanceof Error ? error.message : STRINGS.seo.saveFailedFallback, 'error')
 		} finally {
 			setIsSaving(false)
 		}
-	}, [])
+	}, [seoData])
 
 	// Resolve pending state for specialized fields
 	const ogImage = useSeoMeta(seoData?.openGraph?.image)

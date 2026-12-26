@@ -25,15 +25,26 @@ export function findSeoField(seo: PageSeoData | undefined, id: string): SeoField
 	return seoFields(seo).find(field => field.id === id)
 }
 
-/** Where the tag is written, to keep with an edit of it from its beginning. */
-export function seoEditSource(seo: PageSeoData | undefined, id: string): SeoEditSource | undefined {
+/**
+ * Where the tag is written, to keep with an edit made over `originalValue`. Unknown while `seo` has another value
+ * there: after a save it still names the place of the value that the save has replaced. Whitespace around the
+ * value does not count, as the manifest trims the title.
+ */
+export function seoEditSource(seo: PageSeoData | undefined, id: string, originalValue: string): SeoEditSource | undefined {
 	const field = findSeoField(seo, id)
 	if (!field?.sourcePath) return undefined
-	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value: seoFieldValue(field) }
+	const value = seoFieldValue(field)
+	if (value.trim() !== originalValue.trim()) return undefined
+	return { sourcePath: field.sourcePath, sourceLine: field.sourceLine ?? 0, sourceSnippet: field.sourceSnippet ?? '', value }
 }
 
-/** The change as the server takes it. One whose source was not known when the edit began names no file, which the server refuses. */
-export function seoChangePayload({ id, newValue, originalValue, source }: PendingSeoChange): ChangePayload {
+/**
+ * The change as the server takes it. One whose source was not known when the edit began, or that was made over a
+ * value a save has just written, goes to where `seo` has that very value. Without one it names no file, which the
+ * server refuses.
+ */
+export function seoChangePayload({ id, newValue, originalValue, source: known }: PendingSeoChange, seo?: PageSeoData): ChangePayload {
+	const source = known ?? seoEditSource(seo, id, originalValue)
 	return {
 		cmsId: id,
 		newValue,

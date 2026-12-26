@@ -591,6 +591,8 @@ export interface PendingSeoChange {
 	id: string
 	/** Original value */
 	originalValue: string
+	/** The value the last save replaced with `originalValue`. The manifest can still have it. */
+	savedOver?: string
 	/** New value */
 	newValue: string
 	/** Whether this change is dirty (modified) */

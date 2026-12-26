@@ -1,4 +1,5 @@
 import { computed, signal } from '@preact/signals'
+import { findSeoField, seoFieldValue } from './seo-fields.ts'
 import * as signals from './signals.ts'
 import {
 	saveAttributeEditsToStorage,
@@ -7,7 +8,7 @@ import {
 	saveEditsToStorage,
 	saveImageEditsToStorage,
 } from './storage.ts'
-import type { Attribute, UndoAction, UndoTextAction } from './types.ts'
+import type { Attribute, PageSeoData, UndoAction, UndoTextAction } from './types.ts'
 
 // ============================================================================
 // Undo/Redo Stack
@@ -247,10 +248,10 @@ const undoRegistry: UndoHandlers = {
 	},
 	seo: {
 		applyReverse: (action) => {
-			applySeoState(action.cmsId, action.previousValue, action.originalValue, action.wasDirty)
+			applySeoState(action.cmsId, action.previousValue, action.originalValue)
 		},
 		applyForward: (action) => {
-			applySeoState(action.cmsId, action.currentValue, action.originalValue, true)
+			applySeoState(action.cmsId, action.currentValue, action.originalValue)
 		},
 	},
 }
@@ -370,15 +371,19 @@ function applyAttributeState(
 function applySeoState(
 	cmsId: string,
 	value: string,
-	originalValue: string,
-	isDirty: boolean,
+	recordedOriginal: string,
 ): void {
+	const change = signals.getPendingSeoChange(cmsId)
+	// A save since the step was recorded has changed what the source says. Once the manifest says it, it is not tracked.
+	const field = findSeoField((signals.manifest.value as { seo?: PageSeoData }).seo, cmsId)
+	const originalValue = change?.originalValue ?? (field ? seoFieldValue(field) : recordedOriginal)
 	signals.setPendingSeoChange(cmsId, {
 		id: cmsId,
-		source: signals.getPendingSeoChange(cmsId)?.source,
+		source: change?.source,
 		originalValue,
+		savedOver: change?.savedOver,
 		newValue: value,
-		isDirty,
+		isDirty: value !== originalValue,
 	})
 }
 

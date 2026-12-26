@@ -1,16 +1,18 @@
 import { newEntryFrontmatter } from '@nuasite/cms-core/editor-write-model'
 import { batch, computed, effect, type Signal, signal } from '@preact/signals'
 import { applyDerivedTransform } from '../shared.ts'
-import { fetchManifest, getMarkdownContent } from './api.ts'
+import { fetchManifest, fetchPageManifest, getMarkdownContent } from './api.ts'
 import type { ToastMessage, ToastType } from './components/toast/types.ts'
 import { getConfig } from './config.ts'
 import { buildOpenEntryMessage, buildOpenEntryMessageForFile, isEditedInHost, postToParent } from './post-message.ts'
+import { findSeoField, seoChangePayload, seoEditSource, seoFieldValue } from './seo-fields.ts'
 import { currentVisit, forgetPageShown } from './shown-page.ts'
 import { clearMarkdownDraft, hasPendingEntryNavigation, loadMarkdownDraft, loadPendingEntryNavigation, saveMarkdownDraft } from './storage.ts'
 import { STRINGS } from './strings.ts'
 import type {
 	AttributeEditorState,
 	BlockEditorState,
+	ChangePayload,
 	CmsConfig,
 	CmsManifest,
 	CmsSettings,
@@ -29,6 +31,7 @@ import type {
 	MediaItem,
 	MediaLibraryState,
 	MediaUploadContext,
+	PageSeoData,
 	PendingAttributeChange,
 	PendingBackgroundImageChange,
 	PendingChange,
@@ -750,8 +753,62 @@ export async function loadManifest(): Promise<void> {
 	if (visit === currentVisit()) setManifest(loaded)
 }
 
+/** The visit of the page whose SEO values were sent last. */
+let seoSentOnVisit: number | null = null
+
+/**
+ * SEO changes as the server takes them. Only edit mode loads the manifest again after a save, so it is loaded anew
+ * when it does not have the value a change was made over, and always once SEO values of this page were sent: a save
+ * also changes the snippet of the other values on its line. All places are then the new manifest's.
+ */
+export async function placeSeoChanges(changes: readonly PendingSeoChange[]): Promise<ChangePayload[]> {
+	if (changes.length === 0) return []
+	// Not read again after the wait: the manifest can be another page's by then, with the same IDs.
+	let { seo } = manifest.value as { seo?: PageSeoData }
+	const visit = currentVisit()
+	const isOld = seoSentOnVisit === visit
+	seoSentOnVisit = visit
+	if (isOld || changes.some(({ id, originalValue, source }) => !source && !seoEditSource(seo, id, originalValue))) {
+		try {
+			const loaded: CmsManifest & { seo?: PageSeoData } = await fetchPageManifest()
+			seo = loaded.seo
+			if (visit === currentVisit()) setManifest(loaded)
+			return changes.map(change => seoChangePayload({ ...change, source: undefined }, seo))
+		} catch (err) {
+			console.error('[CMS] Failed to load the manifest for SEO changes:', err)
+		}
+	}
+	return changes.map(change => seoChangePayload(change, seo))
+}
+
+function seoValueIn(source: CmsManifest, id: string): string | undefined {
+	const field = findSeoField((source as { seo?: PageSeoData }).seo, id)
+	return field && seoFieldValue(field)
+}
+
+/** Whether the manifest still has the value from before the save of this one, so the saved value has to be remembered. */
+function isSavedSince({ id, savedOver }: PendingSeoChange, source: CmsManifest): boolean {
+	return savedOver !== undefined && seoValueIn(source, id)?.trim() === savedOver.trim()
+}
+
 export function setManifest(newManifest: CmsManifest): void {
-	manifest.value = newManifest
+	batch(() => {
+		// A saved SEO value is kept only until the source says another one than before the save.
+		for (const change of pendingSeoChanges.value.values()) {
+			const value = seoValueIn(newManifest, change.id)
+			if (change.isDirty || value === undefined) continue
+			if (value !== seoValueIn(manifest.value, change.id) || !isSavedSince(change, newManifest)) deletePendingSeoChange(change.id)
+		}
+		manifest.value = newManifest
+	})
+}
+
+/** Drop the unsaved SEO values. Those saved last stay while the manifest does not have them. */
+export function discardSeoChanges(): void {
+	const saved = [...pendingSeoChanges.value].filter(([, change]) => isSavedSince(change, manifest.value))
+	pendingSeoChanges.value = new Map(
+		saved.map(([id, change]) => [id, { ...change, newValue: change.originalValue, source: undefined, isDirty: false }]),
+	)
 }
 
 export function setEnabled(enabled: boolean): void {
@@ -824,6 +881,21 @@ export const updatePendingSeoChange = _pendingSeoChangesHelpers.update
 export const deletePendingSeoChange = _pendingSeoChangesHelpers.delete
 export const clearPendingSeoChanges = _pendingSeoChangesHelpers.clear
 export const getPendingSeoChange = _pendingSeoChangesHelpers.get
+
+/** Mark SEO changes as saved with the values that were sent. A value changed since then stays unsaved, over the sent one. */
+export function markSeoChangesSaved(sent: readonly PendingSeoChange[]): void {
+	batch(() => {
+		for (const { id, originalValue, newValue } of sent) {
+			updatePendingSeoChange(id, change => ({
+				...change,
+				originalValue: newValue,
+				savedOver: originalValue,
+				source: undefined,
+				isDirty: change.newValue !== newValue,
+			}))
+		}
+	})
+}
 
 // Attribute changes mutations - using helpers
 export const setPendingAttributeChange = _pendingAttributeChangesHelpers.set
@@ -1100,7 +1172,42 @@ export function createsEntriesInHost(definition: CollectionDefinition): boolean 
 	return opensEntriesInParent.value && isEditedInHost(definition)
 }
 
+/** Resolves when no save of the page runs. */
+async function pageSaveEnd(): Promise<void> {
+	while (isSaving.value) {
+		await new Promise<void>(resolve => {
+			const stop = isSaving.subscribe(saving => {
+				if (saving) return
+				stop()
+				resolve()
+			})
+		})
+	}
+}
+
+/**
+ * The entry's file as no running save of the page is about to change it: the Markdown editor sends the whole
+ * entry back, so with one read before the save wrote it, it would undo the save.
+ */
+export async function readSavedEntry(apiBase: string, filePath: string): ReturnType<typeof getMarkdownContent> {
+	let isOld = false
+	const stop = isSaving.subscribe(saving => {
+		if (saving) isOld = true
+	})
+	try {
+		for (;;) {
+			await pageSaveEnd()
+			isOld = false
+			const entry = await getMarkdownContent(apiBase, filePath)
+			if (!isOld) return entry
+		}
+	} finally {
+		stop()
+	}
+}
+
 async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) => boolean): Promise<boolean> {
+	if (isSaving.value) await pageSaveEnd()
 	// Refresh manifest to get the latest content
 	try {
 		await loadManifest()
@@ -1119,7 +1226,7 @@ async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) =>
 	let frontmatter: Record<string, unknown>
 	let content: string
 	try {
-		const result = await getMarkdownContent(config.value.apiBase, collection.sourcePath)
+		const result = await readSavedEntry(config.value.apiBase, collection.sourcePath)
 		if (result) {
 			frontmatter = result.frontmatter as Record<string, unknown>
 			content = result.content
@@ -1141,8 +1248,11 @@ async function openPageEntryInMarkdownEditor(wanted: (entry: CollectionEntry) =>
 	// The host's features arrive after `cms-ready`, so it may take over entry editing while this
 	// loads, before or while the draft prompt is up.
 	if (handOverPageEntry(collection, wanted)) return true
+	// An editor opened while this loaded can hold unsaved text: it stays.
+	if (isMarkdownEditorOpen.value) return true
 	const recovered = await maybeRecoverDraft(collection.sourcePath, frontmatter, content)
 	if (handOverPageEntry(collection, wanted)) return true
+	if (isMarkdownEditorOpen.value) return true
 	if (!isInlineEditingEnabled.value) return false
 
 	markdownEditorState.value = {
@@ -1318,6 +1428,8 @@ export function closeCollectionsBrowser(): void {
 	collectionsBrowserState.value = createInitialCollectionsBrowserState()
 }
 
+let lastEntryOpening = 0
+
 /**
  * Open the markdown editor for an existing collection entry.
  * Fetches markdown content via the API and opens in edit mode.
@@ -1332,6 +1444,14 @@ export async function openMarkdownEditorForEntry(
 	if (handover) {
 		postToParent(handover)
 		return
+	}
+
+	// Not before a running save of the page ends: nothing may be typed over an entry that is not loaded yet.
+	// The last entry asked for opens then, unless an editor was opened meanwhile: it can hold unsaved text.
+	const opening = ++lastEntryOpening
+	if (isSaving.value) {
+		await pageSaveEnd()
+		if (opening !== lastEntryOpening || isMarkdownEditorOpen.value) return
 	}
 
 	// Open the editor immediately with placeholder content so the modal
@@ -1358,7 +1478,7 @@ export async function openMarkdownEditorForEntry(
 	let content: string
 
 	try {
-		const result = await getMarkdownContent(config.value.apiBase, sourcePath)
+		const result = await readSavedEntry(config.value.apiBase, sourcePath)
 		if (!isStillTargeted()) return
 		if (!result) {
 			resetMarkdownEditorState()
@@ -1665,6 +1785,7 @@ export function resetAllState(): void {
 		isEnabled.value = false
 		isEditing.value = false
 		forgetPageShown()
+		seoSentOnVisit = null
 		showingOriginal.value = false
 		currentEditingId.value = null
 		currentComponentId.value = null
