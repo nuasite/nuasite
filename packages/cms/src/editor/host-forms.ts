@@ -18,8 +18,9 @@ import { saveBatchChanges } from './api.ts'
 import { waitForPageReady } from './components/create-page-modal.tsx'
 import { checkSlugExistsOrThrow, createPage, deletePage, duplicatePage, getLayoutsOrThrow } from './markdown-api.ts'
 import { findSeoField, seoFieldValue, withSeoValues } from './seo-fields.ts'
+import { currentVisit } from './shown-page.ts'
 import * as signals from './signals.ts'
-import type { ChangePayload } from './types.ts'
+import type { PendingSeoChange } from './types.ts'
 
 export type HostFormReply = CmsLayoutsMessage | CmsSlugCheckedMessage | CmsPageResultMessage | CmsSeoResultMessage
 
@@ -244,34 +245,33 @@ async function saveSeo(rawChanges: unknown, requestId: { requestId?: string }): 
 		return seoFailure(requestId, 'invalid', ['changes must be a non-empty list'])
 	}
 
-	const changes: ChangePayload[] = []
-	const values = new Map<string, string>()
+	const changes: PendingSeoChange[] = []
+	// None is unsaved here, but the manifest may not have the values saved last.
+	const values = new Map([...signals.pendingSeoChanges.value].map(([id, change]) => [id, change.originalValue]))
 	for (const change of rawChanges as Array<{ id?: unknown; value?: unknown }>) {
 		if (!isText(change?.id, 200) || !isText(change?.value)) return seoFailure(requestId, 'invalid', ['each change needs a string id and value'])
 		const field = findSeoField(seo, change.id)
 		if (!field?.id) return seoFailure(requestId, 'not-found', [`no SEO tag ${change.id} on this page`])
 		// A tag whose value is computed (`<title>{title}</title>` in a layout) has no source text to replace.
 		if (!field.sourcePath) return seoFailure(requestId, 'unavailable', [`the SEO tag ${change.id} is computed, not written in a source file`])
-		const originalValue = seoFieldValue(field)
+		const originalValue = values.get(field.id) ?? seoFieldValue(field)
 		if (change.value === originalValue) continue
 		values.set(field.id, change.value)
-		changes.push({
-			cmsId: field.id,
-			newValue: change.value,
-			originalValue,
-			sourcePath: field.sourcePath ?? '',
-			sourceLine: field.sourceLine ?? 0,
-			sourceSnippet: field.sourceSnippet ?? '',
-		})
+		changes.push({ id: field.id, originalValue, newValue: change.value, isDirty: false })
 	}
 
-	if (changes.length === 0) return { type: 'cms-seo-result', ...requestId, success: true, updated: 0, seo }
+	if (changes.length === 0) return { type: 'cms-seo-result', ...requestId, success: true, updated: 0, seo: withSeoValues(seo, values) }
 
+	const visit = currentVisit()
 	const result = await saveBatchChanges(signals.config.value.apiBase, {
-		changes,
+		changes: await signals.placeSeoChanges(changes),
 		meta: { source: 'host-seo', url: window.location.href },
 	})
 	const errors = result.errors?.map(e => e.error)
 	if (errors?.length) return seoFailure(requestId, 'failed', errors)
+	// On another page by now, the IDs name its tags.
+	if (visit === currentVisit()) {
+		for (const change of changes) signals.setPendingSeoChange(change.id, { ...change, originalValue: change.newValue })
+	}
 	return { type: 'cms-seo-result', ...requestId, success: true, updated: result.updated, seo: withSeoValues(seo, values) }
 }

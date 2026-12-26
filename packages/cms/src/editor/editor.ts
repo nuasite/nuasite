@@ -54,7 +54,6 @@ import {
 	writeTextSelection,
 } from './page-update.ts'
 import { postToParent } from './post-message.ts'
-import { seoChangePayload } from './seo-fields.ts'
 import { currentVisit, notePageShown, shownPageUrl } from './shown-page.ts'
 import * as signals from './signals.ts'
 import {
@@ -1653,9 +1652,14 @@ export function discardAllChanges(onStateChange?: () => void): void {
 	signals.pendingBgImageChanges.value.forEach(showOriginalBgImage)
 
 	cleanupHighlightSystem()
+	const seoChanges = signals.pendingSeoChanges.value
 	for (const entry of Object.values(signals.changeRegistry)) {
 		entry.mapSignal.value = new Map()
 	}
+	// The manifest may not have the SEO values saved last, so those stay.
+	signals.pendingSeoChanges.value = new Map(
+		[...seoChanges].map(([id, change]) => [id, { ...change, newValue: change.originalValue, source: undefined, isDirty: false }]),
+	)
 	clearAllEditsFromStorage()
 	clearHistory()
 	stopEditMode(onStateChange)
@@ -1705,7 +1709,8 @@ export async function saveAllChanges(
 		runningSave = null
 		sentEdits = null
 		// What was saved, and maybe the lines below it, is not what the origins say. Not every server updates the page at once.
-		if (isSent && session && editSession === session && !pageUpdate) loadUpdatedManifest(session)
+		// Edit mode can also have started while the save ran.
+		if (isSent && editSession && (editSession === session || !session) && !pageUpdate) loadUpdatedManifest(editSession)
 	})
 	return save
 }
@@ -1933,8 +1938,7 @@ async function saveDirtyChanges(
 		})
 
 		// Add SEO changes to the payload
-		const { seo } = signals.manifest.value as { seo?: PageSeoData }
-		dirtySeoChanges.forEach(([, change]) => changes.push(seoChangePayload(change, seo)))
+		changes.push(...await signals.placeSeoChanges(dirtySeoChanges.map(([, change]) => change)))
 
 		if (fieldEdits.length > 0) await fieldBaseHashesLoading
 		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }

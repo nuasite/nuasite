@@ -1,17 +1,18 @@
 import { newEntryFrontmatter } from '@nuasite/cms-core/editor-write-model'
 import { batch, computed, effect, type Signal, signal } from '@preact/signals'
 import { applyDerivedTransform } from '../shared.ts'
-import { fetchManifest, getMarkdownContent } from './api.ts'
+import { fetchManifest, fetchPageManifest, getMarkdownContent } from './api.ts'
 import type { ToastMessage, ToastType } from './components/toast/types.ts'
 import { getConfig } from './config.ts'
 import { buildOpenEntryMessage, buildOpenEntryMessageForFile, isEditedInHost, postToParent } from './post-message.ts'
-import { findSeoField, seoFieldValue } from './seo-fields.ts'
+import { findSeoField, seoChangePayload, seoEditSource, seoFieldValue } from './seo-fields.ts'
 import { currentVisit, forgetPageShown } from './shown-page.ts'
 import { clearMarkdownDraft, hasPendingEntryNavigation, loadMarkdownDraft, loadPendingEntryNavigation, saveMarkdownDraft } from './storage.ts'
 import { STRINGS } from './strings.ts'
 import type {
 	AttributeEditorState,
 	BlockEditorState,
+	ChangePayload,
 	CmsConfig,
 	CmsManifest,
 	CmsSettings,
@@ -750,6 +751,26 @@ export async function loadManifest(): Promise<void> {
 	const visit = currentVisit()
 	const loaded = await fetchManifest()
 	if (visit === currentVisit()) setManifest(loaded)
+}
+
+/**
+ * SEO changes as the server takes them. Only edit mode loads the manifest again after a save, so one that does
+ * not have the value a change was made over is loaded anew first.
+ */
+export async function placeSeoChanges(changes: readonly PendingSeoChange[]): Promise<ChangePayload[]> {
+	// Not read again after the wait: the manifest can be another page's by then, with the same IDs.
+	let { seo } = manifest.value as { seo?: PageSeoData }
+	if (changes.some(({ id, originalValue, source }) => !source && !seoEditSource(seo, id, originalValue))) {
+		const visit = currentVisit()
+		try {
+			const loaded: CmsManifest & { seo?: PageSeoData } = await fetchPageManifest()
+			seo = loaded.seo
+			if (visit === currentVisit()) setManifest(loaded)
+		} catch (err) {
+			console.error('[CMS] Failed to load the manifest for SEO changes:', err)
+		}
+	}
+	return changes.map(change => seoChangePayload(change, seo))
 }
 
 export function setManifest(newManifest: CmsManifest): void {

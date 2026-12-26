@@ -2,10 +2,9 @@ import { useCallback, useState } from 'preact/hooks'
 import { saveBatchChanges } from '../api.ts'
 import { forgetHistory, isApplyingUndoRedo, recordChange } from '../history.ts'
 import { cn } from '../lib/cn.ts'
-import { seoChangePayload, seoEditSource } from '../seo-fields.ts'
+import { seoEditSource } from '../seo-fields.ts'
 import { shownPageUrl } from '../shown-page.ts'
 import {
-	clearPendingSeoChanges,
 	closeSeoEditor,
 	config,
 	dirtySeoChangesCount,
@@ -15,6 +14,7 @@ import {
 	markSeoChangesSaved,
 	openMediaLibraryWithCallback,
 	pendingSeoChanges,
+	placeSeoChanges,
 	setPendingSeoChange,
 	showToast,
 } from '../signals.ts'
@@ -187,7 +187,7 @@ export function SeoEditor() {
 		setIsSaving(true)
 		try {
 			const result = await saveBatchChanges(config.value.apiBase, {
-				changes: dirtyChanges.map(change => seoChangePayload(change, seoData)),
+				changes: await placeSeoChanges(dirtyChanges),
 				meta: {
 					source: 'seo-editor',
 					url: shownPageUrl(),
@@ -204,7 +204,6 @@ export function SeoEditor() {
 				if (dirtySeoChangesCount.value === 0) {
 					// As after a save of the page: an undo would show the values from before the save as the saved ones.
 					forgetHistory(new Set(pendingSeoChanges.value.keys()))
-					clearPendingSeoChanges()
 					closeSeoEditor()
 				}
 			}
