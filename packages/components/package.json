@@ -57,6 +57,11 @@
 			"import": "./src/list/index.astro",
 			"default": "./src/list/index.astro"
 		},
+		"./Sections.astro": {
+			"types": "./src/sections/index.astro",
+			"import": "./src/sections/index.astro",
+			"default": "./src/sections/index.astro"
+		},
 		"./Text.astro": {
 			"types": "./src/text/index.astro",
 			"import": "./src/text/index.astro",
