@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
 import { EXIT, type ExitCode, SiteError, usageError } from './errors.ts'
 import { chosenHost, DEFAULT_HOST } from './host.ts'
+import { refuseProjectSettings } from './project-env.ts'
 import { signIn, signOut } from './sign-in.ts'
 
 export type SiteCommand = 'login' | 'logout'
@@ -59,6 +60,7 @@ export async function runSiteCommand(command: SiteCommand, args: string[]): Prom
 			console.log(HELP[command])
 			return EXIT.ok
 		}
+		refuseProjectSettings(process.cwd(), process.env)
 		const { data, text } = await RUN[command]({
 			flags,
 			env: process.env,
