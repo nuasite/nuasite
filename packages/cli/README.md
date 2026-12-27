@@ -259,9 +259,10 @@ Site and forgets it here.
 `--json` prints one JSON object instead of text. `--host` or `NUA_HOST` names another Nua
 Site than `https://app.nuasite.com`; https only, except on this computer.
 
-`NUA_HOST` and `XDG_CONFIG_HOME` count only when you set them yourself. When an `.env`
-file of the current folder sets one of them, the command stops and says so: a site does
-not decide where your sign-in goes.
+Nothing from the `.env` files of the current folder counts for these commands: a site does
+not decide where your sign-in goes. When such a file names `NUA_HOST`, `NUA_TOKEN` or
+`XDG_CONFIG_HOME` and it is set, the command stops and says so. Any other variable named
+there (a proxy, for example) is left out, also when you have set it yourself.
 
 ## Development
 
