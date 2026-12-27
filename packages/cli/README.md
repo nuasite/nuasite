@@ -245,6 +245,20 @@ depends on `@nuasite/*` tooling packages. Specifically it:
 After running, follow the printed next-steps: `bun install`, review the
 config, and remove any remaining `@nuasite` tooling imports from source files.
 
+### `nua login`, `nua logout`
+
+`nua login` opens your browser, where you sign in to Nua Site and choose what the
+command may work with. `--no-browser` only prints the address; open it on the same
+computer.
+
+The sign-in is kept in `~/.config/nua/credentials.json` (in `$XDG_CONFIG_HOME/nua`
+when that is set, in `%APPDATA%\nua` on Windows), readable only by you. It is never
+printed, and it is sent only to the host it was made for. `nua logout` ends it in Nua
+Site and forgets it here.
+
+`--json` prints one JSON object instead of text. `--host` or `NUA_HOST` names another Nua
+Site than `https://app.nuasite.com`; https only, except on this computer.
+
 ## Development
 
 If you are iterating on `@nuasite/cli` itself:

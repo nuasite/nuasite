@@ -32,6 +32,7 @@ function printUsage() {
 	console.log('  init               Convert a standard Astro project to use Nua')
 	console.log('  clean              Eject to a standard Astro project (remove @nuasite/* deps)')
 	console.log('  migrate <target>   Run a content migration. Targets: astro-image')
+	console.log('  login, logout      Sign in to Nua Site through the browser, sign out')
 	console.log('  help               Show this message')
 	console.log('\nAll Astro CLI options are supported.\n')
 }
@@ -80,6 +81,12 @@ if (command && ['build', 'dev', 'preview'].includes(command)) {
 			}
 			const { migrate } = await import('./migrate')
 			await migrate({ target, dryRun: args.includes('--dry-run') })
+			break
+		}
+		case 'login':
+		case 'logout': {
+			const { runSiteCommand } = await import('./site/commands.ts')
+			process.exitCode = await runSiteCommand(command, args)
 			break
 		}
 		case 'help':
