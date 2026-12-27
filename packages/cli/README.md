@@ -3,7 +3,8 @@
 `@nuasite/cli` is the cli tool that powers [Astro](https://astro.build/) projects updated by
 [Nua Site](https://www.nuasite.com). It wraps `astro build`, `astro dev`, and
 `astro preview` with the Nua defaults and adds project-level commands
-(`check`, `init`, `clean`, `migrate`).
+(`check`, `init`, `clean`, `migrate`). It also puts a website from a folder on
+your computer into Nua Site: see [Your site in Nua Site](#your-site-in-nua-site).
 
 ## Install
 
@@ -244,6 +245,144 @@ depends on `@nuasite/*` tooling packages. Specifically it:
 
 After running, follow the printed next-steps: `bun install`, review the
 config, and remove any remaining `@nuasite` tooling imports from source files.
+
+## Your site in Nua Site
+
+You have an Astro website in a folder, or your coding agent has just made one.
+These commands get it into Nua Site, where people see it, edit it and publish it:
+
+```bash
+cd my-website
+bunx @nuasite/cli login               # sign in, in your browser
+bunx @nuasite/cli create "My bakery"  # start a new site for this folder
+bunx @nuasite/cli push                # send the folder to the site's draft
+bunx @nuasite/cli draft               # where to look at the draft
+bunx @nuasite/cli publish             # the link where you publish it
+```
+
+(`nua` instead of `bunx @nuasite/cli` when the package is installed. It needs
+[Bun](https://bun.sh).)
+
+Nothing here publishes a site. `push` ends in a draft, and `publish` only prints a
+link: a person signed in to Nua Site opens it, sees what changes and confirms.
+
+### `nua login`, `nua logout`
+
+`nua login` opens your browser, where you sign in to Nua Site and choose what the
+command may work with. To start new sites it needs all projects of the
+organization; for a site that is already there, that one project is enough.
+`--no-browser` only prints the address; open it on the same computer.
+
+The sign-in is kept in `~/.config/nua/credentials.json` (in `$XDG_CONFIG_HOME/nua`
+when that is set, in `%APPDATA%\nua` on Windows), readable only by you. It is never
+printed, and it is sent only to the host it was made for. `nua logout` ends it in Nua
+Site and forgets it here.
+
+### `nua create "<name>"`, `nua link <project>`
+
+`create` starts a new site and links the folder to it. `link` links the folder to a
+site you already have; without a name it lists them. Both write `nua.json`, which says
+which site the folder belongs to. There is nothing secret in it, so you can commit it.
+
+### `nua push`
+
+```bash
+nua push                      # send what changed
+nua push --dry-run            # only list what would be sent
+nua push --yes                # do not ask before the first push
+nua push -m "New price list"  # what changed, for the history of the site
+nua push --overwrite          # your files win where both sides changed them
+```
+
+All files go, images and fonts included, as one change in the draft. The first push of
+a folder lists them and asks. Every later one names the files that are new and those it
+will delete from the draft before it sends anything, and asks when the name of a new one
+sounds like a secret (`credentials.json`, `secrets.yml`).
+
+**What is never sent**, whatever `.gitignore` says: `.env` files and other usual places
+for secrets (`.dev.vars`, `.npmrc`, `.yarnrc`, `.htpasswd`, private keys such as `*.pem`,
+`*.key` and `id_rsa*`), `.git`, `node_modules`, build output (`dist`, `.astro` and the
+like) and symbolic links. A password written into an ordinary file is not recognized, so
+look at the list.
+
+The rest follows `.gitignore`. In a git repository git itself says what is ignored, so a
+file you have committed goes even when a rule names it. For a repository inside the site
+both its rules and those of the site count. When the repository ignores the
+whole folder of the site, nothing is sent; run `git init` in that folder, and only its
+own `.gitignore` counts.
+
+**What Nua Site does not take:** a changed `package.json`, a lockfile, and files that set
+up automation, such as `.github`. The command names them and sends the rest. If the
+site needs another package, add it in Nua Site. Any other refused file stops the push,
+with the file and the reason, and nothing is written.
+
+**When somebody edits the site in Nua Site meanwhile:**
+
+| The file changed    | What `nua push` does                                  |
+| ------------------- | ----------------------------------------------------- |
+| only in your folder | sends it                                              |
+| only in Nua Site    | leaves it as it is there, and tells you               |
+| in both             | stops with the names of the files, and writes nothing |
+
+After the last one, put what should stay into your folder and run
+`nua push --overwrite`. It replaces the files changed on both sides with yours and names
+them. Files changed only in Nua Site stay as they are there.
+
+The push stops in the same way when the site has the files of your last push again as they
+were before it. Either the draft was thrown away (`--overwrite` sends them again), or
+somebody deleted or restored them on purpose (do the same in your folder).
+
+A file you delete in the folder is deleted from the draft with the next push. Files that
+were never pushed from the folder stay. The first push after `nua create` replaces the
+placeholder pages the new site starts with.
+
+When the connection drops, the command tries again by itself. If it gives up, run it
+again: it sends only what is missing.
+
+### `nua draft`, `nua publish`
+
+`nua draft` prints the address of the draft, `--path /about` of one page of it. Whoever
+opens it has to be signed in to Nua Site.
+
+`nua publish -m "New price list"` prints the link for publishing. The message is what the
+person confirming it reads.
+
+`nua preview` is something else: `astro preview` of the build on your computer.
+
+### For agents and CI
+
+Every command takes `--json` and then prints one JSON object to standard output:
+`{ "ok": true, … }`, or `{ "ok": false, "error": { "code", "message", "next" } }`, where
+`next` says what to do. Without a terminal nothing asks a question. `nua login --json`
+prints the address for the browser to standard error, so an agent can pass it on.
+
+| Exit code | Meaning                                                                 |
+| --------- | ----------------------------------------------------------------------- |
+| 0         | done                                                                    |
+| 1         | refused, or something is wrong with the folder; repeating does not help |
+| 2         | the command is written wrong                                            |
+| 3         | sign in, or the token is not accepted                                   |
+| 4         | files changed on both sides; somebody has to decide                     |
+| 5         | the first push, or a new file that sounds like a secret, needs `--yes`  |
+| 6         | Nua Site cannot be reached or is busy; try later                        |
+
+Without a person at the computer, create a token in Nua Site (**AI agents (MCP)** in the
+settings) and set it as `NUA_TOKEN`. It is not taken as an argument, because other
+programs on the computer can read those.
+
+A CI job starts without the memory of earlier pushes, so every file changed in Nua Site
+stops it. `nua push --yes --overwrite` makes the repository win; use it only when nobody
+edits the site in Nua Site.
+
+| Variable    |                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `NUA_TOKEN` | a token used instead of the sign-in                                                                    |
+| `NUA_HOST`  | another Nua Site than `https://app.nuasite.com`, same as `--host`; https only, except on this computer |
+
+Nothing from the `.env` files of the current folder counts for these commands: a site does
+not decide where your sign-in goes. When such a file names `NUA_HOST`, `NUA_TOKEN` or
+`XDG_CONFIG_HOME` and it is set, the command stops and says so. Any other variable named
+there (a proxy, for example) is left out, also when you have set it yourself.
 
 ## Development
 
