@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { EXIT, SiteError } from './errors.ts'
 import { inParallel, type LocalFile, readHashed } from './files.ts'
 import { type HttpAnswer, retryDelay, send } from './http.ts'
+import { foldCase } from './ignore-rules.ts'
 import { type JsonObject, numberAt, objectAt, objectsAt, stringAt, stringsAt } from './json.ts'
 import { NO_STATE, type PushState, type PushStateStore, type SiteLink } from './link.ts'
 import type { NuaApi } from './nua-api.ts'
@@ -69,8 +70,14 @@ const REASONS: Record<string, string> = {
 /** Whether what the site lacks compared with last time should go from it. */
 export function removedPaths(root: string, files: readonly LocalFile[], state: PushState): string[] {
 	const present = new Set(files.map(file => file.path))
-	const isOnDisk = diskLookup(root)
-	const gone = Object.keys(state.files).filter(path => !present.has(path) && !isOnDisk(path))
+	const presentInAnyCase = new Set(files.map(file => foldCase(file.path)))
+	const isOnDisk = diskLookup(root, name => name)
+	const isOnDiskInAnyCase = diskLookup(root, foldCase)
+	const gone = Object.keys(state.files).filter(path =>
+		!present.has(path) && !isOnDisk(path)
+		// Renamed only in letter case, the old name goes when the new one comes. Left out under the new one, the file stays.
+		&& (presentInAnyCase.has(foldCase(path)) || !isOnDiskInAnyCase(path))
+	)
 	if (!state.isStarter) return gone
 	// The folder replaces the pages of the starter, once it has pages of its own. The starter's settings stay.
 	if (!files.some(file => file.path.startsWith('src/pages/'))) return []
@@ -86,7 +93,7 @@ function isAstroConfig(path: string): boolean {
  * A file that is there but left out (now in .gitignore, say) was not deleted, so it stays in the site. Names are compared with
  * what the folders list: asked for `About.astro`, a Mac would answer with `about.astro`.
  */
-function diskLookup(root: string): (path: string) => boolean {
+function diskLookup(root: string, form: (name: string) => string): (path: string) => boolean {
 	const folders = new Map<string, Set<string> | null>()
 	/** Null for a folder that is there and cannot be read. */
 	const namesIn = (folder: string) => {
@@ -94,7 +101,7 @@ function diskLookup(root: string): (path: string) => boolean {
 		if (known !== undefined) return known
 		let names: Set<string> | null
 		try {
-			names = new Set(readdirSync(join(root, folder)))
+			names = new Set(readdirSync(join(root, folder)).map(form))
 		} catch (error) {
 			names = isErrorCode(error, 'ENOENT') || isErrorCode(error, 'ENOTDIR') ? new Set() : null
 		}
@@ -105,7 +112,7 @@ function diskLookup(root: string): (path: string) => boolean {
 		path.split('/').every((name, index, names) => {
 			const listed = namesIn(names.slice(0, index).join('/'))
 			// Nobody knows, so nothing is deleted.
-			return listed === null || listed.has(name)
+			return listed === null || listed.has(form(name))
 		})
 }
 
@@ -377,7 +384,7 @@ class Push {
 			if (!(path in replaced) && base !== file.hash) replaced[path] = base
 		}
 		for (const path of this.kept) files[path] = this.state.files[path]!
-		this.store.write({ files, replaced, isStarter: false, sessionId: this.sessionId, openPush: null })
+		this.store.write({ files, replaced, refused: this.refused.map(({ path }) => path), isStarter: false, sessionId: this.sessionId, openPush: null })
 	}
 
 	private failure({ status, body }: HttpAnswer, path?: string): SiteError {

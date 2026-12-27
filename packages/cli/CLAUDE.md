@@ -43,7 +43,8 @@ goes, `ignore-rules.ts` what `.gitignore` keeps out. Rules to keep:
 - When it is not clear whether a file may go, or whose version should win, the push stops and names the file. Nothing
   changed or deleted in Nua Site comes back or is lost without a word.
 - In a repository git decides what is ignored (`git ls-files`). `gitignore.ts` is only for a folder outside one or a
-  computer without git; it is a port of git's own matcher, and a test compares it with the real git.
+  computer without git, and for what a site says about a repository inside it; it is a port of git's own matcher, and a
+  test compares it with the real git.
 - Nothing publishes. `publish` prints a link a person confirms.
 - The token goes only to the host it was made for: `nua.json` may come from a stranger, so a host it names never gets
   `NUA_TOKEN`. No redirect is followed. The push link is a secret too: never in a message, never in the site's folder.

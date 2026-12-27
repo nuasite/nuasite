@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 import { usageError } from './errors.ts'
@@ -29,7 +29,7 @@ const FOLDER = 'NUA_STARTED_IN'
 export async function runWithoutProjectEnv(): Promise<number | null> {
 	const ownFolder = dirname(Bun.main)
 	const startedIn = process.env[FOLDER]
-	if (startedIn !== undefined && process.cwd() === ownFolder) {
+	if (startedIn !== undefined && realPath(process.cwd()) === realPath(ownFolder)) {
 		process.chdir(startedIn)
 		return null
 	}
@@ -62,6 +62,15 @@ export function namedInFiles(folder: string, env: NodeJS.ProcessEnv, read = read
 		}
 	}
 	return named
+}
+
+/** One folder can be written in more ways, through a link or in another letter case. */
+function realPath(folder: string): string {
+	try {
+		return realpathSync.native(folder)
+	} catch {
+		return folder
+	}
 }
 
 function readText(file: string): string {

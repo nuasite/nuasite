@@ -295,9 +295,9 @@ nua push --overwrite          # your files win where both sides changed them
 ```
 
 All files go, images and fonts included, as one change in the draft. The first push of
-a folder lists them and asks. Every later one names the files that are new before it
-sends them, and asks when the name of one sounds like a secret (`credentials.json`,
-`secrets.yml`).
+a folder lists them and asks. Every later one names the files that are new and those it
+will delete from the draft before it sends anything, and asks when the name of a new one
+sounds like a secret (`credentials.json`, `secrets.yml`).
 
 **What is never sent**, whatever `.gitignore` says: `.env` files and other usual places
 for secrets (`.dev.vars`, `.npmrc`, `.yarnrc`, `.htpasswd`, private keys such as `*.pem`,
@@ -306,7 +306,8 @@ like) and symbolic links. A password written into an ordinary file is not recogn
 look at the list.
 
 The rest follows `.gitignore`. In a git repository git itself says what is ignored, so a
-file you have committed goes even when a rule names it. When the repository ignores the
+file you have committed goes even when a rule names it. For a repository inside the site
+both its rules and those of the site count. When the repository ignores the
 whole folder of the site, nothing is sent; run `git init` in that folder, and only its
 own `.gitignore` counts.
 

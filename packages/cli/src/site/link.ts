@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { EXIT, SiteError, usageError } from './errors.ts'
 import { DEFAULT_HOST, parseHost } from './host.ts'
-import { isObject, objectAt, parseJson, stringAt } from './json.ts'
+import { isObject, objectAt, parseJson, stringAt, stringsAt } from './json.ts'
 import { configDirectory, readPrivateJson, writePrivateJson } from './private-store.ts'
 
 /** Says which project a folder belongs to. It holds nothing secret and may be committed. */
@@ -65,7 +65,16 @@ export function siteFolder(cwd: string): string {
 }
 
 function isHomeOrDisk(folder: string): boolean {
-	return folder === dirname(folder) || (existsSync(homedir()) && folder === realpathSync(homedir()))
+	return folder === dirname(folder) || folder === homeFolder()
+}
+
+function homeFolder(): string {
+	try {
+		return realpathSync(homedir())
+	} catch {
+		// It is not there, or a sandbox does not let anybody look.
+		return homedir()
+	}
 }
 
 /** What this computer knows about the site from its last push, to tell its own changes from other people's. */
@@ -77,6 +86,8 @@ export interface PushState {
 	 * changes were thrown away, not edited by somebody.
 	 */
 	replaced: Record<string, string | null>
+	/** Files of the folder the site did not take. They are no news in the next push. */
+	refused: string[]
 	/** The files are those of the starter a new site begins with; nothing was pushed yet. */
 	isStarter: boolean
 	/** The draft they belong to. */
@@ -85,7 +96,7 @@ export interface PushState {
 	openPush: string | null
 }
 
-export const NO_STATE: PushState = { files: {}, replaced: {}, isStarter: false, sessionId: null, openPush: null }
+export const NO_STATE: PushState = { files: {}, replaced: {}, refused: [], isStarter: false, sessionId: null, openPush: null }
 
 /** Kept in the user's own folder, one file for each folder with a site: the push link must never get into the site. */
 export class PushStateStore {
@@ -107,6 +118,7 @@ export class PushStateStore {
 					entry[1] === null || typeof entry[1] === 'string'
 				),
 			),
+			refused: stringsAt(stored, 'refused'),
 			isStarter: stored.isStarter === true,
 			sessionId: stringAt(stored, 'sessionId'),
 			openPush: stringAt(stored, 'openPush'),

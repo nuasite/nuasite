@@ -270,7 +270,7 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 		const state = store.read()
 		const isFirst = state === null || state.isStarter || Object.keys(state.files).length === 0
 		const removed = removedPaths(link.root, files, state ?? NO_STATE)
-		const newFiles = files.map(file => file.path).filter(path => state === null || !Object.hasOwn(state.files, path))
+		const newFiles = files.map(file => file.path).filter(path => state === null || !(Object.hasOwn(state.files, path) || state.refused.includes(path)))
 		const maybeSecret = newFiles.filter(soundsSecret)
 		const plan = {
 			files: files.map(({ path, size }) => ({ path, size })),
@@ -295,7 +295,10 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 
 		const api = linkedApi(context, link)
 		await api.requireSignIn()
-		const text = [...(isFirst ? [planText(link, files, removed, listing, 40)] : newFilesLines(newFiles)), ...maybeSecretLines(maybeSecret)].join('\n')
+		const text = [
+			...(isFirst ? [planText(link, files, removed, listing, 40)] : [...newFilesLines(newFiles), ...removedLines(removed)]),
+			...maybeSecretLines(maybeSecret),
+		].join('\n')
 		const isQuestion = (isFirst || maybeSecret.length > 0) && !flags.yes
 		if (isQuestion && !canAsk) {
 			const why = isFirst ? 'This is the first push of this folder to the site.' : 'Some new files may hold secrets.'
@@ -330,7 +333,17 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 		// The push has landed; an address that cannot be had right now does not make it a failure.
 		const previewUrl = await api.preview(link.project, '/').then(preview => preview.previewUrl, () => null)
 		return {
-			data: { host: link.host, project: link.project, ...result, newFiles, maybeSecret, leftOut: listing.leftOut, previewUrl, published: false },
+			data: {
+				host: link.host,
+				project: link.project,
+				...result,
+				newFiles,
+				removedFiles: removed,
+				maybeSecret,
+				leftOut: listing.leftOut,
+				previewUrl,
+				published: false,
+			},
 			text: resultText(result, listing, previewUrl),
 		}
 	},
@@ -426,13 +439,17 @@ function planText(
 	const lines = [`${countText(files.length, 'file')}, ${sizeText(totalSize(files))}, from ${root} to the draft of "${project}" at ${host}:`]
 	for (const { path, size } of files.slice(0, atMost)) lines.push(`  ${path}  ${sizeText(size)}`)
 	if (files.length > atMost) lines.push(`  and ${files.length - atMost} more (nua push --dry-run lists them all)`)
-	if (removed.length > 0) lines.push(`To be deleted from the draft: ${removed.join(', ')}`)
+	lines.push(...removedLines(removed))
 	lines.push(...leftOutLines(leftOut))
 	if (ignored > 0) lines.push(`Left out by .gitignore: ${countText(ignored, 'file or folder', 'files or folders')}`)
 	if (!existsSync(join(root, 'src', 'pages'))) {
 		lines.push('Note: there is no src/pages here. Nua Site builds Astro sites, whose pages are in that folder.')
 	}
 	return lines.join('\n')
+}
+
+function removedLines(paths: readonly string[]): string[] {
+	return paths.length === 0 ? [] : [`To be deleted from the draft, ${countText(paths.length, 'file')}:`, ...paths.map(path => `  ${path}`)]
 }
 
 function newFilesLines(paths: readonly string[]): string[] {

@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { NO_STATE } from '../../src/site/link'
+import { removedPaths } from '../../src/site/push'
 import { FakeNuaSite, hashOf } from './fake-nua-site'
 import { agent, CLI, folder, login, nua, run, TOKEN, useFakeNuaSite, workspace, write } from './harness'
 
@@ -376,6 +378,30 @@ describe('push', () => {
 		expect((await agent('push', '--dry-run')).answer).toMatchObject({ remove: ['About.txt'], newFiles: ['about.txt'] })
 	})
 
+	test('a file left out under a name in another letter case is not deleted', () => {
+		write({ 'src/about.txt': 'x' })
+		const state = { ...NO_STATE, files: { 'src/About.txt': 'x', 'src/gone.txt': 'x' } }
+		expect(removedPaths(folder, [], state)).toEqual(['src/gone.txt'])
+	})
+
+	test('files to be deleted are named before anything is sent', async () => {
+		write({ 'a.txt': 'a', 'b.txt': 'b' })
+		await linked({})
+		await agent('push', '--yes')
+		rmSync(join(folder, 'b.txt'))
+		const { err, out } = await run(['push', '--json'], { NUA_TOKEN: TOKEN })
+		expect(err).toContain('To be deleted from the draft, 1 file:\n  b.txt\n')
+		expect(JSON.parse(out).removedFiles).toEqual(['b.txt'])
+	})
+
+	test('a file the site does not take is new only once', async () => {
+		write({ 'a.txt': 'a', 'package.json': '{}' })
+		await linked({})
+		expect((await agent('push', '--yes')).answer).toMatchObject({ newFiles: ['a.txt', 'package.json'], refused: [{ path: 'package.json' }] })
+		write({ 'package.json': '{"a":1}' })
+		expect((await agent('push')).answer).toMatchObject({ newFiles: [], refused: [{ path: 'package.json' }] })
+	})
+
 	test('a nua.json left in the home folder does not make it a site', async () => {
 		writeFileSync(join(workspace, 'nua.json'), JSON.stringify({ host: nua.origin, project: 'bakery' }))
 		expect((await agent('push', '--yes')).answer.error.code).toBe('not_linked')
@@ -457,12 +483,39 @@ describe('in a git repository', () => {
 		expect(await listed()).toEqual(['.gitignore', 'src/index.txt', 'tracked.log'])
 	})
 
-	test('a repository inside follows its own rules', async () => {
+	test('a repository inside follows its own rules and those of the site', async () => {
 		await linked({})
 		git(folder, 'init')
-		write({ '.gitignore': '*.log\n', 'inner/.gitignore': '*.tmp\n', 'inner/a.tmp': '', 'inner/b.txt': '', 'c.txt': '' })
-		git(join(folder, 'inner'), 'init')
-		expect(await listed()).toEqual(['.gitignore', 'c.txt', 'inner/.gitignore', 'inner/b.txt'])
+		write({
+			'.gitignore': '*.log\nlib/inner/private.txt\n',
+			'lib/.gitignore': 'notes.md\n',
+			'lib/inner/.gitignore': '*.tmp\n!debug.log\n',
+			'lib/inner/a.tmp': '',
+			'lib/inner/b.txt': '',
+			'lib/inner/debug.log': '',
+			'lib/inner/private.txt': '',
+			'lib/inner/deep/notes.md': '',
+			'lib/inner/deep/d.txt': '',
+			'c.txt': '',
+		})
+		git(join(folder, 'lib/inner'), 'init')
+		expect(await listed()).toEqual(['.gitignore', 'c.txt', 'lib/.gitignore', 'lib/inner/.gitignore', 'lib/inner/b.txt', 'lib/inner/deep/d.txt'])
+	})
+
+	test('where git ignores letter case, a tracked file renamed only in it goes under the new name', async () => {
+		await linked({})
+		git(folder, 'init')
+		git(folder, 'config', 'core.ignoreCase', 'true')
+		write({ 'src/About.txt': 'x', 'Docs/a.txt': 'x' })
+		git(folder, 'add', 'src/About.txt', 'Docs/a.txt')
+		expect((await agent('push', '--yes')).exit).toBe(0)
+		renameSync(join(folder, 'src/About.txt'), join(folder, 'src/about.txt'))
+		renameSync(join(folder, 'Docs'), join(folder, 'docs'))
+		expect((await agent('push', '--dry-run')).answer).toMatchObject({
+			newFiles: ['docs/a.txt', 'src/about.txt'],
+			remove: ['Docs/a.txt', 'src/About.txt'],
+			ignoredByGitignore: 0,
+		})
 	})
 
 	test('a site in a folder the repository ignores sends nothing and says so', async () => {
