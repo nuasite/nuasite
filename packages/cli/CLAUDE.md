@@ -33,6 +33,22 @@ CLI wrapper that proxies `build`/`dev`/`preview` to `astro` and adds project-lev
 - `src/live-schema.ts` — Imports the project's `content.config.ts` behind an `astro:content` stub and hands `cms-core` real schemas through its port
 - `src/init.ts` / `src/clean.ts` / `src/migrate.ts` — Project transformation commands
 
+### Your site in Nua Site (`src/site/`)
+
+`login`, `logout`, `create`, `link`, `push`, `draft` and `publish` talk to Nua Site over the same `/mcp` endpoint and tools
+a coding agent uses, and to the push link one of those tools returns. `commands.ts` holds the commands and their output,
+`sign-in.ts` OAuth and the stored sign-in, `nua-api.ts` the tools, `push.ts` the push, `files.ts` and `gitignore.ts` what of
+the folder goes. Rules to keep:
+
+- Nothing publishes. `publish` prints a link a person confirms.
+- The token goes only to the host it was made for: `nua.json` may come from a stranger, so a host it names never gets
+  `NUA_TOKEN`. No redirect is followed. The push link is a secret too: never in a message, never in the site's folder.
+- `--json` prints exactly one object to standard output. Everything else goes to standard error. A failure is a
+  `SiteError` with a code, an exit code and what to do next.
+- `preview` stays `astro preview`; the draft's address is `nua draft`.
+- Tests run the real CLI against `test/site/fake-nua-site.ts` on 127.0.0.1, never against a real host. The file rules are
+  tested on a folder in memory, because some sandboxes refuse to create names like `.env` and `.git`.
+
 ### CLI Arguments
 
 - `build` — Proxies to `astro build`

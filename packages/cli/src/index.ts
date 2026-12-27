@@ -32,8 +32,14 @@ function printUsage() {
 	console.log('  init               Convert a standard Astro project to use Nua')
 	console.log('  clean              Eject to a standard Astro project (remove @nuasite/* deps)')
 	console.log('  migrate <target>   Run a content migration. Targets: astro-image')
-	console.log('  login, logout      Sign in to Nua Site through the browser, sign out')
 	console.log('  help               Show this message')
+	console.log('\nYour site in Nua Site (nua <command> --help says more):')
+	console.log('  login, logout      Sign in through the browser, sign out')
+	console.log('  create "<name>"    Start a new site and link this folder to it')
+	console.log('  link <project>     Link this folder to a site that is already there')
+	console.log('  push               Send the folder to the draft of the site')
+	console.log('  draft              Print the address where a person sees the draft')
+	console.log('  publish            Print the link where a person publishes the draft')
 	console.log('\nAll Astro CLI options are supported.\n')
 }
 
@@ -84,7 +90,12 @@ if (command && ['build', 'dev', 'preview'].includes(command)) {
 			break
 		}
 		case 'login':
-		case 'logout': {
+		case 'logout':
+		case 'create':
+		case 'link':
+		case 'push':
+		case 'draft':
+		case 'publish': {
 			const { runSiteCommand } = await import('./site/commands.ts')
 			process.exitCode = await runSiteCommand(command, args)
 			break
