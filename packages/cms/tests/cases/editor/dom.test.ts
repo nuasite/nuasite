@@ -27,6 +27,8 @@ beforeEach(() => {
 afterEach(() => {
 	// Clean up highlight system after each test
 	cleanupHighlightSystem()
+	// Left on, it swallows the clicks of the test files that run after this one, in whatever order they come.
+	enableAllInteractiveElements()
 })
 
 test('getCmsElementFromEvent returns element with data-cms-id', () => {
