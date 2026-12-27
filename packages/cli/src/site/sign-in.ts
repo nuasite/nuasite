@@ -93,6 +93,8 @@ export class SignInStore {
 /** Gives the token for requests to one host, and never for any other. */
 export interface TokenSource {
 	host: string
+	/** It comes from NUA_TOKEN, so signing in again would change nothing. */
+	isFromEnvironment: boolean
 	/** `rejected` is a token the host has just refused: another one is wanted. */
 	token(rejected?: string): Promise<string>
 }
@@ -105,6 +107,7 @@ export function tokenSource(host: string, env: NodeJS.ProcessEnv): TokenSource {
 function environmentToken(host: string, token: string): TokenSource {
 	return {
 		host,
+		isFromEnvironment: true,
 		token: async rejected => {
 			if (/[^!-~]/.test(token)) {
 				throw new SiteError({ code: 'token_invalid', exit: EXIT.signIn, message: 'NUA_TOKEN holds something that is not a token.' })
@@ -125,6 +128,7 @@ function storedToken(host: string, store: SignInStore): TokenSource {
 		signIn.accessToken !== rejected && signIn.expiresAt - RENEW_BEFORE_MS > Date.now()
 	return {
 		host,
+		isFromEnvironment: false,
 		token: async rejected => {
 			const signIn = store.read(host)
 			if (signIn === null) throw notSignedIn(host)

@@ -42,6 +42,8 @@ export class FakeNuaSite {
 	commits = 0
 	/** The site somebody asks to create was there before. */
 	isAlreadyThere = false
+	/** The type of the failure every tool answers with. */
+	failure: string | null = null
 	revoked: string[] = []
 	renewals = 0
 	/** Requests to answer in another way first. True when it did. */
@@ -201,6 +203,7 @@ export class FakeNuaSite {
 		const success = (structuredContent: Json) => ({ content: [{ type: 'text', text: '…' }], structuredContent })
 		const failure = (text: string) => ({ content: [{ type: 'text', text }], isError: true })
 		const editorUrl = `${this.origin}/app/edit`
+		if (this.failure !== null) return { ...failure('In the words of the server.'), structuredContent: { error: { type: this.failure } } }
 		if (name === 'list_projects') return success({ projects: [this.project] })
 		if (name === 'create_project') {
 			const created = !this.isAlreadyThere
