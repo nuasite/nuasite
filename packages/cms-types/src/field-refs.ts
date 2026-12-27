@@ -61,6 +61,18 @@ export type FieldTree<T> = [NonNullable<T>] extends [never] ? FieldRef<T>
 	: NonNullable<T> extends object ? { readonly [K in keyof NonNullable<T>]-?: FieldTree<NonNullable<T>[K]> }
 	: FieldRef<T>
 
+/**
+ * Props of the component that renders one type of section: the ref tree of that type's fields.
+ *
+ * @example
+ * ```ts
+ * type Props = SectionProps<CollectionEntry<'home'>['data']['sections'], 'hero'>
+ * ```
+ */
+export interface SectionProps<S extends ReadonlyArray<{ type: string }>, Type extends S[number]['type']> {
+	section: FieldTree<Extract<S[number], { type: Type }>>
+}
+
 /** What `fieldsOf` needs of an entry: Astro's `CollectionEntry` has it. */
 export interface FieldEntry<D = Record<string, unknown>> {
 	collection: string
