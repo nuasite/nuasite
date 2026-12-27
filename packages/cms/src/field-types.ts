@@ -153,7 +153,56 @@ function stringField(cmsType: string, hints?: { minLength?: number; maxLength?: 
 	return withOrderBy(schema.describe(`cms:${cmsType}`))
 }
 
+/** How a section type shows in the editor's picker, and what a new section starts with. Read from the config source. */
+export interface SectionOptions<V = Record<string, unknown>> {
+	/** Name an editor sees; the type's key when absent. */
+	label?: string
+	/** One sentence on what the section is for. */
+	description?: string
+	/** Address of a picture of the section (`/sections/hero.svg`). */
+	preview?: string
+	/** Ready-made content to start from, each one a choice in the picker. Write them as plain literals. */
+	presets?: Array<{ label?: string; values: V }>
+}
+
+/** A section type: see `n.section`. */
+export interface SectionType<S extends z.ZodRawShape = z.ZodRawShape> {
+	schema: z.ZodObject<S>
+}
+
+type SectionValue<T extends Record<string, SectionType>> = {
+	[K in keyof T & string]: { type: K; hidden?: boolean } & z.output<T[K]['schema']>
+}[keyof T & string]
+
+/**
+ * One item of `n.sections`: checked against the type it names. A type the site no longer declares is
+ * let through as it is, so removing a type from the code cannot fail the page that still holds one.
+ */
+function sectionItem<T extends Record<string, SectionType>>(types: T) {
+	return z.looseObject({ type: z.string() }).transform((value, ctx): SectionValue<T> => {
+		if (!Object.hasOwn(types, value.type)) return value as unknown as SectionValue<T>
+		const result = types[value.type]!.schema.extend({ type: z.literal(value.type), hidden: z.boolean().optional() }).safeParse(value)
+		if (result.success) return result.data as unknown as SectionValue<T>
+		for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path })
+		return z.NEVER
+	})
+}
+
 export const n = {
+	/**
+	 * A type of section for `n.sections`: its fields, and how the editor offers it.
+	 *
+	 * ```ts
+	 * n.section(n.object({ title: n.text() }), { label: 'Hero', presets: [{ values: { title: 'Hello' } }] })
+	 * ```
+	 */
+	section: <S extends z.ZodRawShape>(schema: z.ZodObject<S>, _options?: SectionOptions<z.input<z.ZodObject<S>>>): SectionType<S> => ({ schema }),
+	/**
+	 * A page as an ordered list of sections of the given types. Each item carries its `type`, and
+	 * `hidden: true` when an editor has hidden it. Render it with `Sections` of `@nuasite/components`.
+	 */
+	sections: <T extends Record<string, SectionType>>(types: T) => z.array(sectionItem(types)),
+
 	// --- Zod passthroughs ---
 	/** Object schema */
 	object: <T extends z.ZodRawShape>(shape: T) => z.object(shape),

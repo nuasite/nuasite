@@ -81,6 +81,26 @@ export interface FieldHints {
 	accept?: string
 }
 
+/** Ready-made content for a new section, as the section picker offers it. */
+export interface SectionPreset {
+	/** Shown in the picker; the section type's own label when absent. */
+	label?: string
+	/** The section's fields, without `type`. */
+	values: Record<string, unknown>
+}
+
+/** One type of section a page may be put together from, declared with `n.section(…)`. */
+export interface SectionTypeDefinition {
+	/** The `type` its sections carry in the content file. */
+	type: string
+	label?: string
+	description?: string
+	/** Address of a picture of the section, for the picker. */
+	preview?: string
+	fields: FieldDefinition[]
+	presets?: SectionPreset[]
+}
+
 /** Definition of a single field in a collection's schema */
 export interface FieldDefinition {
 	/** Field name as it appears in frontmatter */
@@ -109,6 +129,11 @@ export interface FieldDefinition {
 	itemType?: FieldType
 	/** Nested fields for 'object' type */
 	fields?: FieldDefinition[]
+	/**
+	 * Set on an array declared with `n.sections({ … })`: the types its items may have. An item says
+	 * which one it is in its `type` key, and its fields are that type's, so `fields` is not set.
+	 */
+	sections?: SectionTypeDefinition[]
 	/** Sample values seen across entries */
 	examples?: unknown[]
 	/** Where the field renders in the editor UI */
@@ -1077,5 +1102,6 @@ export {
 	type ListRef,
 	type LocalizedData,
 	parseFieldAddress,
+	type SectionProps,
 } from './field-refs.ts'
 export { isPropRef, parsePropAddress, type PropRef, type PropRefs, propsOf } from './prop-refs.ts'
