@@ -61,10 +61,8 @@ function applyChange(doc: yaml.Document, path: Segment[], before: unknown, after
 		}
 		return
 	}
-	// A list of the same length is edited item by item; one that grew or shrank is written anew.
-	// So after a reorder the values are right, but a comment stays with its position, not its item.
-	if (Array.isArray(before) && Array.isArray(after) && before.length === after.length && yaml.isSeq(current)) {
-		after.forEach((item, index) => applyChange(doc, [...path, index], before[index], item))
+	if (Array.isArray(before) && Array.isArray(after) && before.length > 0 && yaml.isSeq(current)) {
+		applyListChange(doc, path, current, before, after)
 		return
 	}
 	// A scalar for a scalar keeps its node, and with it a comment on the same line.
@@ -75,6 +73,40 @@ function applyChange(doc: yaml.Document, path: Segment[], before: unknown, after
 	}
 	if (path.length === 0) doc.contents = newNode(doc, after) as typeof doc.contents
 	else doc.setIn(path, newNode(doc, after))
+}
+
+/**
+ * A list keeps the nodes of the items it still holds, wherever they moved to, so an added, removed or
+ * moved item is the only change in the file and comments go with their item. In a list of the same
+ * length, an item that is new at its place is edited in place.
+ */
+function applyListChange(doc: yaml.Document, path: Segment[], list: yaml.YAMLSeq, before: unknown[], after: unknown[]): void {
+	const taken = new Set<number>()
+	const take = (index: number): number => {
+		if (index >= 0) taken.add(index)
+		return index
+	}
+	const from = after.map((item, index) => index < before.length && sameValue(before[index], item) ? take(index) : -1)
+	for (const [index, item] of after.entries()) {
+		if (from[index] === -1) from[index] = take(before.findIndex((old, i) => !taken.has(i) && sameValue(old, item)))
+	}
+	if (before.length === after.length) {
+		for (const [index, item] of after.entries()) {
+			if (from[index] !== -1 || taken.has(index)) continue
+			applyChange(doc, [...path, index], before[index], item)
+			from[index] = take(index)
+		}
+	}
+	if (from.length === before.length && from.every((source, index) => source === index)) return
+
+	const nodes = [...list.items]
+	// Items set apart by a blank line stay so, the new one and the one that is now first included.
+	const spaced = nodes.length > 1 && nodes.slice(1).every(node => yaml.isNode(node) && node.spaceBefore === true)
+	list.items = from.map((source, index) => {
+		const node = source === -1 ? newNode(doc, after[index]) : nodes[source]
+		if (spaced && yaml.isNode(node)) node.spaceBefore = index > 0
+		return node
+	})
 }
 
 /**
