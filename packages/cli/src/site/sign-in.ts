@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT, SiteError } from './errors.ts'
 import { DEFAULT_HOST, hostFlag } from './host.ts'
 import { type HttpAnswer, send } from './http.ts'
 import { isObject, numberAt, objectAt, stringAt, stringsAt } from './json.ts'
-import { configDirectory, readPrivateJson, withLock, writePrivateJson } from './private-store.ts'
+import { configDirectory, readPrivateJson, removePrivateFile, requireWritable, withLock, writePrivateJson } from './private-store.ts'
 
 const SCOPE = 'mcp offline_access'
 const CALLBACK_PATH = '/callback'
@@ -12,7 +13,7 @@ const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 /** An access token this close to its end is renewed first. */
 const RENEW_BEFORE_MS = 60_000
 /** Nua Site repeats a lost answer to a renewal for 30 seconds; after that the used token ends the whole sign-in. */
-const RENEWAL = { attempts: 3, timeoutMs: 8000 }
+const RENEWAL = { attempts: 3, timeoutMs: 8000, totalMs: 25_000 }
 
 /** The document at the host that describes this program to its sign-in. Its address is the client id. */
 const clientIdOf = (host: string) => `${host}/oauth/nua-cli/client-metadata.json`
@@ -55,11 +56,33 @@ export class SignInStore {
 	}
 
 	/** Only inside `locked`. */
-	write(host: string, signIn: StoredSignIn | null): void {
-		const hosts = { ...objectAt(readPrivateJson(this.file), 'hosts') }
-		if (signIn === null) delete hosts[host]
-		else hosts[host] = signIn
+	write(host: string, signIn: StoredSignIn): void {
+		writePrivateJson(this.file, { version: 1, hosts: { ...objectAt(readPrivateJson(this.file), 'hosts'), [host]: signIn } })
+	}
+
+	/**
+	 * Only inside `locked`. Forgets whatever is kept for the host, also what `read` does not accept. A damaged file goes whole:
+	 * nothing in it can be used any more, and it may still hold tokens. False when there was nothing.
+	 */
+	remove(host: string): boolean {
+		if (!existsSync(this.file)) return false
+		const content = readPrivateJson(this.file)
+		if (!isObject(content) || !isObject(content.hosts)) {
+			removePrivateFile(this.file)
+			return true
+		}
+		if (!Object.hasOwn(content.hosts, host)) return false
+		const { [host]: _removed, ...hosts } = content.hosts
 		writePrivateJson(this.file, { version: 1, hosts })
+		return true
+	}
+
+	/** Throws when a sign-in could not be stored. */
+	async requireUsable(): Promise<void> {
+		await this.locked(async () => {
+			readPrivateJson(this.file)
+			requireWritable(this.file)
+		})
 	}
 
 	locked<T>(work: () => Promise<T>): Promise<T> {
@@ -112,8 +135,11 @@ function storedToken(host: string, store: SignInStore): TokenSource {
 				if (current === null) throw notSignedIn(host)
 				if (isUsable(current, rejected)) return current.accessToken
 				const renewed = current.refreshToken === null ? null : await renew(host, current, current.refreshToken)
+				if (renewed === null) {
+					store.remove(host)
+					throw notSignedIn(host, 'The sign-in has ended.')
+				}
 				store.write(host, renewed)
-				if (renewed === null) throw notSignedIn(host, 'The sign-in has ended.')
 				return renewed.accessToken
 			})
 		},
@@ -150,6 +176,9 @@ export interface SignInUi {
 
 /** Signs a person in through their browser: authorization code with PKCE, returned to a port of this computer. */
 export async function signIn(host: string, env: NodeJS.ProcessEnv, ui: SignInUi): Promise<void> {
+	const store = new SignInStore(env)
+	// Before the person goes through the browser for nothing.
+	await store.requireUsable()
 	const server = await discover(host)
 	const verifier = randomBytes(32).toString('base64url')
 	const state = randomBytes(32).toString('base64url')
@@ -180,12 +209,19 @@ export async function signIn(host: string, env: NodeJS.ProcessEnv, ui: SignInUi)
 		}, { attempts: 1 })
 		const granted = grantedTokens(answer)
 		if (granted === null) throw signInFailed(host, answer)
-		const store = new SignInStore(env)
-		const previous = await store.locked(async () => {
-			const old = store.read(host)
-			store.write(host, { ...granted, tokenEndpoint: server.tokenEndpoint, revocationEndpoint: server.revocationEndpoint })
-			return old
-		})
+		const fresh = { ...granted, tokenEndpoint: server.tokenEndpoint, revocationEndpoint: server.revocationEndpoint }
+		let previous: StoredSignIn | null
+		try {
+			previous = await store.locked(async () => {
+				const old = store.read(host)
+				store.write(host, fresh)
+				return old
+			})
+		} catch (error) {
+			// Nothing here will ever use it, so it must not stay valid there.
+			await revoke(host, fresh)
+			throw error
+		}
 		// So that repeated sign-ins do not pile up among the connected agents in Nua Site.
 		if (previous !== null) await revoke(host, previous)
 	} finally {
@@ -196,12 +232,8 @@ export async function signIn(host: string, env: NodeJS.ProcessEnv, ui: SignInUi)
 /** Forgets the sign-in here and ends it at the host. */
 export async function signOut(host: string, env: NodeJS.ProcessEnv): Promise<{ wasSignedIn: boolean; ended: boolean }> {
 	const store = new SignInStore(env)
-	const signIn = await store.locked(async () => {
-		const current = store.read(host)
-		if (current !== null) store.write(host, null)
-		return current
-	})
-	return { wasSignedIn: signIn !== null, ended: signIn !== null && await revoke(host, signIn) }
+	const { signIn, wasSignedIn } = await store.locked(async () => ({ signIn: store.read(host), wasSignedIn: store.remove(host) }))
+	return { wasSignedIn, ended: signIn !== null && await revoke(host, signIn) }
 }
 
 async function revoke(host: string, { refreshToken, accessToken, revocationEndpoint }: StoredSignIn): Promise<boolean> {
@@ -294,6 +326,8 @@ function listenForCallback(
 			clearTimeout(timer)
 			// Not at once: the browser is still reading its page.
 			void server.stop()
+			// A browser may keep a spare connection open; the command does not wait for that one.
+			setTimeout(() => void server.stop(true), 1000).unref()
 		},
 	}
 }
@@ -308,7 +342,11 @@ function page(status: number, text: string): Response {
 	)
 }
 
-function postForm(url: string, fields: Record<string, string>, options: { attempts: number; timeoutMs?: number }): Promise<HttpAnswer> {
+function postForm(
+	url: string,
+	fields: Record<string, string>,
+	options: { attempts: number; timeoutMs?: number; totalMs?: number },
+): Promise<HttpAnswer> {
 	return send({
 		method: 'POST',
 		url,

@@ -9,6 +9,8 @@ export interface HttpRequest {
 	timeoutMs?: number
 	/** How many times to send it when no usable answer comes. */
 	attempts?: number
+	/** How long all of it may take: the attempts and the waits between them, also those the server asks for. */
+	totalMs?: number
 }
 
 export interface HttpAnswer {
@@ -37,8 +39,9 @@ export function retryDelay(env: NodeJS.ProcessEnv = process.env): number {
 export async function send(request: HttpRequest): Promise<HttpAnswer> {
 	const attempts = request.attempts ?? DEFAULT_ATTEMPTS
 	const host = new URL(request.url).host
+	const endsAt = Date.now() + (request.totalMs ?? Infinity)
 	for (let attempt = 1;; attempt++) {
-		const answer = await once(request)
+		const answer = await once(request, Math.min(request.timeoutMs ?? DEFAULT_TIMEOUT_MS, Math.max(endsAt - Date.now(), 1)))
 		const isPassing = answer === null || answer.status === 429 || answer.status >= 500
 		if (!isPassing) {
 			if (answer.status >= 300 && answer.status < 400) {
@@ -54,11 +57,13 @@ export async function send(request: HttpRequest): Promise<HttpAnswer> {
 		if (attempt >= attempts) throw unreachable(host, answer)
 		const doubled = Math.min(retryDelay() * 2 ** (attempt - 1), MAX_DELAY_MS)
 		const asked = answer === null ? 0 : Number(answer.headers.get('retry-after')) * 1000
-		await Bun.sleep(Number.isFinite(asked) && asked > 0 ? Math.min(asked, 60_000) : doubled)
+		const wait = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 60_000) : doubled
+		if (Date.now() + wait >= endsAt) throw unreachable(host, answer)
+		await Bun.sleep(wait)
 	}
 }
 
-async function once({ method, url, headers, body, timeoutMs = DEFAULT_TIMEOUT_MS }: HttpRequest): Promise<Omit<HttpAnswer, 'attempts'> | null> {
+async function once({ method, url, headers, body }: HttpRequest, timeoutMs: number): Promise<Omit<HttpAnswer, 'attempts'> | null> {
 	try {
 		const response = await fetch(url, { method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
 		return { status: response.status, headers: response.headers, body: parseJson(await response.text()) }

@@ -1,18 +1,19 @@
+import { Database } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { EXIT, SiteError } from './errors.ts'
 import { parseJson } from './json.ts'
 
 const POSIX = process.platform !== 'win32'
-/** Longer than anything done under a lock takes, so a lock this old was left by a process that died. */
-const LOCK_STALE_MS = 60_000
-const LOCK_WAIT_MS = 70_000
+/** Longer than a renewal may take. */
+const LOCK_WAIT_MS = 40_000
 
 /** The user's own folder for the sign-in and what was pushed. Never inside a site, so it cannot be pushed or committed. */
 export function configDirectory(env: NodeJS.ProcessEnv): string {
-	if (env.XDG_CONFIG_HOME) return join(env.XDG_CONFIG_HOME, 'nua')
+	// A relative one would be inside the site; its specification says to ignore it.
+	if (env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME)) return join(env.XDG_CONFIG_HOME, 'nua')
 	if (!POSIX && env.APPDATA) return join(env.APPDATA, 'nua')
 	return join(homedir(), '.config', 'nua')
 }
@@ -32,11 +33,20 @@ export function readPrivateJson(file: string): unknown {
 
 /** Written beside the target under 0600 and renamed, so nobody ever sees it half written or readable by others. */
 export function writePrivateJson(file: string, value: unknown): void {
+	writeBeside(file, `${JSON.stringify(value, null, '\t')}\n`, temporary => renameSync(temporary, file))
+}
+
+/** Throws when `writePrivateJson` could not write the file. Leaves nothing behind. */
+export function requireWritable(file: string): void {
+	writeBeside(file, '', temporary => rmSync(temporary))
+}
+
+function writeBeside(file: string, text: string, finish: (temporary: string) => void): void {
 	const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`
 	try {
 		makePrivateDirectory(dirname(file))
-		writeFileSync(temporary, `${JSON.stringify(value, null, '\t')}\n`, { mode: 0o600, flag: 'wx' })
-		renameSync(temporary, file)
+		writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' })
+		finish(temporary)
 	} catch {
 		rmSync(temporary, { force: true })
 		throw storeError(file)
@@ -47,46 +57,59 @@ export function removePrivateFile(file: string): void {
 	rmSync(file, { force: true })
 }
 
-/** Runs `work` while no other `nua` on this computer runs work under the same lock. */
+/**
+ * Runs `work` while no other `nua` on this computer runs work under the same lock. The lock is one the operating system holds
+ * for the process (through SQLite, on an empty file that stays there), so it ends with its owner, however that dies: nobody has
+ * to guess whether a lock is abandoned, and nobody can remove a lock of somebody else.
+ */
 export async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
-	const lock = `${file}.lock`
-	const giveUpAt = Date.now() + LOCK_WAIT_MS
+	const lock = openLock(`${file}.lock`)
 	try {
-		makePrivateDirectory(dirname(file))
-	} catch {
-		throw storeError(file)
-	}
-	while (!tryLock(lock)) {
-		if (Date.now() > giveUpAt) {
-			throw new SiteError({
-				code: 'locked',
-				exit: EXIT.unavailable,
-				message: 'Another nua command is still working with the sign-in.',
-				next: 'Try again in a moment.',
-			})
+		const giveUpAt = Date.now() + LOCK_WAIT_MS
+		while (!tryLock(lock, file)) {
+			if (Date.now() > giveUpAt) {
+				throw new SiteError({
+					code: 'locked',
+					exit: EXIT.unavailable,
+					message: 'Another nua command is still working with the sign-in.',
+					next: 'Try again in a moment.',
+				})
+			}
+			await Bun.sleep(100)
 		}
-		await Bun.sleep(100)
-	}
-	try {
 		return await work()
 	} finally {
-		rmSync(lock, { force: true })
+		lock.close()
 	}
 }
 
-function tryLock(lock: string): boolean {
+function openLock(file: string): Database {
 	try {
-		closeSync(openSync(lock, 'wx', 0o600))
+		makePrivateDirectory(dirname(file))
+		// Only when it is missing: closing a file this process has locked would release the lock.
+		if (!existsSync(file)) createEmpty(file)
+		return new Database(file)
+	} catch {
+		throw storeError(file)
+	}
+}
+
+function createEmpty(file: string): void {
+	try {
+		writeFileSync(file, '', { mode: 0o600, flag: 'wx' })
+	} catch (error) {
+		if (!isErrorCode(error, 'EEXIST')) throw error
+	}
+}
+
+function tryLock(lock: Database, file: string): boolean {
+	try {
+		lock.run('BEGIN EXCLUSIVE')
 		return true
 	} catch (error) {
-		if (!isErrorCode(error, 'EEXIST')) throw storeError(lock)
+		if (isErrorCode(error, 'SQLITE_BUSY')) return false
+		throw storeError(`${file}.lock`)
 	}
-	try {
-		if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true })
-	} catch {
-		// Its owner has just removed it.
-	}
-	return false
 }
 
 function makePrivateDirectory(directory: string): void {

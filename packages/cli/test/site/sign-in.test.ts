@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { once } from 'node:events'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
+import { dirname, join } from 'node:path'
+import { tokenSource } from '../../src/site/sign-in'
 import { FakeNuaSite } from './fake-nua-site'
-import { credentials, login, nua, run, startLogin, TOKEN, useFakeNuaSite, visit } from './harness'
+import { credentials, folder, login, nua, run, startLogin, TOKEN, useFakeNuaSite, visit, workspace, write } from './harness'
 
 useFakeNuaSite()
 
@@ -18,7 +21,9 @@ describe('signing in', () => {
 		expect(statSync(credentials()).mode & 0o777).toBe(0o600)
 		expect(statSync(dirname(credentials())).mode & 0o777).toBe(0o700)
 		// Nothing is left of the file it was written through.
-		expect(readdirSync(dirname(credentials()))).toEqual(['credentials.json'])
+		expect(readdirSync(dirname(credentials())).toSorted()).toEqual(['credentials.json', 'credentials.json.lock'])
+		expect(statSync(`${credentials()}.lock`)).toMatchObject({ size: 0 })
+		expect(statSync(`${credentials()}.lock`).mode & 0o777).toBe(0o600)
 	})
 
 	test('an answer that is not for this sign-in is refused and the right one still works', async () => {
@@ -74,6 +79,56 @@ describe('signing in', () => {
 		expect(stored()).toBeUndefined()
 	})
 
+	test('signing out removes also an entry that points elsewhere, and sends its token nowhere', async () => {
+		await login()
+		const content = JSON.parse(readFileSync(credentials(), 'utf8'))
+		content.hosts[nua.origin].tokenEndpoint = 'https://elsewhere.example/token'
+		writeFileSync(credentials(), JSON.stringify(content))
+		const { exit, out } = await run(['logout', '--json'])
+		expect(exit).toBe(0)
+		expect(JSON.parse(out)).toMatchObject({ wasSignedIn: true, endedAtHost: false })
+		expect(readFileSync(credentials(), 'utf8')).not.toContain('nm')
+		expect(nua.revoked).toEqual([])
+	})
+
+	test.each(['{"hosts": {"https://', '["nmr_token"]', '{"hosts": "nmr_token"}'])('signing out removes a damaged file: %s', async damaged => {
+		await login()
+		writeFileSync(credentials(), damaged)
+		expect(JSON.parse((await run(['logout', '--json'])).out)).toMatchObject({ wasSignedIn: true, endedAtHost: false })
+		expect(existsSync(credentials())).toBe(false)
+		expect(JSON.parse((await run(['logout', '--json'])).out)).toMatchObject({ wasSignedIn: false })
+	})
+
+	test('a sign-in that cannot be stored is ended at the host', async () => {
+		const { child, url } = await startLogin()
+		// In the way of the file, so that it cannot be written once the browser is done.
+		mkdirSync(credentials())
+		await visit(nua.approve(url))
+		expect(await child.exited).toBe(1)
+		expect(nua.revoked).toHaveLength(1)
+		expect(nua.revoked[0]).toStartWith('nmr_')
+	})
+
+	test('when nothing can be stored it says so before the browser opens', async () => {
+		mkdirSync(credentials(), { recursive: true })
+		const { exit, out } = await run(['login', '--no-browser', '--json'])
+		expect(exit).toBe(1)
+		expect(JSON.parse(out).error.code).toBe('store_unusable')
+		expect(nua.seen).toEqual([])
+	})
+
+	test('it does not wait for a spare connection the browser keeps open', async () => {
+		const { child, url } = await startLogin()
+		const spare = connect(Number(new URL(new URL(url).searchParams.get('redirect_uri') ?? '').port), '127.0.0.1')
+		spare.on('error', () => undefined)
+		await once(spare, 'connect')
+		await visit(nua.approve(url))
+		const since = Date.now()
+		expect(await child.exited).toBe(0)
+		expect(Date.now() - since).toBeLessThan(4000)
+		spare.destroy()
+	}, 20_000)
+
 	test('without a person at the computer it asks for a token instead', async () => {
 		const { exit, err } = await run(['login'], { CI: 'true' })
 		expect(exit).toBe(2)
@@ -105,6 +160,26 @@ describe('signing in', () => {
 	})
 })
 
+describe('renewing the sign-in', () => {
+	test.each([429, 503])('a host that asks for a long wait (%d) ends it at once, and the sign-in stays for the next command', async status => {
+		await login()
+		const content = JSON.parse(readFileSync(credentials(), 'utf8'))
+		content.hosts[nua.origin].expiresAt = 0
+		writeFileSync(credentials(), JSON.stringify(content))
+		const env = { XDG_CONFIG_HOME: join(workspace, 'config') }
+		nua.intercept = (_request, response) => {
+			response.writeHead(status, { 'retry-after': '60' }).end()
+			return true
+		}
+		const since = Date.now()
+		await expect(tokenSource(nua.origin, env).token()).rejects.toMatchObject({ code: 'unavailable' })
+		expect(Date.now() - since).toBeLessThan(3000)
+		nua.intercept = null
+		expect(await tokenSource(nua.origin, env).token()).toStartWith('nmc_')
+		expect(nua.renewals).toBe(1)
+	})
+})
+
 describe('what is typed', () => {
 	test.each(['http://example.com', 'https://user:pw@example.com', 'https://example.com/path', 'ftp://127.0.0.1', ''])(
 		'the host %j is refused',
@@ -114,6 +189,15 @@ describe('what is typed', () => {
 			expect(err).not.toContain('pw')
 		},
 	)
+
+	test('a host the site sets in its own env file is refused, and nothing is stored where that file says', async () => {
+		write({ '.env.development': `NUA_HOST=${nua.origin}\nXDG_CONFIG_HOME=${join(folder, 'public')}\n` })
+		const { exit, err } = await run(['logout'], { NUA_HOST: undefined, XDG_CONFIG_HOME: undefined })
+		expect(exit).toBe(2)
+		expect(err).toContain('.env.development')
+		expect(existsSync(join(folder, 'public'))).toBe(false)
+		expect(nua.seen).toEqual([])
+	})
 
 	test('a token given as an argument is refused and not repeated', async () => {
 		for (const args of [['--token', TOKEN], [`--token=${TOKEN}`]]) {
