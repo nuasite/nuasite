@@ -1,0 +1,29 @@
+---
+import { itemAddress } from '@nuasite/cms-types'
+import type { SectionsProps } from './types'
+
+export type Props = SectionsProps
+
+const { field, components, as: Tag = 'div', ...rest } = Astro.props as SectionsProps
+
+// A visitor never gets a hidden section, nor one whose type the site has no component for. The dev
+// server, which the editor runs on, renders both with `hidden`, and edit mode brings them to view.
+const editable = import.meta.env.DEV
+const sections = field.items
+  .map((section, index) => {
+    const type = String(section.type.value ?? '')
+    const Section = Object.hasOwn(components, type) ? components[type] as any : undefined
+    return { section, index, type, Section, hidden: section.hidden.value === true || !Section }
+  })
+  .filter(({ hidden }) => editable || !hidden)
+---
+
+<Tag {...rest} data-nua-list={field.address} data-nua-sections>
+  {
+    sections.map(({ section, index, type, Section, hidden }) => (
+      <div data-nua-item={itemAddress(field, index)} data-nua-section={type} data-nua-section-missing={Section ? undefined : 'true'} hidden={hidden}>
+        {Section ? <Section section={section} /> : <p style="margin:0;padding:3rem 1.5rem;text-align:center;font:14px system-ui">The site no longer has the section type “{type}”. Its content is still in the file.</p>}
+      </div>
+    ))
+  }
+</Tag>
