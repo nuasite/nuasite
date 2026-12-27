@@ -1001,18 +1001,16 @@ export function listItemPosition(
  * hash nothing is written. After a write the page's indices are stale until it reloads, so every
  * later write for the entry is refused until then (the caller reloads the page).
  */
-export async function runListItemAction(apiBase: string, item: HTMLElement, action: ListItemAction): Promise<{ success: boolean; error?: string }> {
+export async function runListItemAction(
+	apiBase: string,
+	item: HTMLElement,
+	action: ListItemAction,
+): Promise<{ success: boolean; error?: string; sourceHash?: string }> {
 	const position = listItemPosition(item)
 	if (!position) return { success: false, error: 'Not an item of a marked list' }
 	const { address, list, listAddress, index, count } = position
-	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
-	await fieldBaseHashesLoading
-	const key = fieldEntryKey(listAddress)
-	if (restructuredEntries.has(key)) return { success: false, error: 'The list changed; reload the page first' }
-	const baseHash = fieldBaseHashes.get(key)
-	if (baseHash === undefined) return { success: false, error: `Could not read ${key} when the page loaded; reload and try again` }
 
-	let route: string
+	let route: StructuralRoute
 	let body: Record<string, unknown>
 	if (action === 'up' || action === 'down') {
 		const to = action === 'up' ? index - 1 : index + 1
@@ -1029,6 +1027,27 @@ export async function runListItemAction(apiBase: string, item: HTMLElement, acti
 		route = 'add-item'
 		body = { address: listAddress, index: index + 1, value: read.value }
 	}
+	return writeStructure(apiBase, list, route, body)
+}
+
+export type StructuralRoute = 'update' | 'add-item' | 'remove-item' | 'move-item'
+
+/**
+ * One write that changes which items a marked list holds, under the hash the page was loaded against.
+ * Every later write for the entry is refused until the page reloads, which is the caller's to do.
+ */
+export async function writeStructure(
+	apiBase: string,
+	list: HTMLElement,
+	route: StructuralRoute,
+	body: Record<string, unknown>,
+): Promise<{ success: boolean; error?: string; sourceHash?: string }> {
+	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+	await fieldBaseHashesLoading
+	const key = fieldEntryKey(list.getAttribute('data-nua-list') ?? '')
+	if (restructuredEntries.has(key)) return { success: false, error: 'The list changed; reload the page first' }
+	const baseHash = fieldBaseHashes.get(key)
+	if (baseHash === undefined) return { success: false, error: `Could not read ${key} when the page loaded; reload and try again` }
 
 	const res = await fetchWithTimeout(`${apiBase}/field/${route}`, {
 		method: 'POST',
@@ -1042,7 +1061,7 @@ export async function runListItemAction(apiBase: string, item: HTMLElement, acti
 	// entry finds no hash either and is refused (`saveFieldEdits`).
 	fieldBaseHashes.delete(key)
 	restructuredEntries.add(key)
-	return { success: true }
+	return { success: true, sourceHash: result.sourceHash }
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */

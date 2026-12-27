@@ -65,7 +65,7 @@ describe('runListItemAction', () => {
 		// The list is the only thing of its entry on the page: its hash is read from the list marker.
 		await loadFieldBaseHashes('/_nua/cms', noManifest)
 
-		expect(await runListItemAction('/_nua/cms', item('home/home#services.0'), 'down')).toEqual({ success: true })
+		expect(await runListItemAction('/_nua/cms', item('home/home#services.0'), 'down')).toEqual({ success: true, sourceHash: 'after-write' })
 		expect(writes).toEqual([{ url: '/_nua/cms/field/move-item', body: { address: 'home/home#services.0', index: 1, baseHash: 'loaded' } }])
 
 		const second = await runListItemAction('/_nua/cms', item('home/home#services.0'), 'down')

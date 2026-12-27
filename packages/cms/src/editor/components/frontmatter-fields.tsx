@@ -485,7 +485,8 @@ export function SchemaFrontmatterField({
 	entrySlug,
 	hasOpenInNewTabSibling,
 }: SchemaFrontmatterFieldProps) {
-	const label = field.required ? `${formatFieldLabel(field.name)} *` : formatFieldLabel(field.name)
+	const name = field.label ?? formatFieldLabel(field.name)
+	const label = field.required ? `${name} *` : name
 	const hints = field.hints
 
 	switch (field.type) {
@@ -722,6 +723,10 @@ export function SchemaFrontmatterField({
 
 		case 'array': {
 			const items = Array.isArray(value) ? value : []
+			// Each section has the fields of its own type, which this form does not know how to show.
+			if (field.sections) {
+				return <p class="col-span-2 text-xs text-white/50" data-cms-ui>{label}: {items.length} sections, edited on the page itself.</p>
+			}
 			// Array of references — show multiselect with collection entries
 			if (field.itemType === 'reference' && field.collection) {
 				const refEntries = getCollectionEntryOptions(manifest.value, field.collection)
