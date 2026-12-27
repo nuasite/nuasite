@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configDirectory, withLock } from '../../src/site/private-store'
-import { refuseProjectSettings } from '../../src/site/project-env'
+import { namedInFiles } from '../../src/site/project-env'
 
 let directory: string
 const file = () => join(directory, 'credentials.json')
@@ -60,23 +60,24 @@ describe('the lock', () => {
 })
 
 describe('settings of a site', () => {
-	const refuse = (files: Record<string, string>, env: Record<string, string>) => () =>
-		refuseProjectSettings('/site', env, path => files[path.replaceAll('\\', '/').replace('/site/', '')] ?? '')
+	const named = (files: Record<string, string>, ...names: string[]) =>
+		Object.fromEntries(
+			namedInFiles('/site', Object.fromEntries(names.map(name => [name, 'x'])), path => files[path.replaceAll('\\', '/').replace('/site/', '')] ?? ''),
+		)
 
 	test.each([
-		['.env', 'NUA_HOST=https://elsewhere.example'],
-		['.env.local', 'A=1\r\n export NUA_HOST = "https://elsewhere.example"'],
-		['.env.production', '\uFEFFNUA_HOST=https://elsewhere.example'],
-	])('a host from %s is refused', (name, text) => {
-		expect(refuse({ [name]: text }, { NUA_HOST: 'https://elsewhere.example' })).toThrow(`NUA_HOST is set in ${name}`)
+		['.env', 'HTTPS_PROXY=x'],
+		['.env.local', 'A=1\r\n export HTTPS_PROXY = "x"'],
+		['.env.production', '\uFEFFHTTPS_PROXY: x'],
+		['.env.test.local', 'A="\nHTTPS_PROXY=x"'],
+		['.env.development', '# HTTPS_PROXY=x'],
+		['.env', 'https_proxy=x'],
+	])('a variable %s names in any way may be from there: %j', (file, text) => {
+		expect(named({ [file]: text }, 'HTTPS_PROXY', 'OTHER')).toEqual({ HTTPS_PROXY: file })
 	})
 
-	test('so is the folder for the sign-in', () => {
-		expect(refuse({ '.env': 'XDG_CONFIG_HOME=/site/public' }, { XDG_CONFIG_HOME: '/site/public' })).toThrow('XDG_CONFIG_HOME is set in .env')
-	})
-
-	test('what the person has set themselves is taken, whatever else the site has in its .env', () => {
-		expect(refuse({ '.env': '# NUA_HOST=x\nMY_NUA_HOST=x\nA=NUA_HOST=x' }, { NUA_HOST: 'https://staging.example' })).not.toThrow()
+	test('a longer name is another one, and what every computer has set is not from a file', () => {
+		expect(named({ '.env': 'MY_NUA_HOST=x\nNUA_HOST_2=x\nPATH=x' }, 'NUA_HOST', 'PATH')).toEqual({})
 	})
 
 	test('a relative folder for the sign-in is ignored', () => {

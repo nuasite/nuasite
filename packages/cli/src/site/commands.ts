@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
-import { EXIT, type ExitCode, SiteError, usageError } from './errors.ts'
+import { EXIT, SiteError, usageError } from './errors.ts'
 import { chosenHost, DEFAULT_HOST } from './host.ts'
-import { refuseProjectSettings } from './project-env.ts'
+import { runWithoutProjectEnv } from './project-env.ts'
 import { signIn, signOut } from './sign-in.ts'
 
 export type SiteCommand = 'login' | 'logout'
@@ -52,7 +52,7 @@ interface Context {
 }
 
 /** Runs one of the commands that work with Nua Site and prints its result. Returns the exit code. */
-export async function runSiteCommand(command: SiteCommand, args: string[]): Promise<ExitCode> {
+export async function runSiteCommand(command: SiteCommand, args: string[]): Promise<number> {
 	const isJson = args.includes('--json')
 	try {
 		const flags = parse(command, args)
@@ -60,7 +60,8 @@ export async function runSiteCommand(command: SiteCommand, args: string[]): Prom
 			console.log(HELP[command])
 			return EXIT.ok
 		}
-		refuseProjectSettings(process.cwd(), process.env)
+		const exitCode = await runWithoutProjectEnv()
+		if (exitCode !== null) return exitCode
 		const { data, text } = await RUN[command]({
 			flags,
 			env: process.env,

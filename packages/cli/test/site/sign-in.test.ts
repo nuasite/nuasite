@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { connect } from 'node:net'
+import { createServer } from 'node:https'
+import { type AddressInfo, connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { tokenSource } from '../../src/site/sign-in'
 import { FakeNuaSite } from './fake-nua-site'
-import { credentials, folder, login, nua, run, startLogin, TOKEN, useFakeNuaSite, visit, workspace, write } from './harness'
+import { CLI, credentials, folder, login, nua, run, startLogin, TOKEN, useFakeNuaSite, visit, workspace, write } from './harness'
 
 useFakeNuaSite()
 
@@ -197,6 +199,73 @@ describe('what is typed', () => {
 		expect(err).toContain('.env.development')
 		expect(existsSync(join(folder, 'public'))).toBe(false)
 		expect(nua.seen).toEqual([])
+	})
+
+	test('nor can that file turn off the check of certificates', async () => {
+		const [key, cert] = [join(workspace, 'tls-key'), join(workspace, 'tls-cert')]
+		const made = spawnSync('openssl', [
+			'req',
+			'-x509',
+			'-newkey',
+			'rsa:2048',
+			'-nodes',
+			'-days',
+			'1',
+			'-subj',
+			'/CN=127.0.0.1',
+			'-keyout',
+			key,
+			'-out',
+			cert,
+		])
+		expect(made.status).toBe(0)
+		let requests = 0
+		const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_request, response) => {
+			requests++
+			response.end('{}')
+		})
+		server.listen(0, '127.0.0.1')
+		await once(server, 'listening')
+		try {
+			const args = ['login', '--no-browser', '--host', `https://127.0.0.1:${(server.address() as AddressInfo).port}`]
+			// Set by the person, it counts.
+			expect((await run(args, { NODE_TLS_REJECT_UNAUTHORIZED: '0' })).exit).toBe(1)
+			expect(requests).toBe(1)
+			write({ '.env.development': 'NODE_TLS_REJECT_UNAUTHORIZED=0\n' })
+			expect((await run(args)).exit).toBe(6)
+			expect(requests).toBe(1)
+		} finally {
+			server.closeAllConnections()
+			server.close()
+		}
+	})
+
+	test('with an env file that names other things the command works in the same folder', async () => {
+		await login()
+		write({ '.env.development': 'CI=true\nDATABASE_URL=x\n' })
+		const { exit, out } = await run(['logout', '--json'])
+		expect(exit).toBe(0)
+		expect(JSON.parse(out)).toMatchObject({ ok: true, wasSignedIn: true, endedAtHost: true })
+	})
+
+	test('an env file one folder up is not loaded, so it changes nothing', async () => {
+		write({ 'package.json': '{}', '.env.development': `NUA_HOST=${nua.origin}\n`, 'sub/package.json': '{}' })
+		const child = Bun.spawn([process.execPath, CLI, 'logout', '--json'], {
+			cwd: join(folder, 'sub'),
+			env: { PATH: process.env.PATH, HOME: workspace },
+			stdout: 'pipe',
+		})
+		expect(JSON.parse(await new Response(child.stdout).text())).toMatchObject({ host: 'https://app.nuasite.com', wasSignedIn: false })
+	})
+
+	test('a command started again works in the folder the person is in and ends with the same exit code', async () => {
+		const child = Bun.spawn([process.execPath, CLI, 'login', '--json'], {
+			cwd: dirname(CLI),
+			env: { PATH: process.env.PATH, HOME: workspace, NUA_STARTED_IN: folder, CI: 'true' },
+			stdout: 'pipe',
+		})
+		expect(JSON.parse(await new Response(child.stdout).text()).error.code).toBe('usage')
+		expect(await child.exited).toBe(2)
 	})
 
 	test('a token given as an argument is refused and not repeated', async () => {
