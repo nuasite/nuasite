@@ -36,7 +36,9 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 		const onOver = (event: MouseEvent) => {
 			if (toolbarRef.current && event.composedPath().includes(toolbarRef.current)) return
 			const target = event.target
-			const next = target instanceof Element ? target.closest<HTMLElement>('[data-nua-item]') : null
+			const nearest = target instanceof Element ? target.closest<HTMLElement>('[data-nua-item]') : null
+			// A section of a page has controls of its own (`SectionTools`).
+			const next = nearest?.hasAttribute('data-nua-section') ? null : nearest
 			itemRef.current = next
 			setItem(next)
 			setRect(next ? next.getBoundingClientRect() : null)
