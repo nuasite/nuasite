@@ -40,6 +40,8 @@ export class FakeNuaSite {
 	readonly project = { id: '11111111-1111-4111-8111-111111111111', slug: 'bakery', name: 'Bakery' }
 	sessionId = 'session-1'
 	commits = 0
+	/** The site somebody asks to create was there before. */
+	isAlreadyThere = false
 	revoked: string[] = []
 	renewals = 0
 	/** Requests to answer in another way first. True when it did. */
@@ -201,8 +203,9 @@ export class FakeNuaSite {
 		const editorUrl = `${this.origin}/app/edit`
 		if (name === 'list_projects') return success({ projects: [this.project] })
 		if (name === 'create_project') {
-			this.fill(STARTER)
-			return success({ project: { slug: this.project.slug, name: args.name }, created: true })
+			const created = !this.isAlreadyThere
+			if (created) this.fill(STARTER)
+			return success({ project: { slug: this.project.slug, name: args.name }, created })
 		}
 		if (name === 'get_project') return success({ project: this.project, supported: true })
 		if (args.project !== this.project.slug) return failure(`This token reaches no project "${args.project}".`)

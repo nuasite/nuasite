@@ -49,10 +49,11 @@ export class NuaApi {
 	}
 
 	async createProject(name: string): Promise<{ slug: string; name: string; created: boolean }> {
-		const { data, attempts } = await this.answered('create_project', { name })
+		const data = await this.call('create_project', { name })
 		const project = objectAt(data, 'project')
-		// Repeated after a lost answer, it says the site was already there: made by the call that got no answer.
-		return { slug: required(project, 'slug'), name: stringAt(project, 'name') ?? name, created: data.created === true || attempts > 1 }
+		// Repeated after a lost answer it says the site was already there. Whether that is the one just made nobody can tell, so
+		// it counts as somebody's site: the first push then deletes nothing in it.
+		return { slug: required(project, 'slug'), name: stringAt(project, 'name') ?? name, created: data.created === true }
 	}
 
 	/**
@@ -123,10 +124,6 @@ export class NuaApi {
 	}
 
 	private async call(tool: string, args: JsonObject): Promise<JsonObject> {
-		return (await this.answered(tool, args)).data
-	}
-
-	private async answered(tool: string, args: JsonObject): Promise<{ data: JsonObject; attempts: number }> {
 		const answer = await this.authorized(
 			JSON.stringify({ jsonrpc: '2.0', id: ++this.requestId, method: 'tools/call', params: { name: tool, arguments: args } }),
 		)
@@ -161,7 +158,7 @@ export class NuaApi {
 				details: type === null ? {} : { type },
 			})
 		}
-		return { data: objectAt(result, 'structuredContent'), attempts: answer.attempts }
+		return objectAt(result, 'structuredContent')
 	}
 
 	private async authorized(body: string): Promise<HttpAnswer> {

@@ -22,7 +22,8 @@ export interface SiteLink {
 export function findLink(from: string): SiteLink | null {
 	for (let directory = realpathSync(from);; directory = dirname(directory)) {
 		const file = join(directory, LINK_FILE)
-		if (existsSync(file)) return readLink(directory, file)
+		// One left in the home folder by mistake must not make the whole home a site.
+		if (existsSync(file) && !isHomeOrDisk(directory)) return readLink(directory, file)
 		if (directory === dirname(directory)) return null
 	}
 }
@@ -59,10 +60,12 @@ export function writeLink({ root, host, project, projectId }: SiteLink): void {
 /** The folder a site is to be started in or linked from; never the whole home folder or disk. */
 export function siteFolder(cwd: string): string {
 	const folder = realpathSync(cwd)
-	if (folder === dirname(folder) || (existsSync(homedir()) && folder === realpathSync(homedir()))) {
-		throw usageError('This is not a folder of one site.', 'Go to the folder with the website first (cd …).')
-	}
+	if (isHomeOrDisk(folder)) throw usageError('This is not a folder of one site.', 'Go to the folder with the website first (cd …).')
 	return folder
+}
+
+function isHomeOrDisk(folder: string): boolean {
+	return folder === dirname(folder) || (existsSync(homedir()) && folder === realpathSync(homedir()))
 }
 
 /** What this computer knows about the site from its last push, to tell its own changes from other people's. */

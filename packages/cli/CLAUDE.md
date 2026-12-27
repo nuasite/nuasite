@@ -37,9 +37,13 @@ CLI wrapper that proxies `build`/`dev`/`preview` to `astro` and adds project-lev
 
 `login`, `logout`, `create`, `link`, `push`, `draft` and `publish` talk to Nua Site over the same `/mcp` endpoint and tools
 a coding agent uses, and to the push link one of those tools returns. `commands.ts` holds the commands and their output,
-`sign-in.ts` OAuth and the stored sign-in, `nua-api.ts` the tools, `push.ts` the push, `files.ts` and `gitignore.ts` what of
-the folder goes. Rules to keep:
+`sign-in.ts` OAuth and the stored sign-in, `nua-api.ts` the tools, `push.ts` the push, `files.ts` what of the folder
+goes, `ignore-rules.ts` what `.gitignore` keeps out. Rules to keep:
 
+- When it is not clear whether a file may go, or whose version should win, the push stops and names the file. Nothing
+  changed or deleted in Nua Site comes back or is lost without a word.
+- In a repository git decides what is ignored (`git ls-files`). `gitignore.ts` is only for a folder outside one or a
+  computer without git; it is a port of git's own matcher, and a test compares it with the real git.
 - Nothing publishes. `publish` prints a link a person confirms.
 - The token goes only to the host it was made for: `nua.json` may come from a stranger, so a host it names never gets
   `NUA_TOKEN`. No redirect is followed. The push link is a secret too: never in a message, never in the site's folder.

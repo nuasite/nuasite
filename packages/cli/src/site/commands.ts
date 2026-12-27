@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
 import { EXIT, SiteError, usageError } from './errors.ts'
-import { type FolderListing, hashFiles, listFolder, type LocalFile } from './files.ts'
+import { type FolderListing, hashFiles, listFolder, type LocalFile, soundsSecret } from './files.ts'
 import { chosenHost, DEFAULT_HOST, hostFlag } from './host.ts'
 import { findLink, LINK_FILE, NO_STATE, PushStateStore, requireLink, siteFolder, type SiteLink, writeLink } from './link.ts'
 import { NuaApi } from './nua-api.ts'
@@ -54,8 +54,8 @@ Links this folder to a site that is already in Nua Site. Without <project> it li
 
 Puts the files of the linked folder into the draft of the site. It never publishes.
   --dry-run    only show what would be sent
-  --yes, -y    do not ask before the first push
-  --overwrite  replace what somebody changed in Nua Site with the files of this folder
+  --yes, -y    do not ask before the first push, nor about new files that may hold secrets
+  --overwrite  where both this folder and Nua Site have changed a file, take the one from here
   -m           what changed, for the history of the site`,
 	draft: `Usage: nua draft [--path /about] [--json]
 
@@ -262,16 +262,21 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 				code: 'empty_folder',
 				exit: EXIT.failed,
 				message: `There is nothing to send in ${link.root}.`,
-				next: 'Check that it is the folder of the site and what its .gitignore says.',
+				next: 'Check that it is the folder of the site and what .gitignore says, also in the folders above it. In a folder git ignores as a whole,'
+					+ ' run git init: then only its own .gitignore counts.',
 			})
 		}
 		const files = await hashFiles(link.root, listing.paths)
 		const state = store.read()
 		const isFirst = state === null || state.isStarter || Object.keys(state.files).length === 0
 		const removed = removedPaths(link.root, files, state ?? NO_STATE)
+		const newFiles = files.map(file => file.path).filter(path => state === null || !Object.hasOwn(state.files, path))
+		const maybeSecret = newFiles.filter(soundsSecret)
 		const plan = {
 			files: files.map(({ path, size }) => ({ path, size })),
 			bytes: totalSize(files),
+			newFiles,
+			maybeSecret,
 			remove: removed,
 			leftOut: listing.leftOut,
 			ignoredByGitignore: listing.ignored,
@@ -279,24 +284,32 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 		if (flags['dry-run']) {
 			return {
 				data: { dryRun: true, host: link.host, project: link.project, ...plan },
-				text: `${planText(link, files, removed, listing, Infinity)}\nNothing was sent (--dry-run).`,
+				text: [
+					planText(link, files, removed, listing, Infinity),
+					...(isFirst ? [] : newFilesLines(newFiles)),
+					...maybeSecretLines(maybeSecret),
+					'Nothing was sent (--dry-run).',
+				].join('\n'),
 			}
 		}
 
 		const api = linkedApi(context, link)
 		await api.requireSignIn()
-		if (isFirst && !flags.yes) {
-			const text = planText(link, files, removed, listing, 40)
-			if (!canAsk) {
-				throw new SiteError({
-					code: 'confirmation_needed',
-					exit: EXIT.confirm,
-					message: `This is the first push of this folder to the site. Check what would be sent; nothing was sent yet.\n\n${text}`,
-					next: 'When it is right, run: nua push --yes',
-					details: { plan },
-				})
-			}
-			console.log(printable(text))
+		const text = [...(isFirst ? [planText(link, files, removed, listing, 40)] : newFilesLines(newFiles)), ...maybeSecretLines(maybeSecret)].join('\n')
+		const isQuestion = (isFirst || maybeSecret.length > 0) && !flags.yes
+		if (isQuestion && !canAsk) {
+			const why = isFirst ? 'This is the first push of this folder to the site.' : 'Some new files may hold secrets.'
+			throw new SiteError({
+				code: 'confirmation_needed',
+				exit: EXIT.confirm,
+				message: `${why} Check what would be sent; nothing was sent yet.\n\n${text}`,
+				next: 'When it is right, run: nua push --yes',
+				details: { plan },
+			})
+		}
+		// Before anything goes, and also with --json: afterwards it is too late to notice a file that should have stayed here.
+		if (text !== '') console.error(printable(text))
+		if (isQuestion) {
 			const answer = prompt('Send them to the draft? [y/N]')
 			if (!/^y(es)?$/i.test(answer?.trim() ?? '')) throw new SiteError({ code: 'cancelled', exit: EXIT.confirm, message: 'Nothing was sent.' })
 		}
@@ -317,7 +330,7 @@ const RUN: Record<SiteCommand, (context: Context) => Promise<Outcome>> = {
 		// The push has landed; an address that cannot be had right now does not make it a failure.
 		const previewUrl = await api.preview(link.project, '/').then(preview => preview.previewUrl, () => null)
 		return {
-			data: { host: link.host, project: link.project, ...result, leftOut: listing.leftOut, previewUrl, published: false },
+			data: { host: link.host, project: link.project, ...result, newFiles, maybeSecret, leftOut: listing.leftOut, previewUrl, published: false },
 			text: resultText(result, listing, previewUrl),
 		}
 	},
@@ -422,6 +435,15 @@ function planText(
 	return lines.join('\n')
 }
 
+function newFilesLines(paths: readonly string[]): string[] {
+	return paths.length === 0 ? [] : [`New since the last push from this folder, ${countText(paths.length, 'file')}:`, ...paths.map(path => `  ${path}`)]
+}
+
+function maybeSecretLines(paths: readonly string[]): string[] {
+	if (paths.length === 0) return []
+	return ['Look at these, their names sound like secrets. What is one belongs into .gitignore:', ...paths.map(path => `  ${path}`)]
+}
+
 function leftOutLines(leftOut: FolderListing['leftOut']): string[] {
 	const named = (reason: FolderListing['leftOut'][number]['reason']) => leftOut.filter(item => item.reason === reason).map(item => item.path)
 	const line = (
@@ -437,7 +459,7 @@ function leftOutLines(leftOut: FolderListing['leftOut']): string[] {
 }
 
 function resultText(result: PushResult, { leftOut }: FolderListing, previewUrl: string | null): string {
-	const { changed, removed, unchanged, refused, keptFromSite, neverPublished, editorUrl } = result
+	const { changed, removed, unchanged, refused, keptFromSite, overwritten, neverPublished, editorUrl } = result
 	const lines = [
 		changed + removed === 0
 			? 'The draft already has all of it.'
@@ -449,7 +471,8 @@ function resultText(result: PushResult, { leftOut }: FolderListing, previewUrl: 
 			'  Dependencies and automation are set up in Nua Site, not pushed. If the site needs another package, add it there.',
 		)
 	}
-	if (keptFromSite.length > 0) lines.push(`Changed in Nua Site and not here, so left as they are there: ${keptFromSite.join(', ')}`)
+	if (overwritten.length > 0) lines.push(`Your version replaced another one in Nua Site: ${overwritten.join(', ')}`)
+	if (keptFromSite.length > 0) lines.push(`Changed or deleted in Nua Site and not here, so left as they are there: ${keptFromSite.join(', ')}`)
 	if (neverPublished.length > 0) {
 		lines.push(`In the draft, but the .gitignore of the site keeps them from being published: ${neverPublished.join(', ')}`)
 	}

@@ -291,17 +291,24 @@ nua push                      # send what changed
 nua push --dry-run            # only list what would be sent
 nua push --yes                # do not ask before the first push
 nua push -m "New price list"  # what changed, for the history of the site
-nua push --overwrite          # your files win over changes made in Nua Site
+nua push --overwrite          # your files win where both sides changed them
 ```
 
 All files go, images and fonts included, as one change in the draft. The first push of
-a folder lists them and asks.
+a folder lists them and asks. Every later one names the files that are new before it
+sends them, and asks when the name of one sounds like a secret (`credentials.json`,
+`secrets.yml`).
 
 **What is never sent**, whatever `.gitignore` says: `.env` files and other usual places
-for secrets (`.dev.vars`, `.npmrc`, private keys such as `*.pem` and `*.key`), `.git`,
-`node_modules`, build output (`dist`, `.astro` and the like) and symbolic links. The
-rest follows `.gitignore`, as in git. A password written into an ordinary file is not
-recognized, so look at the list.
+for secrets (`.dev.vars`, `.npmrc`, `.yarnrc`, `.htpasswd`, private keys such as `*.pem`,
+`*.key` and `id_rsa*`), `.git`, `node_modules`, build output (`dist`, `.astro` and the
+like) and symbolic links. A password written into an ordinary file is not recognized, so
+look at the list.
+
+The rest follows `.gitignore`. In a git repository git itself says what is ignored, so a
+file you have committed goes even when a rule names it. When the repository ignores the
+whole folder of the site, nothing is sent; run `git init` in that folder, and only its
+own `.gitignore` counts.
 
 **What Nua Site does not take:** a changed `package.json`, a lockfile, and files that set
 up automation, such as `.github`. The command names them and sends the rest. If the
@@ -317,7 +324,12 @@ with the file and the reason, and nothing is written.
 | in both             | stops with the names of the files, and writes nothing |
 
 After the last one, put what should stay into your folder and run
-`nua push --overwrite`. It replaces every file that differs with yours.
+`nua push --overwrite`. It replaces the files changed on both sides with yours and names
+them. Files changed only in Nua Site stay as they are there.
+
+The push stops in the same way when the site has the files of your last push again as they
+were before it. Either the draft was thrown away (`--overwrite` sends them again), or
+somebody deleted or restored them on purpose (do the same in your folder).
 
 A file you delete in the folder is deleted from the draft with the next push. Files that
 were never pushed from the folder stay. The first push after `nua create` replaces the
@@ -350,7 +362,7 @@ prints the address for the browser to standard error, so an agent can pass it on
 | 2         | the command is written wrong                                            |
 | 3         | sign in, or the token is not accepted                                   |
 | 4         | files changed on both sides; somebody has to decide                     |
-| 5         | the first push waits for `--yes`                                        |
+| 5         | the first push, or a new file that sounds like a secret, needs `--yes`  |
 | 6         | Nua Site cannot be reached or is busy; try later                        |
 
 Without a person at the computer, create a token in Nua Site (**AI agents (MCP)** in the

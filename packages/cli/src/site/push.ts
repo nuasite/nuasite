@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT, SiteError } from './errors.ts'
 import { inParallel, type LocalFile, readHashed } from './files.ts'
@@ -6,9 +6,10 @@ import { type HttpAnswer, retryDelay, send } from './http.ts'
 import { type JsonObject, numberAt, objectAt, objectsAt, stringAt, stringsAt } from './json.ts'
 import { NO_STATE, type PushState, type PushStateStore, type SiteLink } from './link.ts'
 import type { NuaApi } from './nua-api.ts'
+import { isErrorCode } from './private-store.ts'
 
 export interface PushOptions {
-	/** The folder wins over what somebody changed in Nua Site. */
+	/** The folder wins where both it and Nua Site have changed. What changed only in Nua Site stays there all the same. */
 	overwrite: boolean
 	message: string | undefined
 	onProgress(progress: { files: number; ofFiles: number; bytes: number; ofBytes: number }): void
@@ -25,6 +26,8 @@ export interface PushResult {
 	refused: { path: string; reason: string }[]
 	/** Changed or deleted in Nua Site and not in the folder since the last push, so they stay as they are there. */
 	keptFromSite: string[]
+	/** Another version in Nua Site had to give way to the folder, because of `overwrite`. */
+	overwritten: string[]
 	/** In the draft, but the site's own .gitignore keeps them from being published. */
 	neverPublished: string[]
 	editorUrl: string | null
@@ -66,7 +69,8 @@ const REASONS: Record<string, string> = {
 /** Whether what the site lacks compared with last time should go from it. */
 export function removedPaths(root: string, files: readonly LocalFile[], state: PushState): string[] {
 	const present = new Set(files.map(file => file.path))
-	const gone = Object.keys(state.files).filter(path => !present.has(path) && !existsOnDisk(root, path))
+	const isOnDisk = diskLookup(root)
+	const gone = Object.keys(state.files).filter(path => !present.has(path) && !isOnDisk(path))
 	if (!state.isStarter) return gone
 	// The folder replaces the pages of the starter, once it has pages of its own. The starter's settings stay.
 	if (!files.some(file => file.path.startsWith('src/pages/'))) return []
@@ -78,9 +82,31 @@ function isAstroConfig(path: string): boolean {
 	return /^astro\.config\.\w+$/.test(path)
 }
 
-/** A file that is there but left out (now in .gitignore, say) was not deleted, so it stays in the site. */
-function existsOnDisk(root: string, path: string): boolean {
-	return lstatSync(join(root, ...path.split('/')), { throwIfNoEntry: false }) !== undefined
+/**
+ * A file that is there but left out (now in .gitignore, say) was not deleted, so it stays in the site. Names are compared with
+ * what the folders list: asked for `About.astro`, a Mac would answer with `about.astro`.
+ */
+function diskLookup(root: string): (path: string) => boolean {
+	const folders = new Map<string, Set<string> | null>()
+	/** Null for a folder that is there and cannot be read. */
+	const namesIn = (folder: string) => {
+		const known = folders.get(folder)
+		if (known !== undefined) return known
+		let names: Set<string> | null
+		try {
+			names = new Set(readdirSync(join(root, folder)))
+		} catch (error) {
+			names = isErrorCode(error, 'ENOENT') || isErrorCode(error, 'ENOTDIR') ? new Set() : null
+		}
+		folders.set(folder, names)
+		return names
+	}
+	return path =>
+		path.split('/').every((name, index, names) => {
+			const listed = namesIn(names.slice(0, index).join('/'))
+			// Nobody knows, so nothing is deleted.
+			return listed === null || listed.has(name)
+		})
 }
 
 /**
@@ -104,6 +130,7 @@ class Push {
 	private readonly byHash: Map<string, LocalFile>
 	private readonly refused: PushResult['refused'] = []
 	private readonly kept: string[] = []
+	private readonly overwritten = new Set<string>()
 	private sessionId = ''
 	private url = ''
 	private newLinks = 0
@@ -145,6 +172,7 @@ class Push {
 				...(isRepeated && counts.changed + counts.removed === 0 ? planned : counts),
 				refused: this.refused,
 				keptFromSite: this.kept.toSorted(),
+				overwritten: [...this.overwritten].toSorted(),
 				neverPublished: stringsAt(finished, 'ignored'),
 				editorUrl: stringAt(finished, 'editorUrl'),
 			}
@@ -228,6 +256,7 @@ class Push {
 	private settleConflict(error: JsonObject): void {
 		const isSameDraft = this.sessionId === this.state.sessionId
 		const undecided: string[] = []
+		const returned: string[] = []
 		let settled = 0
 		for (const conflict of objectsAt(error, 'files')) {
 			const path = stringAt(conflict, 'path')
@@ -236,28 +265,39 @@ class Push {
 			if (path === null || entry === undefined || entry.base === current) continue
 			const known = this.state.files[path]
 			const isUntouchedHere = entry.file !== null && known !== undefined && entry.file.hash === known
-			// What an earlier push replaced is back in a new draft: the old draft was thrown away and nobody's work is lost.
-			const wasThrownAway = !isSameDraft && path in this.state.replaced && this.state.replaced[path] === current
-			if (this.options.overwrite || wasThrownAway) {
-				entry.base = current
-				settled++
-			} else if (isUntouchedHere) {
+			// In a new draft, what the last push replaced is back. The old draft may have been thrown away, or somebody deleted the
+			// new file or restored the old one on purpose. From here that looks the same, so a person decides.
+			const isBackAsBefore = isUntouchedHere && !isSameDraft && path in this.state.replaced && this.state.replaced[path] === current
+			if (isUntouchedHere && !isBackAsBefore) {
 				this.entries.delete(path)
 				this.kept.push(path)
 				settled++
-			} else undecided.push(path)
+			} else if (this.options.overwrite) {
+				entry.base = current
+				this.overwritten.add(path)
+				settled++
+			} else (isBackAsBefore ? returned : undecided).push(path)
 		}
-		if (undecided.length === 0 && settled > 0) return
-		const total = settled > 0 ? undecided.length : Math.max(numberAt(error, 'total'), undecided.length)
+		const files = [...undecided, ...returned]
+		if (files.length === 0 && settled > 0) return
+		const total = Math.max(numberAt(error, 'total') - settled, files.length)
+		const parts = [
+			...(undecided.length === 0 ? [] : [`The site has other versions of these files than this folder expects:\n${namedLines(undecided)}`]),
+			...(returned.length === 0 ? [] : [
+				`The last push changed these files, and the site has them again as they were before it (or without them):\n${namedLines(returned)}`,
+			]),
+			...(total > files.length ? [`And ${total - files.length} more.`] : []),
+			...(this.kept.length === 0 ? [] : [`Changed only in Nua Site, so they would stay as they are there:\n${namedLines(this.kept)}`]),
+		]
 		throw new SiteError({
 			code: 'conflict',
 			exit: EXIT.conflict,
-			message: undecided.length === 0
+			message: files.length === 0
 				? stringAt(error, 'message') ?? 'The site holds other versions of some files.'
-				: `The site has other versions of these files than this folder expects, so nothing was sent:\n${namedLines(undecided, total)}`,
-			next:
-				'Look at them in Nua Site and put what should stay into this folder. To replace the versions in the site with yours, run: nua push --overwrite',
-			details: { files: undecided, total },
+				: `Nothing was sent.\n${parts.join('\n')}`,
+			next: 'Look at them in Nua Site. What should stay as it is there, change or delete in this folder in the same way.'
+				+ ' To put your versions of the files in conflict there instead (also when the draft was thrown away), run: nua push --overwrite',
+			details: { files, returned, total, keptFromSite: this.kept },
 		})
 	}
 
@@ -366,7 +406,7 @@ function countsOf(answer: JsonObject): Counts {
 
 const NAMED_AT_MOST = 20
 
-function namedLines(lines: readonly string[], total: number): string {
+function namedLines(lines: readonly string[], total = lines.length): string {
 	const shown = lines.slice(0, NAMED_AT_MOST).map(line => `  ${line}`)
 	return [...shown, ...(total > shown.length ? [`  and ${total - shown.length} more`] : [])].join('\n')
 }

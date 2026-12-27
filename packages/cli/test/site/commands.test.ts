@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FakeNuaSite, hashOf } from './fake-nua-site'
 import { agent, CLI, folder, login, nua, run, TOKEN, useFakeNuaSite, workspace, write } from './harness'
@@ -122,6 +123,23 @@ describe('a new site from a folder', () => {
 			return true
 		}
 		expect((await agent('create', 'Bakery')).answer.created).toBe(true)
+	})
+
+	test('when a repeated create finds a site that was there, the first push deletes nothing in it', async () => {
+		write({ 'src/pages/index.astro': 'mine' })
+		nua.fill({ 'src/pages/theirs.astro': 'theirs' })
+		nua.isAlreadyThere = true
+		let failed = false
+		nua.intercept = ({ body }, response) => {
+			if (failed || !body.includes('create_project')) return false
+			failed = true
+			response.writeHead(503).end()
+			return true
+		}
+		expect((await agent('create', 'Bakery')).answer.created).toBe(false)
+		expect((await agent('push', '--dry-run')).answer.remove).toEqual([])
+		expect((await agent('push', '--yes')).exit).toBe(0)
+		expect(nua.paths).toEqual(['src/pages/index.astro', 'src/pages/theirs.astro'])
 	})
 
 	test('a folder that belongs to a site does not start another one', async () => {
@@ -256,14 +274,111 @@ describe('push', () => {
 		expect(nua.text('a.txt')).toBe('edited in Nua Site')
 	})
 
-	test('sends everything again when the draft was thrown away', async () => {
+	test('--overwrite decides only what changed on both sides, and says what it replaced', async () => {
+		write({ 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c' })
+		await linked({})
+		await agent('push', '--yes')
+		nua.site.set('a.txt', Buffer.from('theirs'))
+		nua.site.set('b.txt', Buffer.from('theirs'))
+		nua.site.delete('c.txt')
+		write({ 'a.txt': 'mine' })
+		const { exit, answer } = await agent('push')
+		expect(exit).toBe(4)
+		expect(answer.error).toMatchObject({ files: ['a.txt'], keptFromSite: ['b.txt', 'c.txt'] })
+		expect(answer.error.message).toContain('b.txt')
+
+		expect((await agent('push', '--overwrite')).answer).toMatchObject({ overwritten: ['a.txt'], keptFromSite: ['b.txt', 'c.txt'] })
+		expect(nua.text('a.txt')).toBe('mine')
+		expect(nua.text('b.txt')).toBe('theirs')
+		expect(nua.text('c.txt')).toBeUndefined()
+	})
+
+	test('a new page deleted in Nua Site after a publish does not come back by itself', async () => {
+		write({ 'a.txt': 'a', 'new.txt': 'new' })
+		await linked({ 'a.txt': 'a' })
+		await agent('push', '--yes')
+		nua.sessionId = 'session-2'
+		nua.site.delete('new.txt')
+		write({ 'a.txt': 'a 2' })
+		const { exit, answer } = await agent('push')
+		expect(exit).toBe(4)
+		expect(answer.error).toMatchObject({ files: ['new.txt'], returned: ['new.txt'] })
+		expect(nua.text('new.txt')).toBeUndefined()
+		expect(nua.text('a.txt')).toBe('a')
+
+		// Deleted here as well, there is nothing to decide.
+		rmSync(join(folder, 'new.txt'))
+		expect((await agent('push')).answer).toMatchObject({ ok: true, changed: 1 })
+		expect(nua.paths).toEqual(['a.txt'])
+	})
+
+	test('when the draft was thrown away it asks, and --overwrite sends everything again', async () => {
 		write({ 'a.txt': 'new', 'b.txt': 'b' })
 		await linked({ 'a.txt': 'published' })
 		await agent('push', '--yes', '--overwrite')
 		nua.fill({ 'a.txt': 'published' })
 		nua.sessionId = 'session-2'
-		expect((await agent('push')).answer).toMatchObject({ changed: 2, keptFromSite: [] })
+		const { exit, answer } = await agent('push')
+		expect(exit).toBe(4)
+		expect(answer.error.returned).toEqual(['a.txt', 'b.txt'])
+		expect((await agent('push', '--overwrite')).answer).toMatchObject({ changed: 2, keptFromSite: [], overwritten: ['a.txt', 'b.txt'] })
 		expect(nua.text('a.txt')).toBe('new')
+	})
+
+	test('a later push names the new files before it sends them', async () => {
+		write({ 'a.txt': 'a' })
+		await linked({})
+		await agent('push', '--yes')
+		write({ 'a.txt': 'a 2', 'later.txt': 'x' })
+		// The site takes nothing this time, so whatever is said was said before.
+		nua.intercept = ({ path }, response) => {
+			if (!path.startsWith('/site-push')) return false
+			response.writeHead(422).end(JSON.stringify({ error: { type: 'something_new', message: 'No.' } }))
+			return true
+		}
+		const refused = await run(['push', '--json'], { NUA_TOKEN: TOKEN })
+		expect(refused.exit).toBe(1)
+		expect(refused.err).toContain('  later.txt\n')
+		expect(refused.err).not.toContain('a.txt')
+		nua.intercept = null
+		expect((await agent('push')).answer.newFiles).toEqual(['later.txt'])
+	})
+
+	test('a new file that sounds like a secret waits for --yes in a later push too', async () => {
+		write({ 'a.txt': 'a' })
+		await linked({})
+		await agent('push', '--yes')
+		write({ 'src/credentials.json': '{}' })
+		const { exit, answer } = await agent('push')
+		expect(exit).toBe(5)
+		expect(answer.error.plan.maybeSecret).toEqual(['src/credentials.json'])
+		expect(nua.paths).toEqual(['a.txt'])
+		expect((await agent('push', '--yes')).exit).toBe(0)
+		// Once agreed, it is not asked about again.
+		write({ 'src/credentials.json': '{"a":1}' })
+		expect((await agent('push')).exit).toBe(0)
+	})
+
+	test('a folder replaced by a file of the same name', async () => {
+		write({ 'src/thing/x.txt': 'x' })
+		await linked({})
+		await agent('push', '--yes')
+		rmSync(join(folder, 'src/thing'), { recursive: true })
+		write({ 'src/thing': 'a file now' })
+		expect((await agent('push', '--dry-run')).answer.remove).toEqual(['src/thing/x.txt'])
+	})
+
+	test('a name that changed only its letter case is deleted under the old one', async () => {
+		write({ 'About.txt': 'x' })
+		await linked({})
+		await agent('push', '--yes')
+		renameSync(join(folder, 'About.txt'), join(folder, 'about.txt'))
+		expect((await agent('push', '--dry-run')).answer).toMatchObject({ remove: ['About.txt'], newFiles: ['about.txt'] })
+	})
+
+	test('a nua.json left in the home folder does not make it a site', async () => {
+		writeFileSync(join(workspace, 'nua.json'), JSON.stringify({ host: nua.origin, project: 'bakery' }))
+		expect((await agent('push', '--yes')).answer.error.code).toBe('not_linked')
 	})
 
 	test('says plainly which file the site refuses and sends nothing', async () => {
@@ -310,6 +425,68 @@ describe('push', () => {
 			stdout: 'pipe',
 		})
 		expect(JSON.parse(await new Response(child.stdout).text()).files).toEqual([{ path: 'src/pages/index.astro', size: 1 }])
+	})
+})
+
+describe('in a git repository', () => {
+	const git = (cwd: string, ...args: string[]) => {
+		const { status, stderr } = spawnSync('git', args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: workspace } })
+		if (status !== 0) throw new Error(stderr)
+	}
+	const listed = async () => {
+		const { exit, answer } = await agent('push', '--dry-run')
+		return exit === 0 ? answer.files.map((file: { path: string }) => file.path) : answer.error.code
+	}
+
+	test('git says what is ignored: its settings, info/exclude, tracked files and names with accents', async () => {
+		await linked({})
+		git(folder, 'init')
+		write({
+			'.gitignore': '*.log\nléto-heslo.txt\nsmlouvy-žluté/\n',
+			'.git/info/exclude': 'excluded.txt\n',
+			'excluded.txt': '',
+			'tracked.log': '',
+			'other.log': '',
+			// A Mac may have two characters on the disk for each accented letter. On Linux git takes such a name for another one.
+			['léto-heslo.txt'.normalize(process.platform === 'darwin' ? 'NFD' : 'NFC')]: '',
+			['smlouvy-žluté/a.txt'.normalize(process.platform === 'darwin' ? 'NFD' : 'NFC')]: '',
+			'src/index.txt': '',
+			'prod.env': '',
+		})
+		git(folder, 'add', '--force', 'tracked.log', 'prod.env')
+		expect(await listed()).toEqual(['.gitignore', 'src/index.txt', 'tracked.log'])
+	})
+
+	test('a repository inside follows its own rules', async () => {
+		await linked({})
+		git(folder, 'init')
+		write({ '.gitignore': '*.log\n', 'inner/.gitignore': '*.tmp\n', 'inner/a.tmp': '', 'inner/b.txt': '', 'c.txt': '' })
+		git(join(folder, 'inner'), 'init')
+		expect(await listed()).toEqual(['.gitignore', 'c.txt', 'inner/.gitignore', 'inner/b.txt'])
+	})
+
+	test('a site in a folder the repository ignores sends nothing and says so', async () => {
+		await linked({})
+		git(workspace, 'init')
+		writeFileSync(join(workspace, '.gitignore'), 'site/\n')
+		write({ 'a.txt': '' })
+		expect(await listed()).toBe('empty_folder')
+	})
+
+	test('a repository git refuses to read stops the push', async () => {
+		await linked({})
+		git(folder, 'init')
+		write({ '.git/config': '[core\n', 'a.txt': '' })
+		expect(await listed()).toBe('git_failed')
+	})
+
+	test('a program named in the settings of the repository does not run', async () => {
+		await linked({})
+		git(folder, 'init')
+		git(folder, 'config', 'core.fsmonitor', `touch ${join(workspace, 'ran')};:`)
+		write({ 'a.txt': '' })
+		expect(await listed()).toEqual(['a.txt'])
+		expect(existsSync(join(workspace, 'ran'))).toBe(false)
 	})
 })
 

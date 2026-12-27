@@ -1,11 +1,10 @@
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { createReadStream, type Dirent, readdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { EXIT, SiteError } from './errors.ts'
-import { type IgnoreLayer, isIgnored, parseIgnoreFile } from './gitignore.ts'
+import { type IgnoreRules, ignoreRules } from './ignore-rules.ts'
 import { LINK_FILE } from './link.ts'
+import { isErrorCode } from './private-store.ts'
 
 export interface LocalFile {
 	/** Relative to the site, with `/` on every system. */
@@ -37,16 +36,25 @@ export interface FolderReader {
 }
 
 const DISK: FolderReader = {
-	entries: directory =>
-		readdirSync(directory, { withFileTypes: true }).map(entry => ({
+	entries: directory => {
+		let entries: Dirent[]
+		try {
+			entries = readdirSync(directory, { withFileTypes: true })
+		} catch {
+			throw unreadable(directory)
+		}
+		return entries.map(entry => ({
 			name: entry.name,
 			kind: entry.isSymbolicLink() ? 'link' : entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other',
-		})),
+		}))
+	},
 	text: file => {
 		try {
 			return readFileSync(file, 'utf8')
-		} catch {
-			return null
+		} catch (error) {
+			if (isErrorCode(error, 'ENOENT') || isErrorCode(error, 'ENOTDIR')) return null
+			// Rules that are there and cannot be read are not the same as no rules.
+			throw unreadable(file)
 		}
 	},
 }
@@ -54,42 +62,48 @@ const DISK: FolderReader = {
 /** Folders with what is installed or built, and git's own. Nua Site takes nothing from most of them either. */
 const NEVER_SENT_FOLDERS = new Set(['.git', 'node_modules', 'dist', '.astro', '.wrangler', '.output', '.vercel', '.netlify', '.cache', '.turbo'])
 const SYSTEM_FILES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
-const SECRET_NAMES = new Set(['.npmrc', '.netrc', '.pgpass', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'])
-const SECRET_PREFIXES = ['.env', '.dev.vars']
-const SECRET_ENDINGS = ['.pem', '.key', '.p12', '.pfx']
+const SECRET_NAMES = new Set(['.npmrc', '.netrc', '.pgpass', '.pypirc', '.git-credentials', '.htpasswd'])
+const SECRET_PREFIXES = ['.env', '.dev.vars', '.yarnrc', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']
+const SECRET_ENDINGS = ['.env', '.pem', '.key', '.p12', '.pfx', '.ppk', '.jks', '.keystore']
+/** Data under a name like this may be honest content of a site, so a person is asked instead. */
+const SECRET_SOUNDING = /(^auth(?!or)|credential|secret|password|service[-_.]?account).*\.(json|ya?ml|toml|ini|conf|cfg|xml|csv|txt)$/i
 
 /** Far more than a push may have: a folder this large is not one site. */
 const MAX_FILES = 20_000
 
 function isSecret(name: string): boolean {
-	return SECRET_NAMES.has(name) || SECRET_PREFIXES.some(prefix => name.startsWith(prefix)) || SECRET_ENDINGS.some(ending => name.endsWith(ending))
+	return SECRET_NAMES.has(name) || name.includes('.tfstate') || SECRET_PREFIXES.some(prefix => name.startsWith(prefix))
+		|| SECRET_ENDINGS.some(ending => name.endsWith(ending))
+}
+
+export function soundsSecret(path: string): boolean {
+	return SECRET_SOUNDING.test(basename(path))
 }
 
 /**
  * The files of the folder that belong to the site. Secrets, git's folder, dependencies and build output stay out whatever
  * .gitignore says, symbolic links too (they may lead out of the folder); then .gitignore decides, as in git.
  */
-export function listFolder(root: string, disk: FolderReader = DISK, outerLayers: IgnoreLayer[] = layersAbove(root, disk)): FolderListing {
+export function listFolder(root: string, disk: FolderReader = DISK, outer: IgnoreRules = ignoreRules(root, disk)): FolderListing {
 	const listing: FolderListing = { paths: [], leftOut: [], ignored: 0 }
 
-	const visit = (directory: string, above: readonly IgnoreLayer[]) => {
-		const absolute = directory === '' ? root : join(root, ...directory.split('/'))
-		const own = disk.text(join(absolute, '.gitignore'))
-		const layers = own === null ? above : [...above, layerOf(own, directory === '' ? '' : `${directory}/`)]
-		for (const { name, kind } of disk.entries(absolute).toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
+	const visit = (directory: string, above: IgnoreRules) => {
+		const entries = disk.entries(join(root, directory)).toSorted((a, b) => (a.name < b.name ? -1 : 1))
+		const rules = above.inside(directory, entries.map(({ name }) => name))
+		for (const { name, kind } of entries) {
 			const path = directory === '' ? name : `${directory}/${name}`
 			const lowerName = name.toLowerCase()
 			if (path === LINK_FILE || SYSTEM_FILES.has(lowerName)) continue
 			if (isSecret(lowerName)) listing.leftOut.push({ path, reason: 'secret' })
 			else if (NEVER_SENT_FOLDERS.has(lowerName)) listing.leftOut.push({ path, reason: 'dependencies-or-build' })
-			else if (isIgnored(layers, path, kind === 'directory')) listing.ignored++
+			else if (rules.leavesOut(path, kind === 'directory')) listing.ignored++
 			else if (kind === 'link') listing.leftOut.push({ path, reason: 'symbolic-link' })
 			else if (kind === 'other') listing.leftOut.push({ path, reason: 'not-a-file' })
-			else if (kind === 'directory') visit(path, layers)
+			else if (kind === 'directory') visit(path, rules)
 			else if (listing.paths.push(path) > MAX_FILES) throw tooManyFiles()
 		}
 	}
-	visit('', outerLayers)
+	visit('', outer)
 	return listing
 }
 
@@ -100,39 +114,6 @@ function tooManyFiles(): SiteError {
 		message: `This folder has more than ${MAX_FILES} files.`,
 		next: 'Check that it is the folder of the site, and put what does not belong to it into .gitignore.',
 	})
-}
-
-function layerOf(text: string, prefix: string): IgnoreLayer {
-	return { rules: parseIgnoreFile(text), pathFor: path => (path.startsWith(prefix) ? path.slice(prefix.length) : null) }
-}
-
-/** The ignore files that apply from outside the site: the user's own, the repository's, and those of the folders above. */
-function layersAbove(root: string, disk: FolderReader): IgnoreLayer[] {
-	const everywhere = disk.text(userIgnoreFile(root))
-	const layers: IgnoreLayer[] = everywhere === null ? [] : [layerOf(everywhere, '')]
-	const top = repositoryOf(root)
-	if (top === null) return layers
-	const inside = relative(top, root).split(sep).filter(name => name !== '')
-	/** Rules of a folder above the site see its paths with the folders between them in front. */
-	const add = (text: string | null, between: string[]) => {
-		if (text !== null) layers.push({ rules: parseIgnoreFile(text), pathFor: path => [...between, path].join('/') })
-	}
-	add(disk.text(join(top, '.git', 'info', 'exclude')), inside)
-	for (let depth = 0; depth < inside.length; depth++) add(disk.text(join(top, ...inside.slice(0, depth), '.gitignore')), inside.slice(depth))
-	return layers
-}
-
-function repositoryOf(root: string): string | null {
-	for (let directory = root;; directory = dirname(directory)) {
-		if (existsSync(join(directory, '.git'))) return directory
-		if (directory === dirname(directory)) return null
-	}
-}
-
-function userIgnoreFile(root: string): string {
-	const configured = spawnSync('git', ['config', '--path', 'core.excludesFile'], { cwd: root, encoding: 'utf8' })
-	const file = configured.status === 0 ? configured.stdout.trim() : ''
-	return file === '' ? join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'ignore') : file
 }
 
 const HASHED_AT_ONCE = 8
