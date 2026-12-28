@@ -59,7 +59,22 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 	const barRef = useRef<HTMLDivElement>(null)
 	/** Where the focus was before the toolbar took it. */
 	const leftRef = useRef<HTMLElement | null>(null)
+	const rootRef = useRef<HTMLDivElement>(null)
+	const isFocusDue = useRef(false)
 	void sectionsVersion.value
+
+	/** A closed panel or a removed section takes the focus with it: put it on the bar, once that is drawn again. */
+	const focusBar = () => {
+		isFocusDue.current = true
+		redraw(count => count + 1)
+	}
+	useEffect(() => {
+		// With no section left, on the button that adds one.
+		const target = isFocusDue.current ? (barRef.current ?? rootRef.current)?.querySelector<HTMLElement>('button') : null
+		if (!target) return
+		isFocusDue.current = false
+		target.focus()
+	})
 
 	useEffect(() => {
 		if (!visible) {
@@ -73,9 +88,10 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 		style.textContent = HIDDEN_STYLE
 		document.head.append(style)
 
-		const select = ({ target }: Event) => {
+		const select = ({ target, type }: Event) => {
 			// The editor's own controls sit in a shadow root: over them the section stays the same.
 			if (!(target instanceof Element) || target.shadowRoot) return
+			if (type !== 'mouseover') isFocusDue.current = false
 			setSelected(target.closest<HTMLElement>('[data-nua-section]'))
 		}
 		const onMove = () => redraw(count => count + 1)
@@ -129,6 +145,7 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 			confirmLabel: TEXTS.remove,
 			variant: 'danger',
 		})
+		focusBar()
 		// It can have moved, or gone, while the dialog was open.
 		const now = confirmed ? read(removed.element) : null
 		if (!now) return
@@ -157,7 +174,7 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 	const emptyLists = [...document.querySelectorAll<HTMLElement>('[data-nua-sections]')].filter(list => !list.querySelector('[data-nua-section]'))
 
 	return (
-		<div class="cms-on-dark">
+		<div ref={rootRef} class="cms-on-dark">
 			{section && !place && (
 				<Frame
 					section={section}
@@ -182,7 +199,7 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 					onSave={changes => changeSection(settings, changes)}
 					onClose={() => {
 						setSettingsOf(null)
-						barRef.current?.querySelector<HTMLElement>('button')?.focus()
+						focusBar()
 					}}
 				/>
 			)}
@@ -192,8 +209,12 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 					onPick={(label, value) => {
 						setSelected(addSection(place.list, Math.min(place.index, place.list.children.length), label, value))
 						setPlace(null)
+						focusBar()
 					}}
-					onClose={() => setPlace(null)}
+					onClose={() => {
+						setPlace(null)
+						focusBar()
+					}}
 				/>
 			)}
 			{!settings && !place && <LastOperation />}

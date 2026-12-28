@@ -1073,6 +1073,7 @@ export async function runListItemAction(apiBase: string, item: HTMLElement, acti
 	// entry finds no hash either and is refused (`saveFieldEdits`).
 	fieldBaseHashes.delete(key)
 	restructuredEntries.add(key)
+	if (result.sourceHash) entryWritten?.(key, baseHash, result.sourceHash)
 	return { success: true }
 }
 
@@ -1087,7 +1088,7 @@ export function holdSavesFor(update: Promise<void>): void {
 	sectionUpdate = held
 }
 
-/** The hash an operation on the entry's sections is written under, once nothing else is writing or reading it. */
+/** The hash a text save of the entry would send, once nothing else is writing or reading it; none when the entry may not be written. */
 export async function readyEntryHash(key: string): Promise<string | undefined> {
 	if (runningSave) await runningSave
 	// oxlint-disable-next-line no-unmodified-loop-condition -- another update sets it while this one is awaited
@@ -1100,6 +1101,31 @@ export async function readyEntryHash(key: string): Promise<string | undefined> {
 export function setEntryHash(key: string, hash: string | undefined): void {
 	if (hash) fieldBaseHashes.set(key, hash)
 	else fieldBaseHashes.delete(key)
+}
+
+type EntryWritten = (key: string, before: string, after: string) => void
+let entryWritten: EntryWritten | null = null
+
+/** Hear of each write a text save or a list item control made to an entry, with the file's hash before and after it. */
+export function watchEntryWrites(listener: EntryWritten): () => void {
+	entryWritten = listener
+	return () => {
+		if (entryWritten === listener) entryWritten = null
+	}
+}
+
+/** Save the edits of marked fields under the hashes the page has. */
+async function saveMarkedFields(apiBase: string, edits: FieldEdit[]): Promise<Awaited<ReturnType<typeof saveFieldEdits>>> {
+	await fieldBaseHashesLoading
+	const before = new Map(fieldBaseHashes)
+	try {
+		return await saveFieldEdits(apiBase, edits, fieldBaseHashes)
+	} finally {
+		for (const [key, hash] of before) {
+			const after = fieldBaseHashes.get(key)
+			if (after !== undefined && after !== hash) entryWritten?.(key, hash, after)
+		}
+	}
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */
@@ -2006,8 +2032,7 @@ async function saveDirtyChanges(
 		// Add SEO changes to the payload
 		changes.push(...await signals.placeSeoChanges(dirtySeoChanges.map(([, change]) => change)))
 
-		if (fieldEdits.length > 0) await fieldBaseHashesLoading
-		const fieldResult = fieldEdits.length > 0 ? await saveFieldEdits(config.apiBase, fieldEdits, fieldBaseHashes) : { updated: 0 }
+		const fieldResult = fieldEdits.length > 0 ? await saveMarkedFields(config.apiBase, fieldEdits) : { updated: 0 }
 		const batchResult = changes.length > 0
 			? await saveBatchChanges(config.apiBase, {
 				changes,

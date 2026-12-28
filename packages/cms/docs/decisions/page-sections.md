@@ -52,7 +52,7 @@ The page renders `<Sections field={page.sections} components={{ hero: Hero, quot
 | Remove      | the item deleted                     |
 | Settings    | the fields that were changed         |
 
-Every write carries the hash of the file the editor saw. If the file has changed since, the write is refused, which is what makes a position safe as an address: sections need no stable id. The YAML writer keeps the nodes of unchanged items, so a diff holds only the section concerned, and comments travel with it. Only lists declared with `n.sections` are written this way; every other list is written as before.
+Every write carries the hash of the file the page shows: read before that render was asked for, and moved on only by writes made from the page. If the file has changed since, the write is refused, which is what makes a position safe as an address: sections need no stable id. The YAML writer keeps the nodes of unchanged items, so a diff holds only the section concerned, and comments travel with it. Only lists declared with `n.sections` are written this way; every other list is written as before.
 
 An operation is written to the file at once, like the operations on the items of a list, and does not wait for Save. Texts typed into a section do.
 
@@ -64,19 +64,19 @@ An operation is written to the file at once, like the operations on the items of
 
 The dev server reports the changed file too and would reload the page. Both its report and a host's (`reloadClientScript`) announce themselves with the cancelable `nua:external-change`, which the editor cancels for its own changes.
 
-The page still reloads when that is the only way to a correct page: something around the sections changed as well, the server did not render the change within six seconds, or a changed section has a script that already ran and would miss the new element. A section whose script defines a custom element sets itself up wherever it is put, so that is the form to write section scripts in. Undo survives a reload.
+The page still reloads when that is the only way to a correct page: something around the sections changed as well, the server did not render the change within six seconds, or a changed section has a script that already ran and would miss the new element. A section whose script defines a custom element sets itself up wherever it is put, so that is the form to write section scripts in. A server that cannot be reached is no reason for one: the page stays and asks again. Undo survives a reload.
 
 **Translations.** The structure is shared and texts are translated inside each section, under `translations.<locale>`, the convention entries already use. Moving or removing a section then applies to every language at once, and a section without a translation falls back to the default language. `fieldsOf` has to learn to read this one level deeper; this is not built yet.
 
-**Undo.** Each operation is kept with its opposite: a move back, the removed section put in again, the old values of the changed fields. Undo is thus an ordinary operation with its own hash check, not an old copy of the list written over newer work. The last 30 steps are kept for the browser tab, and are dropped once the list no longer holds the sections they left. Undo and Redo of the editor (buttons of a host, Cmd+Z) take back unsaved text first, then these steps. Comments inside a section that was removed do not come back with it.
+**Undo.** Each operation is kept with its opposite: a move back, the removed section put in again, the old values of the changed fields. Undo is thus an ordinary operation with its own hash check, not an old copy of the list written over newer work. The last 30 steps are kept for the browser tab, with the hash of the file they left. Once the file has another one, somebody else changed it and the steps are dropped. Undo and Redo of the editor (buttons of a host, Cmd+Z) take back unsaved text first, then these steps. Comments inside a section that was removed do not come back with it.
 
-**Hidden sections** never reach a built page. The dev server and a hosted preview render them with `hidden`, and edit mode shows them faded.
+**Hidden sections** never reach a built page. `Sections` leaves them out unless it is told that the page is for editing (`import.meta.env.DEV`, or `globalThis.__NUASITE_EDITABLE__` where the renderer is not Vite, [how a host sets it](../host-integration.md#changes-of-the-sites-files)). There they are rendered with `hidden`, and edit mode shows them faded.
 
 **Keyboard.** Alt+F10 goes from a text to the bar of its section, arrows move along it, Escape goes back. Every operation is a button, so nothing depends on dragging.
 
 **A type removed from code.** The page must not fail. The schema lets an unknown type through, visitors do not see it, and the editor shows a placeholder that can be moved, hidden or removed, but not edited or duplicated. The content stays in the file, so putting the type back restores the section. `nua check` should list such sections.
 
-**Compatibility.** Everything is additive: a site without `n.sections` behaves as before. A page is moved over by hand, one at a time. Other clients of the schema (collections admin, sidecar consumers) do not know section lists yet and must show them read-only before a release.
+**Compatibility.** Everything is additive: a site without `n.sections` behaves as before. A page is moved over by hand, one at a time. Collections admin shows a section list read-only, and `nua check` predicts no "+ Add" in one. Other clients of the sidecar must show it read-only too.
 
 ## Inside a host
 
@@ -128,7 +128,7 @@ This should ship as a skill with the package. Nothing here generates types autom
 1. Built: the declaration, the reader, the write rules and `Sections`, marked experimental.
 2. Built: the editor's bar, picker, settings and undo of several steps, with keyboard and phone, without reloads. Try it on one real page.
 3. `host-sections`, so that a host can draw the picker and the settings.
-4. Read-only section lists in the other clients, and the `nua check` rule. Then drop the experimental mark.
+4. The `nua check` rule for sections of a removed type. Then drop the experimental mark.
 5. Translations inside sections, before the first multilingual site uses this.
 6. Type declarations in files of their own (today the reader sees only `content.config.ts`), and the agent skill.
 7. Drag and drop, live preview of settings.

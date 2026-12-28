@@ -17,14 +17,23 @@ const MARKED = `[${CMS.ID_ATTRIBUTE}],[data-cms-component-id]`
 const STYLES_MS = 2000
 
 export class ReloadNeeded extends Error {}
+/** The server gave no answer: a reload would only put the browser's error page in place of the editor. */
+export class ServerUnreachable extends Error {}
 
 export function sectionsOf(list: Element): HTMLElement[] {
 	return [...list.children].filter((el): el is HTMLElement => el.hasAttribute('data-nua-section'))
 }
 
 const typeOf = (section: Element) => section.getAttribute('data-nua-section') ?? ''
-/** A section with no component is always `hidden`; its state in the file is not known from the page. */
-const isHidden = (section: Element) => section.hasAttribute('hidden')
+/** What the file says. The attribute `hidden` does not: a section with no component always has it. */
+const HIDDEN_MARK = 'data-nua-section-hidden'
+export const isHidden = (section: Element) => section.hasAttribute(HIDDEN_MARK)
+
+export function setHidden(section: Element, hidden: boolean): void {
+	if (hidden) section.setAttribute(HIDDEN_MARK, 'true')
+	else section.removeAttribute(HIDDEN_MARK)
+	section.toggleAttribute('hidden', hidden || section.hasAttribute('data-nua-section-missing'))
+}
 
 export function addressOf(list: Element): string {
 	return list.getAttribute('data-nua-list') ?? ''
@@ -113,9 +122,15 @@ export interface PageRender {
 }
 
 export async function fetchRender(): Promise<PageRender> {
+	const failed = (error: unknown): never => {
+		throw new ServerUnreachable(String(error))
+	}
 	const res = await fetchWithTimeout(window.location.href, { credentials: 'include', cache: 'no-store', headers: { Accept: 'text/html' } })
+		.catch(failed)
+	// A proxy in front of the server answers these while the server is away.
+	if (res.status >= 502 && res.status <= 504) failed(`The page answered ${res.status}`)
 	if (!res.ok || res.redirected) throw new ReloadNeeded(`The page answered ${res.status}`)
-	const doc = new DOMParser().parseFromString(await res.text(), 'text/html')
+	const doc = new DOMParser().parseFromString(await res.text().catch(failed), 'text/html')
 	return { body: doc.body, head: doc.head, title: doc.title, revision: revisionOf(doc) }
 }
 
@@ -146,7 +161,7 @@ function plain(root: Element, address?: string): string {
 /** A rendered section without its place in the list and without whether it is hidden: those change on the live one. */
 function contentOf(section: Element): string {
 	const copy = section.cloneNode(true) as Element
-	copy.removeAttribute('hidden')
+	setHidden(copy, false)
 	return plain(copy, section.getAttribute('data-nua-item') ?? '')
 }
 
@@ -271,7 +286,7 @@ export async function showRender(
 		shown.live.set(address, sections)
 		return () => {
 			arrange(target, sections)
-			sections.forEach((el, index) => el.toggleAttribute('hidden', isHidden(rendered[index]!)))
+			sections.forEach((el, index) => setHidden(el, isHidden(rendered[index]!)))
 		}
 	})
 
