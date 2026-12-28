@@ -43,6 +43,11 @@ export const THEME_PRESETS: Record<CmsThemePreset, CmsThemeConfig> = {
 	},
 }
 
+/** The side of a button in the bar over a section; a finger gets at least 40px whatever the theme says. */
+const CONTROL_SIZES = { compact: '24px', regular: '28px', large: '36px' }
+/** The stroke of its icons, on a 24px grid. */
+const ICON_WEIGHTS = { light: '1.5', regular: '2', bold: '2.5' }
+
 const PRESET_NAMES = Object.keys(THEME_PRESETS) as CmsThemePreset[]
 
 export const isThemePreset = (value: unknown): value is CmsThemePreset => PRESET_NAMES.includes(value as CmsThemePreset)
@@ -73,6 +78,8 @@ export function sanitizeThemeConfig(input: unknown): CmsThemeConfig {
 	}
 	if (raw.borderRadius === 'sharp' || raw.borderRadius === 'soft' || raw.borderRadius === 'rounded') theme.borderRadius = raw.borderRadius
 	if (raw.shadowStyle === 'none' || raw.shadowStyle === 'soft' || raw.shadowStyle === 'brutalist') theme.shadowStyle = raw.shadowStyle
+	if (raw.controlSize === 'compact' || raw.controlSize === 'regular' || raw.controlSize === 'large') theme.controlSize = raw.controlSize
+	if (raw.iconWeight === 'light' || raw.iconWeight === 'regular' || raw.iconWeight === 'bold') theme.iconWeight = raw.iconWeight
 	if (typeof raw.fontFamily === 'string' && raw.fontFamily.length <= 200 && FONT_LIST.test(raw.fontFamily)) theme.fontFamily = raw.fontFamily
 	return theme
 }
@@ -113,6 +120,10 @@ export interface ResolvedTheme {
 	shadowSm: string
 	shadowMd: string
 	shadowLg: string
+
+	// The bar over a section
+	controlSize: keyof typeof CONTROL_SIZES
+	iconWeight: keyof typeof ICON_WEIGHTS
 
 	// Preset info
 	preset: CmsThemePreset
@@ -232,12 +243,14 @@ export function resolveTheme(config: CmsConfig): ResolvedTheme {
 		textMuted: overrides.textMuted || preset.textMuted || '#666666',
 		border: 'rgba(0, 0, 0, 0.1)',
 		dark,
-		// Lighter on hover: the dark surface is near black.
-		darkHover: dark.toUpperCase() === '#1A1A1A' ? '#333333' : darkenColor(dark, -12),
+		// Lighter on hover, as the dark surface is near black; one a host made light gets darker.
+		darkHover: dark.toUpperCase() === '#1A1A1A' ? '#333333' : darkenColor(dark, getContrastText(dark) === '#FFFFFF' ? -12 : 6),
 		fontFamily: overrides.fontFamily || preset.fontFamily
 			|| 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
 		...getRadii(borderRadius),
 		...getShadows(shadowStyle),
+		controlSize: overrides.controlSize ?? preset.controlSize ?? 'regular',
+		iconWeight: overrides.iconWeight ?? preset.iconWeight ?? 'regular',
 		preset: presetName,
 	}
 }
@@ -256,6 +269,10 @@ export function generateCSSVariables(theme: ResolvedTheme): string {
 		--color-cms-secondary-hover: ${theme.secondaryHover};
 		--color-cms-dark: ${theme.dark};
 		--color-cms-dark-hover: ${theme.darkHover};
+		--color-cms-on-dark: ${getContrastText(theme.dark)};
+		--cms-dark-scheme: ${getContrastText(theme.dark) === '#FFFFFF' ? 'dark' : 'light'};
+		--cms-control-size: ${CONTROL_SIZES[theme.controlSize]};
+		--cms-icon-weight: ${ICON_WEIGHTS[theme.iconWeight]};
 		--font-cms: ${theme.fontFamily};
 		--color-cms-text: ${theme.text};
 		--color-cms-text-muted: ${theme.textMuted};

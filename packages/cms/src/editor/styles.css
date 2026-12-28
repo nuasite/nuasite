@@ -65,6 +65,18 @@
   color-scheme: dark;
 }
 
+/* Controls on the `dark` color that a host may have set to a light one: what is white on it by the classes
+   becomes the color that can be read there. */
+.cms-on-dark {
+  --color-white: var(--color-cms-on-dark, #fff);
+  color-scheme: var(--cms-dark-scheme, dark);
+}
+
+.cms-on-dark button:focus-visible {
+  outline: 2px solid var(--color-white);
+  outline-offset: -2px;
+}
+
 .cms-root *,
 .cms-root *::before,
 .cms-root *::after {

@@ -46,6 +46,9 @@ export interface CmsThemeConfig {
 	// Style presets
 	borderRadius?: 'sharp' | 'soft' | 'rounded'
 	shadowStyle?: 'none' | 'soft' | 'brutalist'
+	/** The size of the buttons in the bar over a section of the page, and how thick their icons are (experimental) */
+	controlSize?: 'compact' | 'regular' | 'large'
+	iconWeight?: 'light' | 'regular' | 'bold'
 	/** A CSS font list; a font the site does not load falls back to the next one */
 	fontFamily?: string
 }
