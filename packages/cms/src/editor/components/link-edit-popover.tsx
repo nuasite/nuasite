@@ -239,7 +239,7 @@ export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, on
 					</svg>
 				</button>
 			</form>
-			{refusal && <p role="alert" class={cn('pb-2 text-xs text-red-300', !inline && 'px-4 bg-cms-dark')}>{refusal}</p>}
+			{refusal && <p role="alert" class={cn('pb-2 text-xs text-red-300', !inline && 'px-4 pt-2 bg-cms-dark')}>{refusal}</p>}
 		</div>
 	)
 }
