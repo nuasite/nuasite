@@ -1,3 +1,4 @@
+import { ADDRESS_REFUSED, isAllowedAddress } from '@nuasite/cms-types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { cn } from '../lib/cn.ts'
 import { HighlightMatch } from './fields.tsx'
@@ -15,7 +16,7 @@ export interface LinkEditPopoverProps {
 	onApply: (url: string) => void
 	onRemove?: () => void
 	onClose: () => void
-	/** Why a URL cannot be applied, if it cannot: said under the field, which stays open with what was typed. */
+	/** Why a URL cannot be applied, if it cannot: said under the field, which stays open with what was typed. The server's check by default. */
 	refusalOf?: (url: string) => string | null
 	/** Use static positioning instead of absolute (for inline contexts) */
 	inline?: boolean
@@ -68,11 +69,11 @@ export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, on
 	}, [highlightedIndex])
 
 	const apply = useCallback((url: string) => {
-		const reason = refusalOf?.(url) ?? null
+		const reason = refusalOf ? refusalOf(url) : url === initialUrl || isAllowedAddress(url) ? null : ADDRESS_REFUSED
 		setRefusal(reason)
 		if (reason) setShowSuggestions(false)
 		else onApply(url)
-	}, [onApply, refusalOf])
+	}, [initialUrl, onApply, refusalOf])
 
 	const handleSubmit = useCallback((e: Event) => {
 		e.preventDefault()
@@ -238,7 +239,7 @@ export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, on
 					</svg>
 				</button>
 			</form>
-			{refusal && <p role="alert" class={cn('pb-2 text-xs text-red-300', !inline && 'px-4 bg-cms-dark')}>{refusal}</p>}
+			{refusal && <p role="alert" class={cn('pb-2 text-xs text-red-300', !inline && 'px-4 pt-2 bg-cms-dark')}>{refusal}</p>}
 		</div>
 	)
 }

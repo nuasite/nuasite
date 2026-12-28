@@ -1,7 +1,5 @@
 /** What the page says of the lists written in its templates, shared by the server that writes it and the editor that reads it. */
 
-import { isAddressAttribute } from './link-address.ts'
-
 /**
  * On the items of a list edited as a whole: the item's opening tag as the source has it, encoded as a URI component.
  * It stays true through saves and reloads, whatever becomes of the other items. The editor puts a `+` before it on an
@@ -66,13 +64,6 @@ export function copiedTag(open: string): string {
 /** The `on…` attributes of an opening tag, as written. */
 export function scriptsOf(open: string): string[] {
 	return [...open.matchAll(ATTRIBUTE)].filter(([, name]) => /^on/i.test(name!)).map(([attribute]) => attribute.trim())
-}
-
-/** The addresses in an opening tag, each as written. */
-export function addressesOf(open: string): string[] {
-	return [...open.matchAll(ATTRIBUTE)].flatMap(([, name, value]) => {
-		return value && isAddressAttribute(name!) ? [value.replace(/^\s*=\s*/, '').replace(/^(["'])(.*)\1$/s, '$2')] : []
-	})
 }
 
 /** Whether the renderer or the CMS puts an attribute with this name on elements. Astro's router has some that a page's author writes. */

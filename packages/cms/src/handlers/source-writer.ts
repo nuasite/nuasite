@@ -1,3 +1,5 @@
+import { addressesInFields, addressesInMarkdown, parseFrontmatter } from '@nuasite/cms-core'
+import { addressesInMarkup, type FieldAddress, isAddressAttribute, refusalOfAddresses } from '@nuasite/cms-types'
 import { NodeType, parse as parseHtml } from 'node-html-parser'
 import path from 'node:path'
 import { parse as parseYaml, parseDocument, stringify as stringifyYaml, visit as visitYaml } from 'yaml'
@@ -5,7 +7,6 @@ import { pickSiblingTarget } from '../astro-image-paths.ts'
 import { getProjectRoot } from '../config.ts'
 import type { AttributeChangePayload, ChangePayload, SaveBatchRequest } from '../editor/types.ts'
 import { isInlineFormatting } from '../html-processor.ts'
-import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '../link-address.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
@@ -50,6 +51,7 @@ export async function handleUpdate(
 			entries: pageData.entries,
 			components: pageData.components,
 			componentDefinitions: manifestWriter.getComponentDefinitions(),
+			collectionDefinitions: manifestWriter.getCollectionDefinitions(),
 		}
 		: manifestWriter.getGlobalManifest()
 
@@ -210,7 +212,7 @@ export async function applyChanges(
 		const result = change.styleChange
 			? applyColorChange(current, change, identityOf(change.cmsId))
 			: change.propName !== undefined
-			? applyPropChange(current, change, change.propName, place)
+			? withAddressesChecked(current, applyPropChange(current, change, change.propName, place), change, manifest)
 			: applyTextChange(current, change, manifest)
 		return result.success ? { content: result.content, failed: [] } : { failed: [result.error] }
 	}
@@ -246,6 +248,9 @@ export async function applyImageChange(
 	if (!originalSrc) {
 		return { success: false, error: 'No original image src in change payload' }
 	}
+
+	const refusal = refusalOfAddresses([newSrc], () => [originalSrc])
+	if (refusal) return { success: false, error: refusal }
 
 	const srcCandidates = [originalSrc]
 	if (originalSrc.startsWith('http://') || originalSrc.startsWith('https://')) {
@@ -890,9 +895,9 @@ export function applyAttributeChanges(
 			continue
 		}
 
-		// Only a new address is checked: the one the source has does not stand in the way of other edits.
-		if (isAddressAttribute(attributeName) && attrNewValue !== attrOldValue && !isAllowedAddress(attrNewValue)) {
-			failedChanges.push({ cmsId: change.cmsId, error: ADDRESS_REFUSED })
+		const refusal = isAddressAttribute(attributeName) ? refusalOfAddresses([attrNewValue], () => [attrOldValue]) : null
+		if (refusal) {
+			failedChanges.push({ cmsId: change.cmsId, error: refusal })
 			continue
 		}
 
@@ -1027,7 +1032,39 @@ function spellLiteral(tag: string, { start, end, quote, isJs }: NonNullable<TagA
 	return fitting && !/\\|&[#\w]/.test(value) ? fitting + value + fitting : `{${string}}`
 }
 
+type WriteResult = { success: true; content: string } | { success: false; error: string }
+
+/** The addresses in a source file: of an entry also those in its fields, which its collection says the types of. */
+function addressesInSource(content: string, sourcePath: string, manifest: CmsManifest): Array<string | FieldAddress> {
+	const isMarkdown = /\.mdx?$/i.test(sourcePath)
+	if (!isMarkdown && !/\.(?:json|ya?ml)$/i.test(sourcePath)) return addressesInMarkup(content)
+	const file = projectRelativeSource(sourcePath)
+	const fields = Object.values(manifest.collectionDefinitions ?? {})
+		.find(({ entries }) => entries?.some(entry => projectRelativeSource(entry.sourcePath) === file))?.fields ?? []
+	if (!isMarkdown) return [...addressesInFields(tryParseYaml(content), fields), ...addressesInMarkup(content)]
+	const entry = parseFrontmatter(content)
+	return [...addressesInFields(entry.frontmatter, fields), ...addressesInMarkdown(entry.content, /x$/i.test(sourcePath))]
+}
+
+/**
+ * The result of a change of text, unless it brings an address that cannot be used. The addresses are read from the
+ * file the change gives, not from the change: that is what will be on the page, whichever way the text got there.
+ */
+function withAddressesChecked(content: string, result: WriteResult, { sourcePath = '' }: ChangePayload, manifest: CmsManifest): WriteResult {
+	if (!result.success || result.content === content) return result
+	const refusal = refusalOfAddresses(addressesInSource(result.content, sourcePath, manifest), () => addressesInSource(content, sourcePath, manifest))
+	return refusal ? { success: false, error: refusal } : result
+}
+
 export function applyTextChange(
+	content: string,
+	change: ChangePayload,
+	manifest: CmsManifest,
+): { success: true; content: string } | { success: false; error: string } {
+	return withAddressesChecked(content, writeTextChange(content, change, manifest), change, manifest)
+}
+
+function writeTextChange(
 	content: string,
 	change: ChangePayload,
 	manifest: CmsManifest,

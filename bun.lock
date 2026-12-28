@@ -155,6 +155,9 @@
         "@babel/parser": "catalog:parsers",
         "@jridgewell/trace-mapping": "^0.3.31",
         "@nuasite/cms-types": "workspace:*",
+        "remark-mdx": "catalog:editor",
+        "remark-parse": "catalog:editor",
+        "unified": "catalog:editor",
         "yaml": "catalog:parsers",
       },
       "devDependencies": {

@@ -35,6 +35,9 @@
 		"@nuasite/cms-types": "workspace:*",
 		"@jridgewell/trace-mapping": "^0.3.31",
 		"@babel/parser": "catalog:parsers",
+		"remark-mdx": "catalog:editor",
+		"remark-parse": "catalog:editor",
+		"unified": "catalog:editor",
 		"yaml": "catalog:parsers"
 	},
 	"devDependencies": {
