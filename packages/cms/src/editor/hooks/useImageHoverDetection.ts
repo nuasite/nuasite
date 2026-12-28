@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { CSS, TIMING } from '../constants.ts'
 import * as signals from '../signals.ts'
-import { isEventOnCmsUI, usePositionTracking } from './utils.ts'
+import { isEventOnCmsUI, useHideWhenMoved, usePositionTracking } from './utils.ts'
 
 export interface ImageHoverState {
 	visible: boolean
@@ -42,6 +42,8 @@ export function useImageHoverDetection(): ImageHoverState {
 		handlePositionChange,
 		imageHoverState.visible,
 	)
+
+	useHideWhenMoved(imageHoverState.element, imageHoverState.rect, () => setImageHoverState(INITIAL_STATE))
 
 	// Setup hover detection for image elements
 	useEffect(() => {

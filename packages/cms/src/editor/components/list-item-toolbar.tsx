@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import { type ListItemAction, listItemPosition, runListItemAction } from '../editor.ts'
+import { useHideWhenMoved } from '../hooks/utils.ts'
 import * as signals from '../signals.ts'
 
 /** Height of the toolbar, so it can sit right above the item without a gap the pointer crosses. */
@@ -53,6 +54,11 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 			window.removeEventListener('resize', onMove)
 		}
 	}, [visible])
+
+	useHideWhenMoved(item, rect, () => {
+		itemRef.current = null
+		setItem(null)
+	})
 
 	const position = item ? listItemPosition(item) : null
 	if (!visible || !item || !rect || !position) return null

@@ -1,6 +1,7 @@
 import type { RefObject } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { CSS } from '../constants.ts'
+import { sectionsVersion } from '../section-editing.ts'
 
 /**
  * Check if a mouse event originates from CMS UI elements.
@@ -67,13 +68,42 @@ export function usePositionTracking(
 		const resizes = new ResizeObserver(updatePosition)
 		resizes.observe(element)
 		resizes.observe(document.body)
+		// Sections of the same height can change places with neither a scroll nor a resize.
+		const stopSections = onSectionsChange(updatePosition)
 
 		return () => {
+			stopSections()
 			resizes.disconnect()
 			window.removeEventListener('scroll', updatePosition, true)
 			window.removeEventListener('resize', updatePosition)
 		}
 	}, [element, enabled, onPositionChange])
+}
+
+/**
+ * Hide what is drawn over a hovered element when a change of the page's sections moved the element or took it
+ * out: the pointer rests, so no mouse event says that it is over something else now.
+ */
+export function useHideWhenMoved(element: HTMLElement | null, rect: DOMRect | null, hide: () => void): void {
+	const shown = useLatestRef({ element, rect, hide })
+	useEffect(() =>
+		onSectionsChange(() => {
+			const { element, rect, hide } = shown.current!
+			if (!element || !rect) return
+			const now = element.getBoundingClientRect()
+			const sides = ['top', 'left', 'height'] as const
+			if (!element.isConnected || sides.some(side => Math.abs(now[side] - rect[side]) >= 1)) hide()
+		}), [])
+}
+
+/** Call `onChange` after each change an operation on the page's sections made to the page. */
+function onSectionsChange(onChange: () => void): () => void {
+	let isFirst = true
+	return sectionsVersion.subscribe(() => {
+		// A subscription starts with a call for the value there is.
+		if (isFirst) isFirst = false
+		else onChange()
+	})
 }
 
 /**
