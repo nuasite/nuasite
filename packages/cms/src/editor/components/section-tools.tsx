@@ -21,6 +21,7 @@ import * as signals from '../signals.ts'
 import { STRINGS } from '../strings.ts'
 import { SectionPicker } from './section-picker.tsx'
 import { SectionSettings } from './section-settings.tsx'
+import { SectionsHint } from './sections-hint.tsx'
 
 const TEXTS = STRINGS.section
 
@@ -136,7 +137,8 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 		signals.isSectionPickerOpen.value = isPickerOpen
 	}, [isPanelOpen, isPickerOpen])
 
-	if (!visible || !hasSections()) return null
+	if (!visible) return null
+	if (!hasSections()) return <SectionsHint />
 
 	const remove = async (removed: PageSection) => {
 		const confirmed = await signals.showConfirmDialog({

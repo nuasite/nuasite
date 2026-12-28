@@ -521,7 +521,7 @@ function missingRequiredMessage(missing: string[]): string {
 // Address check
 // ============================================================================
 
-/** How many removed addresses are remembered for a file, the latest ones. The editor can take back as many steps. */
+/** How many removed addresses are remembered for a file, the latest ones. It counts addresses, not steps of undo: one step can remove several. */
 const MAX_REMOVED_ADDRESSES = 30
 
 /** The parts of an entry that can hold an address. A body is given only when it is written. */

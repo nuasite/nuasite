@@ -20,6 +20,7 @@ import { checkSlugExistsOrThrow, createPage, deletePage, duplicatePage, getLayou
 import { findSeoField, seoFieldValue, withSeoValues } from './seo-fields.ts'
 import { currentVisit } from './shown-page.ts'
 import * as signals from './signals.ts'
+import { isSitePath } from './site-path.ts'
 import type { PendingSeoChange } from './types.ts'
 
 export type HostFormReply = CmsLayoutsMessage | CmsSlugCheckedMessage | CmsPageResultMessage | CmsSeoResultMessage
@@ -50,22 +51,6 @@ export const isHostFormRunning = (): boolean => requestInFlight
 const MAX_TEXT = 2000
 
 const isText = (value: unknown, max = MAX_TEXT): value is string => typeof value === 'string' && value.length <= max
-
-const hasControlCharacter = (value: string): boolean => [...value].some(char => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
-
-/**
- * A path on this site (`/news`), not another origin: not `//evil.example` or `https:`, and not
- * `/\evil.example` either, which a browser reads as `//evil.example`. No spaces or control characters.
- */
-function isSitePath(value: unknown): value is string {
-	if (!isText(value, 500) || !value.startsWith('/') || value.startsWith('//')) return false
-	if (/[\\\s]/.test(value) || hasControlCharacter(value)) return false
-	try {
-		return new URL(value, window.location.origin).origin === window.location.origin
-	} catch {
-		return false
-	}
-}
 
 const withoutTrailingSlash = (path: string): string => path.length > 1 ? path.replace(/\/+$/, '') : path
 
