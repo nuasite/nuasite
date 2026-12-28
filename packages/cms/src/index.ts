@@ -236,6 +236,8 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 				// CMS is only needed during dev — skip all setup during build
 				if (command !== 'dev') return
 				writesRouteMap = true
+				// Lets `Sections` render what visitors do not see. `import.meta.env.DEV` says so under Vite only.
+				Reflect.set(globalThis, '__NUASITE_EDITABLE__', true)
 
 				// Inject dev-only component preview route (prerender:false → SSR with query param access)
 				injectRoute({

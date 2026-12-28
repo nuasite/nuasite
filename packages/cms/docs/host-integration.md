@@ -98,6 +98,11 @@ cancelable event `nua:external-change` on the page's `window`, with the reported
 `detail.revision`; the CMS integration does the same before a reload by Vite. The editor cancels it for
 a change it made itself on a page with sections, and shows the change in place.
 
+`Sections` leaves hidden sections out of a page unless it is told that the page is for editing: by Vite's
+`import.meta.env.DEV`, or by `globalThis.__NUASITE_EDITABLE__ = true`, which the CMS integration sets in a dev
+server. A host that renders previews in another process sets it there itself, and never where pages for
+visitors are rendered. Without it hidden sections cannot be shown again in the editor.
+
 ## Theming
 
 The editor draws its controls in a shadow root, from CSS variables. A host sets them with
