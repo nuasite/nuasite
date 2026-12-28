@@ -521,6 +521,9 @@ function missingRequiredMessage(missing: string[]): string {
 // Address check
 // ============================================================================
 
+/** How many removed addresses are remembered for a file, the latest ones. The editor can take back as many steps. */
+const MAX_REMOVED_ADDRESSES = 30
+
 /** The parts of an entry that can hold an address. A body is given only when it is written. */
 interface EntryAddressSource {
 	frontmatter: Record<string, unknown>
@@ -551,8 +554,12 @@ async function refusalOfWrite(
 	const kept = new Set(addressesInFields(written.frontmatter, fields).map(({ address }) => address))
 	// Only what was in the file gets here, so an edit cannot name an address and have it let through.
 	for (const { address } of addressesInFields(existing.frontmatter, fields)) {
-		if (!kept.has(address) && !isAllowedAddress(address)) removed.add(address)
+		if (kept.has(address) || isAllowedAddress(address)) continue
+		// Added anew, it is the latest one.
+		removed.delete(address)
+		removed.add(address)
 	}
+	for (const oldest of [...removed].slice(0, -MAX_REMOVED_ADDRESSES)) removed.delete(oldest)
 	if (removed.size > 0) deps.removedAddresses?.set(sourcePath, removed)
 	return null
 }
@@ -669,6 +676,8 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 
 	try {
 		await deps.fs.writeFile(sourcePath, fileContent)
+		// The file before it may have been deleted outside the editor.
+		deps.removedAddresses?.delete(sourcePath)
 		return { success: true, sourcePath }
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
@@ -765,6 +774,8 @@ export async function deleteEntry(deps: EntryOpsDeps, collection: string, slug: 
 
 	try {
 		await deps.fs.remove(sourcePath)
+		// Another entry at this path never had them.
+		deps.removedAddresses?.delete(sourcePath)
 		return { success: true, sourcePath }
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
@@ -802,6 +813,8 @@ export async function renameEntry(deps: EntryOpsDeps, collection: string, from: 
 
 	try {
 		await deps.fs.rename(moveFrom, moveTo)
+		deps.removedAddresses?.delete(sourcePath)
+		deps.removedAddresses?.delete(newSourcePath)
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
 	}

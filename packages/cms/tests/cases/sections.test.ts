@@ -270,6 +270,32 @@ describe('sections of a page', () => {
 			const other = await writeField('add-item', { address: 'home/other#sections', value }, core, definitions)
 			expect(other.body.error).toContain(OLD)
 		})
+
+		test.each<[string, () => Promise<unknown>]>([
+			['deleted', () => core.deleteEntry('home', 'home')],
+			['renamed', () => core.renameEntry('home', 'home', 'start')],
+			['deleted outside the editor', () => fs.rm(file)],
+		])('another entry at the path of one that was %s does not get them', async (_, leave) => {
+			await load(HERO, OLD_PROMO)
+			const value = await valueOf('sections.1')
+			await write('remove-item', 'sections.1')
+			await leave()
+			const created = await core.createEntry({ collection: 'home', slug: 'home', frontmatter: { title: 'New', sections: [] } })
+			expect(created).toMatchObject({ success: true })
+			const { status, body } = await write('add-item', 'sections', { value })
+			expect(status).toBe(400)
+			expect(body.error).toContain(OLD)
+		})
+
+		test('the latest 30 are remembered', async () => {
+			const promos = Array.from({ length: 31 }, (_, at) => PROMO.replace('page: /shop', `page: javascript:old(${at})`))
+			await load(HERO, ...promos)
+			const values = await valueOf('sections') as unknown[]
+			for (const _ of promos) expect((await write('remove-item', 'sections.1')).status).toBe(200)
+			expect((await write('add-item', 'sections', { value: values[1] })).status).toBe(400)
+			expect((await write('add-item', 'sections', { value: values[2] })).status).toBe(200)
+			expect((await write('add-item', 'sections', { value: values[31] })).status).toBe(200)
+		})
 	})
 })
 
