@@ -58,7 +58,10 @@ describe('the addresses in formatted text', () => {
 	})
 
 	test('a tag in a paragraph of Markdown is checked', () => {
-		const result = edit('Some peas', 'src/content/articles/peas.md', { originalValue: 'Some peas', newValue: 'Some <a href="javascript:alert">peas</a>' })
+		const result = edit('Some peas', 'src/content/articles/peas.md', {
+			originalValue: 'Some peas',
+			newValue: 'Some <a href="javascript:alert">peas</a>',
+		})
 		expect(result).toMatchObject(REFUSED)
 	})
 })

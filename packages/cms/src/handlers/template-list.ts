@@ -13,15 +13,7 @@
 
 import { ADDRESS_REFUSED, addressesInMarkup, addsRefusedAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
-import {
-	copiedTag,
-	isPlainTag,
-	isRenderedAttribute,
-	LIST_LINK_ATTRIBUTE,
-	markedTag,
-	scriptsOf,
-	type SplitListReason,
-} from '../list-item.ts'
+import { copiedTag, isPlainTag, isRenderedAttribute, LIST_LINK_ATTRIBUTE, markedTag, scriptsOf, type SplitListReason } from '../list-item.ts'
 import { type ElementSpan, findElements, lineEnd, lineOf, lineStart, locateSnippet } from './element-span.ts'
 import { escapeTemplateText } from './template-text.ts'
 
