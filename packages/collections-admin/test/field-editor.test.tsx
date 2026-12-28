@@ -121,6 +121,14 @@ describe('FieldEditor — field → widget mapping', () => {
 		expect(html.match(/type="text"/g)?.length).toBe(2)
 	})
 
+	test('a list of page sections → read only: the repeater would write an item its schema refuses', () => {
+		const sections = [{ type: 'hero', fields: [{ name: 'title', type: 'text' as const, required: true }] }]
+		const html = render({ name: 'sections', type: 'array', required: true, itemType: 'object', sections }, [{ type: 'hero', title: 'Hi' }])
+		expect(html).toContain('1 sections, edited on the page itself.')
+		expect(html).not.toContain('<button')
+		expect(html).not.toContain('<input')
+	})
+
 	test('object → nested group with sub-field labels', () => {
 		const field: FieldDefinition = {
 			name: 'seo',

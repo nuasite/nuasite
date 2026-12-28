@@ -8,7 +8,7 @@ import { getComponentInstance, offersBlockEditor } from '../manifest.ts'
 import * as signals from '../signals.ts'
 import type { SelectedElement } from '../signals.ts'
 import type { CmsManifest } from '../types.ts'
-import { isEventOnCmsUI, usePositionTracking } from './utils.ts'
+import { isEventOnCmsUI, useHideWhenMoved, usePositionTracking } from './utils.ts'
 
 export interface OutlineState {
 	visible: boolean
@@ -172,6 +172,8 @@ export function useElementDetection(): OutlineState {
 		// Select mode outlines the element it would pick, a component only its own elements together
 		outlineState.isComponent && !signals.isSelectMode.value ? measureComponentOf : undefined,
 	)
+
+	useHideWhenMoved(outlineState.element, outlineState.rect, () => setOutlineState(INITIAL_STATE))
 
 	// Hide hover outline immediately when a component is selected
 	const currentComponentId = signals.currentComponentId.value

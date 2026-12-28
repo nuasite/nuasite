@@ -54,10 +54,15 @@ describe('reloadClientScript', () => {
 		expect(location.reloads).toBe(1)
 	})
 
-	test('a listener that cancels nua:external-change keeps the page', () => {
+	test('a listener that cancels nua:external-change keeps the page, and learns the new revision', () => {
 		const { socket, window, location } = start()
-		window.addEventListener('nua:external-change', event => event.preventDefault())
-		socket.emit('message', { data: '{}' })
+		const revisions: unknown[] = []
+		window.addEventListener('nua:external-change', event => {
+			event.preventDefault()
+			if (event instanceof CustomEvent) revisions.push(event.detail.revision)
+		})
+		for (const data of ['{"revision":"r2"}', '{}', 'changed']) socket.emit('message', { data })
 		expect(location.reloads).toBe(0)
+		expect(revisions).toEqual(['r2', undefined, undefined])
 	})
 })

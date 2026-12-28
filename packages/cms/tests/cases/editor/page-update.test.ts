@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
 	_resetToastThrottles,
+	followPageUpdate,
 	handleAttributeChange,
 	handleColorChange,
 	saveAllChanges,
@@ -226,6 +227,40 @@ describe('the dev server patches the page in edit mode', () => {
 		performUndo()
 		expect(el('cms-2').textContent).toBe('Third')
 		expect(signals.totalDirtyCount.value).toBe(0)
+	})
+
+	test('an unsaved edit stays in an element the editor itself moved, whose ID and field are new', async () => {
+		const field = (id: string, at: number, text: string): [string, Partial<ManifestEntry>] => [id, {
+			text,
+			collectionName: 'home',
+			fieldPath: `sections.${at}.title`,
+			fieldAddress: `home/home#sections.${at}.title`,
+		}]
+		const mark = (id: string, at: number, text: string) => `<p data-cms-id="${id}" data-nua-field="home/home#sections.${at}.title">${text}</p>`
+		page = {
+			html: mark('cms-0', 0, 'Same') + mark('cms-1', 1, 'Same'),
+			entries: Object.fromEntries([field('cms-0', 0, 'Same'), field('cms-1', 1, 'Same')]),
+		}
+		await open()
+		type('cms-0', 'Mine')
+		const [first, second] = [el('cms-0'), el('cms-1')]
+
+		// The section moved down: its element stays, with the numbers of the new render.
+		second.after(first)
+		for (const [moved, id, at] of [[first, 'cms-1', 1], [second, 'cms-0', 0]] as const) {
+			moved.setAttribute('data-cms-id', id)
+			moved.setAttribute('data-nua-field', `home/home#sections.${at}.title`)
+		}
+		followPageUpdate(new Map([['cms-0', 'cms-1'], ['cms-1', 'cms-0']]))
+		// At once, not only with the new manifest.
+		for (const wait of [async () => {}, settle]) {
+			await wait()
+			expect(el('cms-1')).toBe(first)
+			expect([first.textContent, second.textContent]).toEqual(['Mine', 'Same'])
+			expect([first.contentEditable, second.contentEditable]).toEqual(['true', 'true'])
+			expect(signals.dirtyChanges.value.map(([id, { newText }]) => [id, newText])).toEqual([['cms-1', 'Mine']])
+		}
+		expect(toasts()).toEqual([])
 	})
 
 	test('an unsaved edit follows its element when the IDs shift', async () => {

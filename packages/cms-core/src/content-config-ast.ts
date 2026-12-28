@@ -10,6 +10,8 @@ import {
 	isFieldType,
 	type PathnameSegment,
 	type PathnameSpec,
+	type SectionPreset,
+	type SectionTypeDefinition,
 } from '@nuasite/cms-types'
 import type { CmsFileSystem } from './fs/types.ts'
 
@@ -32,8 +34,15 @@ export interface ParsedField {
 	itemType?: FieldType
 	/** Nested fields for `object` fields, or per-item fields for `array` of objects */
 	fields?: ParsedField[]
+	/** Section types of an `n.sections({ … })` list. */
+	sections?: ParsedSectionType[]
 	/** Layout hints read from the field's `n.*({ … })` options (label/help/group/sidebar/width/order/hidden). */
 	layout?: ParsedFieldLayout
+}
+
+/** A section type of `n.sections({ hero: n.section(…) })`. */
+export interface ParsedSectionType extends Omit<SectionTypeDefinition, 'fields'> {
+	fields: ParsedField[]
 }
 
 /** Per-field layout hints parsed from a marker's options object. */
@@ -1580,6 +1589,14 @@ function analyzeBaseCall(node: t.CallExpression, field: ParsedField, bindings: B
 		return
 	}
 
+	// n.sections({ hero: n.section(…) })  →  array of objects, each of one of the declared types
+	if (ns === 'n' && fn === 'sections') {
+		field.type = 'array'
+		field.itemType = 'object'
+		field.sections = parseSectionTypes(node.arguments[0], bindings)
+		return
+	}
+
 	// (z|n).array(<inner>)  →  array; inspect the element type
 	if ((ns === 'z' || ns === 'n') && fn === 'array') {
 		const innerRaw = node.arguments[0]
@@ -1608,6 +1625,69 @@ function analyzeBaseCall(node: t.CallExpression, field: ParsedField, bindings: B
 		if (innerField.type) field.itemType = innerField.type
 		if (innerField.fields) field.fields = innerField.fields
 		return
+	}
+}
+
+/** The section types of an `n.sections({ … })` call; one whose schema is not readable here is left out. */
+function parseSectionTypes(node: t.Node | undefined, bindings: Bindings): ParsedSectionType[] {
+	const types = node && resolveExpression(node, bindings)
+	if (types?.type !== 'ObjectExpression') return []
+	const parsed: ParsedSectionType[] = []
+	for (const prop of types.properties) {
+		if (prop.type !== 'ObjectProperty') continue
+		const type = propertyKeyName(prop.key)
+		const call = resolveExpression(prop.value, bindings)
+		if (!type || call.type !== 'CallExpression' || !call.arguments[0]) continue
+		const schema = unwrapSchemaToObject(call.arguments[0], bindings)
+		if (!schema) continue
+		const section: ParsedSectionType = { type, fields: parseSchemaFields(schema, bindings) }
+		const options = call.arguments[1] && literalValue(call.arguments[1], bindings)
+		if (isLiteralRecord(options)) {
+			if (typeof options.label === 'string') section.label = options.label
+			if (typeof options.description === 'string') section.description = options.description
+			if (typeof options.preview === 'string') section.preview = options.preview
+			if (Array.isArray(options.presets)) {
+				section.presets = options.presets.flatMap((preset: unknown): SectionPreset[] => {
+					if (!isLiteralRecord(preset) || !isLiteralRecord(preset.values)) return []
+					return [{ ...(typeof preset.label === 'string' ? { label: preset.label } : {}), values: preset.values }]
+				})
+			}
+		}
+		parsed.push(section)
+	}
+	return parsed
+}
+
+const isLiteralRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** What a literal expression evaluates to; `undefined` for a part that is not a literal, left out of an object around it. */
+function literalValue(node: t.Node, bindings: Bindings): unknown {
+	const value = resolveExpression(node, bindings)
+	switch (value.type) {
+		case 'StringLiteral':
+		case 'NumericLiteral':
+		case 'BooleanLiteral':
+			return value.value
+		case 'NullLiteral':
+			return null
+		case 'TemplateLiteral':
+			return value.expressions.length === 0 ? value.quasis[0]?.value.cooked ?? undefined : undefined
+		case 'UnaryExpression':
+			return value.operator === '-' && value.argument.type === 'NumericLiteral' ? -value.argument.value : undefined
+		case 'ArrayExpression':
+			return value.elements.map(element => element ? literalValue(element, bindings) : undefined).filter(item => item !== undefined)
+		case 'ObjectExpression': {
+			const record: Record<string, unknown> = {}
+			for (const prop of value.properties) {
+				const key = prop.type === 'ObjectProperty' ? propertyKeyName(prop.key) : null
+				if (prop.type !== 'ObjectProperty' || !key || key === '__proto__') continue
+				const child = literalValue(prop.value, bindings)
+				if (child !== undefined) record[key] = child
+			}
+			return record
+		}
+		default:
+			return undefined
 	}
 }
 

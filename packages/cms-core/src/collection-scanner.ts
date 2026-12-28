@@ -4,6 +4,7 @@ import type {
 	CollectionScanReport,
 	FieldDefinition,
 	FieldType,
+	SectionTypeDefinition,
 	UnresolvedCollection,
 } from '@nuasite/cms-types'
 import path from 'node:path'
@@ -17,6 +18,7 @@ import {
 	type ParseCache,
 	type ParsedConfig,
 	type ParsedField,
+	type ParsedSectionType,
 	readContentConfig,
 	UNREAD_CONTENT_CONFIG_PATHS,
 } from './content-config-ast.ts'
@@ -897,6 +899,11 @@ function applyParsedFieldOverrides(field: FieldDefinition, pf: ParsedField): voi
 	field.required = pf.required
 	applyParsedFieldLayout(field, pf)
 
+	if (pf.sections) {
+		field.sections = parsedSectionTypes(pf.sections)
+		// Inferred by merging sections of every type, so it describes none of them.
+		delete field.fields
+	}
 	if (pf.fields) {
 		const existingByName = new Map((field.fields ?? []).map(f => [f.name, f]))
 		field.fields = pf.fields.map((subPf) => {
@@ -932,8 +939,13 @@ function parsedFieldToFieldDefinition(pf: ParsedField): FieldDefinition {
 	if (pf.hints) fd.hints = pf.hints
 	if (pf.astroImage) fd.astroImage = true
 	if (pf.fields) fd.fields = pf.fields.map(parsedFieldToFieldDefinition)
+	if (pf.sections) fd.sections = parsedSectionTypes(pf.sections)
 	applyParsedFieldLayout(fd, pf)
 	return fd
+}
+
+function parsedSectionTypes(sections: ParsedSectionType[]): SectionTypeDefinition[] {
+	return sections.map(section => ({ ...section, fields: section.fields.map(parsedFieldToFieldDefinition) }))
 }
 
 /** Apply orderBy configuration: set the field name and direction on the definition, then re-sort entries. */

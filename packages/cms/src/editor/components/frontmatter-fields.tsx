@@ -475,6 +475,8 @@ interface SchemaFrontmatterFieldProps {
 	entrySlug?: string
 	/** True when the schema declares a `${field.name}OpenInNewTab` companion boolean — controls toggle visibility next to URL fields. */
 	hasOpenInNewTabSibling?: boolean
+	/** The name to show; made from the field's key when absent. */
+	fieldName?: string
 }
 
 export function SchemaFrontmatterField({
@@ -484,8 +486,10 @@ export function SchemaFrontmatterField({
 	collection,
 	entrySlug,
 	hasOpenInNewTabSibling,
+	fieldName,
 }: SchemaFrontmatterFieldProps) {
-	const label = field.required ? `${formatFieldLabel(field.name)} *` : formatFieldLabel(field.name)
+	const name = fieldName ?? formatFieldLabel(field.name)
+	const label = field.required ? `${name} *` : name
 	const hints = field.hints
 
 	switch (field.type) {
@@ -722,6 +726,10 @@ export function SchemaFrontmatterField({
 
 		case 'array': {
 			const items = Array.isArray(value) ? value : []
+			// Each section has the fields of its own type, which this form does not know how to show.
+			if (field.sections) {
+				return <p class="col-span-2 text-xs text-white/50" data-cms-ui>{label}: {items.length} sections, edited on the page itself.</p>
+			}
 			// Array of references — show multiselect with collection entries
 			if (field.itemType === 'reference' && field.collection) {
 				const refEntries = getCollectionEntryOptions(manifest.value, field.collection)

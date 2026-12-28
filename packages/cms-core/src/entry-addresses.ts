@@ -102,6 +102,8 @@ interface AddressField {
 	type?: FieldType
 	itemType?: FieldType
 	fields?: readonly AddressField[]
+	/** Of a list of sections: what each type of section declares. */
+	sections?: ReadonlyArray<{ type: string; fields: readonly AddressField[] }>
 }
 
 /**
@@ -122,13 +124,17 @@ interface ValuePlace {
 	type?: FieldType
 	itemType?: FieldType
 	fields?: readonly AddressField[]
+	sections?: AddressField['sections']
 }
 
 function addressesInValue(value: unknown, place: ValuePlace): FieldAddress[] {
-	const { path, isNamed, type, itemType, fields = [] } = place
+	const { path, isNamed, type, itemType, fields = [], sections } = place
 	if (Array.isArray(value)) {
-		// `links: ['/shop']` is a list of addresses, the names in `links: [{ label: …, target: … }]` speak for themselves.
-		return value.flatMap(item => addressesInValue(item, { ...place, type: itemType, isNamed: isNamed && !isPlainRecord(item) }))
+		return value.flatMap(item => {
+			const section = isPlainRecord(item) ? sections?.find(candidate => candidate.type === item.type) : undefined
+			// `links: ['/shop']` is a list of addresses, the names in `links: [{ label: …, target: … }]` speak for themselves.
+			return addressesInValue(item, { ...place, type: itemType, isNamed: isNamed && !isPlainRecord(item), fields: section?.fields ?? fields })
+		})
 	}
 	if (isPlainRecord(value)) {
 		// `links: { shop: … }` holds addresses under names of its own, `link: { label: …, href: … }` says which one is.
@@ -141,6 +147,7 @@ function addressesInValue(value: unknown, place: ValuePlace): FieldAddress[] {
 				type: field?.type,
 				itemType: field?.itemType,
 				fields: field?.fields,
+				sections: field?.sections,
 			})
 		})
 	}

@@ -42,15 +42,35 @@ function segmentsOf(path: string): Segment[] {
 	return path.split('.').map(segment => /^\d+$/.test(segment) ? Number(segment) : segment)
 }
 
-/** The field a path names, and whether it names an item of that (array) field; `null` when the fields do not declare it. */
-export function declaredField(fields: FieldDefinition[], path: string): { field: FieldDefinition; item: boolean } | null {
+/** What every section holds beside its type's own fields: whether an editor has hidden it. */
+const SECTION_HIDDEN: FieldDefinition = { name: 'hidden', type: 'boolean', required: false }
+
+/** The section type of an `n.sections` item that names it, when the site still declares it. */
+function sectionTypeOf(field: FieldDefinition, type: unknown) {
+	return field.sections?.find(section => section.type === type)
+}
+
+/**
+ * The field a path names, and whether it names an item of that (array) field; `null` when the fields do not declare it.
+ * The fields of a section depend on its type, which `typeAt` gives for the path of the section (`sections.0`).
+ */
+export function declaredField(
+	fields: FieldDefinition[],
+	path: string,
+	typeAt?: (itemPath: string) => unknown,
+): { field: FieldDefinition; item: boolean } | null {
 	let node: { field: FieldDefinition; item: boolean } | null = null
 	let scope: FieldDefinition[] | null = fields
-	for (const segment of segmentsOf(path)) {
+	for (const [position, segment] of segmentsOf(path).entries()) {
 		if (typeof segment === 'number') {
 			if (!node || node.item || node.field.type !== 'array') return null
 			node = { field: node.field, item: true }
-			scope = node.field.itemType === 'object' ? (node.field.fields ?? []) : null
+			if (node.field.sections) {
+				const type = typeAt?.(path.split('.').slice(0, position + 1).join('.'))
+				scope = [...(sectionTypeOf(node.field, type)?.fields ?? []), SECTION_HIDDEN]
+			} else {
+				scope = node.field.itemType === 'object' ? (node.field.fields ?? []) : null
+			}
 		} else {
 			const found: FieldDefinition | undefined = scope?.find(field => field.name === segment)
 			if (!found) return null
@@ -122,16 +142,31 @@ function checkedBody(operation: FieldWriteOperation, body: unknown): FieldWriteB
 	return body as unknown as FieldWriteBody
 }
 
-/** The entry an address names, as the scan knows it, and the declared field its path names. */
+/** Why a value may not be written as a section or as the whole list of them; `null` when it may, or when the field holds no sections. */
+function refusedSection(field: FieldDefinition, asItem: boolean, value: unknown, current: unknown): string | null {
+	if (!field.sections) return null
+	const named = (section: unknown): section is { type: string } => isContainer(section) && !Array.isArray(section) && typeof section.type === 'string'
+	// The whole list is written to take an operation back, so it may bring back a section of a type since removed from the code.
+	if (!asItem) return Array.isArray(value) && value.every(named) ? null : `${field.name} is a list of sections, each with a type`
+	if (!named(value)) return 'A section needs a type'
+	if (sectionTypeOf(field, value.type) || (isContainer(current) && current.type === value.type)) return null
+	return `The site has no section type "${value.type}"`
+}
+
+/** The entry an address names, as the scan knows it. */
 function resolve(address: string, definitions: Record<string, CollectionDefinition>) {
 	const parsed = parseFieldAddress(address)
 	if (!parsed) return fail(400, `Not a field address: ${address}`)
 	const definition = scannedCollection(definitions, parsed.collection)
 	if (!definition) return fail(404, `No collection "${parsed.collection}" in the scan`)
 	if (!definition.entries?.some(entry => entry.slug === parsed.id)) return fail(404, `No entry "${parsed.id}" in collection "${parsed.collection}"`)
-	const declared = declaredField(definition.fields, parsed.path)
-	if (!declared) return fail(400, `Collection "${parsed.collection}" declares no field "${parsed.path}"`)
-	return { ...parsed, ...declared, segments: segmentsOf(parsed.path) }
+	return { ...parsed, fields: definition.fields, segments: segmentsOf(parsed.path) }
+}
+
+/** The declared field a resolved address names in the entry it holds, or why there is none. */
+function declaredIn(target: { collection: string; path: string; fields: FieldDefinition[] }, data: unknown) {
+	const declared = declaredField(target.fields, target.path, itemPath => valueAt(data, [...segmentsOf(itemPath), 'type']))
+	return declared ?? fail(400, `Collection "${target.collection}" declares no field "${target.path}"`)
 }
 
 /** The value at an address and the hash of its entry's file, for an edit to send back as `baseHash`. */
@@ -140,6 +175,8 @@ export async function readField(address: string, core: CmsCore, definitions: Rec
 	if ('status' in target) return target
 	const entry = await core.getEntry(target.collection, target.id)
 	if (!entry) return fail(404, `Entry file not found: ${target.collection}/${target.id}`)
+	const declared = declaredIn(target, entry.frontmatter)
+	if ('status' in declared) return declared
 	return { status: 200, body: { success: true, value: valueAt(entry.frontmatter, target.segments), sourceHash: entry.sourceHash } }
 }
 
@@ -154,11 +191,14 @@ export async function writeField(
 	if ('status' in body) return body
 	const target = resolve(body.address, definitions)
 	if ('status' in target) return target
-	if (operation === 'add-item' && (target.item || target.field.type !== 'array')) return fail(400, `${body.address} is not a list`)
-	if ((operation === 'remove-item' || operation === 'move-item') && !target.item) return fail(400, `${body.address} is not a list item`)
 
 	const entry = await core.getEntry(target.collection, target.id)
 	if (!entry) return fail(404, `Entry file not found: ${target.collection}/${target.id}`)
+	const declared = declaredIn(target, entry.frontmatter)
+	if ('status' in declared) return declared
+	const { field, item } = declared
+	if (operation === 'add-item' && (item || field.type !== 'array')) return fail(400, `${body.address} is not a list`)
+	if ((operation === 'remove-item' || operation === 'move-item') && !item) return fail(400, `${body.address} is not a list item`)
 	if (body.baseHash !== undefined && body.baseHash !== entry.sourceHash) {
 		return fail(409, `${target.collection}/${target.id} changed since it was loaded; reload and edit again`)
 	}
@@ -167,6 +207,10 @@ export async function writeField(
 	const { segments } = target
 	const top = segments[0]
 	if (typeof top !== 'string') return fail(400, `Not a field address: ${body.address}`)
+	if (operation === 'add-item' || operation === 'update') {
+		const refused = refusedSection(field, item || operation === 'add-item', body.value, operation === 'update' ? valueAt(data, segments) : undefined)
+		if (refused !== null) return fail(400, refused)
+	}
 
 	if (operation === 'add-item') {
 		const list = containerAt(data, segments, body.fallbackFrom)
@@ -187,12 +231,17 @@ export async function writeField(
 				if (to < 0 || to >= parent.length) return fail(400, `No position ${to} in ${segments.slice(0, -1).join('.')}`)
 				parent.splice(to, 0, ...parent.splice(last, 1))
 			} else parent[last] = body.value
+		} else if (field === SECTION_HIDDEN && body.value !== true) {
+			// A shown section says nothing about it, so hiding and showing again leaves the file as it was.
+			delete parent[last]
 		} else {
 			parent[last] = body.value
 		}
 	}
 
-	const result = await core.updateEntry({ collection: target.collection, slug: target.id, frontmatter: { [top]: data[top] } })
+	// Sections take their comments along when they move; any other list is written as it always was.
+	const keepListItems = target.fields.some(declaredAtTop => declaredAtTop.name === top && declaredAtTop.sections !== undefined)
+	const result = await core.updateEntry({ collection: target.collection, slug: target.id, frontmatter: { [top]: data[top] }, keepListItems })
 	if (!result.success) return fail(400, result.error ?? 'The entry was not written')
 	const written = await core.getEntry(target.collection, target.id)
 	return { status: 200, body: { success: true, sourceHash: written?.sourceHash } }

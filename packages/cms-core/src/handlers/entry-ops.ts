@@ -1,4 +1,4 @@
-import { type CollectionEntryInfo, type ComponentDefinition, type MutationResult, refusalOfAddresses } from '@nuasite/cms-types'
+import { type CollectionEntryInfo, type ComponentDefinition, isAllowedAddress, type MutationResult, refusalOfAddresses } from '@nuasite/cms-types'
 import path from 'node:path'
 import yaml from 'yaml'
 import { assetBaseDir, resolveAssetCandidates } from '../asset-paths.ts'
@@ -49,6 +49,8 @@ export interface EntryOpsDeps {
 	componentDirs: string[]
 	/** Resolve component definitions internally (MDX import injection). */
 	resolveComponentDefinitions: () => Promise<Record<string, ComponentDefinition>>
+	/** Addresses that cannot be used and that edits of sections took out of an entry, by its file: an undo may bring them back. */
+	removedAddresses?: Map<string, Set<string>>
 }
 
 // ============================================================================
@@ -211,10 +213,16 @@ export function serializeFrontmatter(frontmatter: Record<string, unknown>, conte
  * place so keys the save left alone keep their comments and layout. A file whose block does not
  * parse (or has none) is serialized afresh, as before.
  */
-function withFrontmatterEdited(raw: string, frontmatter: Record<string, unknown>, content: string, bodyChanged: boolean): string {
+function withFrontmatterEdited(
+	raw: string,
+	frontmatter: Record<string, unknown>,
+	content: string,
+	bodyChanged: boolean,
+	keepListItems = false,
+): string {
 	const lines = raw.trimStart().split('\n')
 	const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
-	const edited = end === -1 ? null : editYamlSource(lines.slice(1, end).join('\n'), frontmatter)
+	const edited = end === -1 ? null : editYamlSource(lines.slice(1, end).join('\n'), frontmatter, keepListItems)
 	if (edited === null) return serializeFrontmatter(frontmatter, content)
 	// A body the save did not change is kept byte for byte, with the blank line `parseFrontmatter`
 	// takes off it; a new body goes right after the block, as `serializeFrontmatter` writes it.
@@ -513,26 +521,47 @@ function missingRequiredMessage(missing: string[]): string {
 // Address check
 // ============================================================================
 
+/** How many removed addresses are remembered for a file, the latest ones. The editor can take back as many steps. */
+const MAX_REMOVED_ADDRESSES = 30
+
 /** The parts of an entry that can hold an address. A body is given only when it is written. */
 interface EntryAddressSource {
 	frontmatter: Record<string, unknown>
 	body?: string
 }
 
-/** Why a write is refused: it brings the entry an address that cannot be used, which it does not have yet. */
+/**
+ * Why a write is refused: it brings the entry an address that cannot be used, which it does not have yet. A write to
+ * a list of sections can take one out and bring it back: that is how a removed section comes back with an undo.
+ */
 async function refusalOfWrite(
 	deps: EntryOpsDeps,
 	collection: string,
 	sourcePath: string,
 	written: EntryAddressSource,
 	existing?: EntryAddressSource,
+	isOfSections = false,
 ): Promise<string | null> {
 	const fields = (await parseContentConfig(deps.fs, deps.parseCache)).get(collection)?.fields ?? []
 	const addressesOf = ({ frontmatter, body = '' }: EntryAddressSource) => [
 		...addressesInFields(frontmatter, fields),
 		...addressesInMarkdown(body, sourcePath.endsWith('.mdx')),
 	]
-	return refusalOfAddresses(addressesOf(written), () => existing ? addressesOf(existing) : [])
+	const removed = (isOfSections && deps.removedAddresses?.get(sourcePath)) || new Set<string>()
+	const refusal = refusalOfAddresses(addressesOf(written), () => existing ? [...addressesOf(existing), ...removed] : [])
+	if (refusal || !isOfSections || !existing) return refusal
+
+	const kept = new Set(addressesInFields(written.frontmatter, fields).map(({ address }) => address))
+	// Only what was in the file gets here, so an edit cannot name an address and have it let through.
+	for (const { address } of addressesInFields(existing.frontmatter, fields)) {
+		if (kept.has(address) || isAllowedAddress(address)) continue
+		// Added anew, it is the latest one.
+		removed.delete(address)
+		removed.add(address)
+	}
+	for (const oldest of [...removed].slice(0, -MAX_REMOVED_ADDRESSES)) removed.delete(oldest)
+	if (removed.size > 0) deps.removedAddresses?.set(sourcePath, removed)
+	return null
 }
 
 // ============================================================================
@@ -553,6 +582,8 @@ export interface UpdateEntryInput {
 	slug: string
 	frontmatter?: Record<string, unknown>
 	body?: string
+	/** Find the items of a changed list again and leave the text of those that stayed, for a list of sections of a page. */
+	keepListItems?: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -645,6 +676,8 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 
 	try {
 		await deps.fs.writeFile(sourcePath, fileContent)
+		// The file before it may have been deleted outside the editor.
+		deps.removedAddresses?.delete(sourcePath)
 		return { success: true, sourcePath }
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
@@ -681,13 +714,14 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				return { success: false, error: missingRequiredMessage(missing) }
 			}
 
-			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, { frontmatter: resolved }, { frontmatter: existing ?? {} })
+			const present = { frontmatter: existing ?? {} }
+			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, { frontmatter: resolved }, present, input.keepListItems)
 			if (refusal) return { success: false, error: refusal }
 
 			// Only what changed is rewritten: the file keeps its comments, quoting and indentation.
 			const output = sourcePath.endsWith('.json')
 				? stringifyJsonLike(raw, resolved)
-				: editYamlSource(raw, resolved) ?? yaml.stringify(resolved)
+				: editYamlSource(raw, resolved, input.keepListItems) ?? yaml.stringify(resolved)
 			await deps.fs.writeFile(sourcePath, output)
 		} else {
 			const raw = await deps.fs.readFile(sourcePath)
@@ -710,7 +744,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 
 			const written = { frontmatter: resolvedFrontmatter, body: input.body }
 			const present = { frontmatter: existing.frontmatter, body: existing.content }
-			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, written, present)
+			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, written, present, input.keepListItems)
 			if (refusal) return { success: false, error: refusal }
 
 			let finalContent = input.body ?? existing.content
@@ -722,7 +756,8 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				finalContent = ensureMdxImports(finalContent, sourcePath, componentDefinitions)
 			}
 
-			await deps.fs.writeFile(sourcePath, withFrontmatterEdited(raw, resolvedFrontmatter, finalContent, finalContent !== existing.content))
+			const bodyChanged = finalContent !== existing.content
+			await deps.fs.writeFile(sourcePath, withFrontmatterEdited(raw, resolvedFrontmatter, finalContent, bodyChanged, input.keepListItems))
 		}
 
 		return { success: true, sourcePath }
@@ -739,6 +774,8 @@ export async function deleteEntry(deps: EntryOpsDeps, collection: string, slug: 
 
 	try {
 		await deps.fs.remove(sourcePath)
+		// Another entry at this path never had them.
+		deps.removedAddresses?.delete(sourcePath)
 		return { success: true, sourcePath }
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
@@ -776,6 +813,8 @@ export async function renameEntry(deps: EntryOpsDeps, collection: string, from: 
 
 	try {
 		await deps.fs.rename(moveFrom, moveTo)
+		deps.removedAddresses?.delete(sourcePath)
+		deps.removedAddresses?.delete(newSourcePath)
 	} catch (error) {
 		return { success: false, error: errorMessage(error) }
 	}

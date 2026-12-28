@@ -236,6 +236,8 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 				// CMS is only needed during dev — skip all setup during build
 				if (command !== 'dev') return
 				writesRouteMap = true
+				// Lets `Sections` render what visitors do not see. `import.meta.env.DEV` says so under Vite only.
+				Reflect.set(globalThis, '__NUASITE_EDITABLE__', true)
 
 				// Inject dev-only component preview route (prerender:false → SSR with query param access)
 				injectRoute({
@@ -374,6 +376,13 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 								s.dataset.nuasiteCms = '';
 								document.head.appendChild(s);
 							}
+							// Vite's reload announces itself like a host's (\`reloadClientScript\`), so the editor can show
+							// the change in place. Vite cannot be told to leave a reload out, but it leaves out one for the
+							// .html of another page.
+							import.meta.hot?.on('vite:beforeFullReload', (payload) => {
+								const event = new CustomEvent('nua:external-change', { cancelable: true, detail: {} });
+								if (!window.dispatchEvent(event)) payload.path = '/_nua/shown-in-place.html';
+							});
 						}
 					`,
 					)
@@ -545,6 +554,9 @@ export {
 	type PropRefs,
 	propsOf,
 	type Reference,
+	type SectionOptions,
+	type SectionProps,
+	type SectionType,
 	type Textarea,
 	type TextareaHints,
 	type TextHints,

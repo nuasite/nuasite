@@ -91,6 +91,18 @@ From the host to the editor:
   on the user's own action, confirms a delete naming the page, and warns about unsaved edits first.
   An SEO change is written at once, outside Save, Undo and Discard.
 
+## Changes of the site's files
+
+A host that reloads the page itself uses `reloadClientScript`. Before a reload it dispatches the
+cancelable event `nua:external-change` on the page's `window`, with the reported revision in
+`detail.revision`; the CMS integration does the same before a reload by Vite. The editor cancels it for
+a change it made itself on a page with sections, and shows the change in place.
+
+`Sections` leaves hidden sections out of a page unless it is told that the page is for editing: by Vite's
+`import.meta.env.DEV`, or by `globalThis.__NUASITE_EDITABLE__ = true`, which the CMS integration sets in a dev
+server. A host that renders previews in another process sets it there itself, and never where pages for
+visitors are rendered. Without it hidden sections cannot be shown again in the editor.
+
 ## Theming
 
 The editor draws its controls in a shadow root, from CSS variables. A host sets them with
@@ -100,7 +112,9 @@ The editor draws its controls in a shadow root, from CSS variables. A host sets 
   `neutral`, near-black on white with small radii, meant for an editor inside a host.
 - `theme` overrides: colors as hex (`primary`, `secondary`, `background`, `card`, `text`,
   `textMuted`, `dark` for the floating controls over the page), `borderRadius` (`sharp`, `soft`,
-  `rounded`), `shadowStyle` (`none`, `soft`, `brutalist`), `fontFamily`.
+  `rounded`), `shadowStyle` (`none`, `soft`, `brutalist`), `fontFamily`. For the bar over a section
+  (experimental) also `controlSize` (`compact`, `regular`, `large`; at least 40px for a finger) and
+  `iconWeight` (`light`, `regular`, `bold`). `dark` may be a light color: what is on it turns dark.
 
 Only those values pass, and only in those forms: a host cannot inject other CSS into the editor,
 and nothing it sends reaches the site's own styles. A partner matches its look with a preset and a

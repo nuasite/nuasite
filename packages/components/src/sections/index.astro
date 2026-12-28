@@ -1,0 +1,17 @@
+---
+import Items from './Items.astro'
+import type { SectionsProps } from './types'
+
+export type Props = SectionsProps
+
+const { field, components, as = 'div', ...rest } = Astro.props as SectionsProps
+const list = { ...rest, 'data-nua-list': field.address, 'data-nua-sections': true }
+
+// Each tag is written out: Astro moves the scripts of what is in a tag named by a variable in front of it,
+// and the editor has to see which section a script came with.
+---
+
+{as === 'div' && <div {...list}><Items field={field} components={components} /></div>}
+{as === 'main' && <main {...list}><Items field={field} components={components} /></main>}
+{as === 'section' && <section {...list}><Items field={field} components={components} /></section>}
+{as === 'article' && <article {...list}><Items field={field} components={components} /></article>}

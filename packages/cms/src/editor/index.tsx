@@ -21,6 +21,7 @@ import { PlainTextChip } from './components/plain-text-chip.tsx'
 import { RedirectCountdown } from './components/redirect-countdown.tsx'
 import { RedirectsManager } from './components/redirects-manager.tsx'
 import { ReferencePicker } from './components/reference-picker.tsx'
+import { SectionTools } from './components/section-tools.tsx'
 import { SelectionHighlight } from './components/selection-highlight.tsx'
 import { SeoEditor } from './components/seo-editor.tsx'
 import { TextStyleToolbar } from './components/text-style-toolbar.tsx'
@@ -695,6 +696,11 @@ const CmsUI = () => {
 						collectionDefinitions={Object.keys(collectionDefinitions).length > 0 ? collectionDefinitions : undefined}
 					/>
 				)}
+			</ErrorBoundary>
+
+			{/* After the toolbar: the settings of a section open over it. */}
+			<ErrorBoundary componentName="SectionTools">
+				<SectionTools visible={isEditing && inlineEditingEnabled} apiBase={config.apiBase} />
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Text Style Toolbar">

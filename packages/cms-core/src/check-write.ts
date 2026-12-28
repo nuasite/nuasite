@@ -160,8 +160,9 @@ const throwFinding = (configFile: string, action: string, threw: string): CheckF
  *
  * `field.type` is not enough on its own: `z.array(reference('tags'))` parses to a `reference`
  * with `isArray`, no `type` and no `itemType`, which is exactly the shape that went unchecked.
+ * A list of sections (`n.sections`) has no such button: a section is added on the page, from the presets of its type.
  */
-const isListField = (field: ParsedField): boolean => field.type === 'array' || field.reference?.isArray === true
+const isListField = (field: ParsedField): boolean => !field.sections && (field.type === 'array' || field.reference?.isArray === true)
 
 /**
  * The item type of a list of scalars, or `undefined` for a list of objects.

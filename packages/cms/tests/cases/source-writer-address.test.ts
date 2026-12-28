@@ -90,6 +90,21 @@ describe('the addresses in formatted text', () => {
 			expect(write(path, 'title: Peas', 'Peas', 'Note:peas')).toMatchObject({ success: true })
 		})
 
+		test('a field of a section is checked by the type the section declares', () => {
+			const path = 'src/content/articles/peas.yaml'
+			const manifest = definition(path)
+			const fields = [{ name: 'target', type: 'url' as const, required: false }]
+			manifest.collectionDefinitions!.articles!.fields = [
+				{ name: 'sections', type: 'array', itemType: 'object', required: true, sections: [{ type: 'promo', fields }] },
+			]
+			const content = 'sections:\n  - type: promo\n    target: /page\n'
+			const change = { cmsId: 'cms-0', sourcePath: path, sourceLine: 3, sourceSnippet: '    target: /page', originalValue: '/page' }
+			expect(applyTextChange(content, { ...change, newValue: 'javascript:x' }, manifest)).toMatchObject({
+				error: expect.stringContaining('in the field "sections > target"'),
+			})
+			expect(applyTextChange(content, { ...change, newValue: '/other' }, manifest)).toMatchObject({ success: true })
+		})
+
 		test.each([
 			['src/content/articles/peas.md', 'link: /page'],
 			['src/data/menu.yaml', 'link: /page'],
