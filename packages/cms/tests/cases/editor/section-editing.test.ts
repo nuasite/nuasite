@@ -18,7 +18,9 @@ import type { CmsConfig, CmsManifest } from '../../../src/editor/types'
 // the page shows, so nothing done here, an undo included, is written over somebody else's change.
 
 const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', debug: false }
-const LIST = 'home/home#sections'
+/** No other test file writes to this entry: after a list item action the editor writes no more to one until the page loads anew. */
+const ENTRY = 'composed/composed#'
+const LIST = `${ENTRY}sections`
 
 type Section = { type: string; title: string; background?: string; hidden?: boolean }
 
@@ -60,18 +62,18 @@ function manifest(): CmsManifest {
 	file.forEach(({ title }, at) => {
 		const id = `cms-${at}`
 		const fieldPath = `sections.${at}.title`
-		const source = { sourcePath: 'src/content/home.yaml', sourceLine: at + 1 }
-		entries[id] = { id, tag: 'p', text: title, ...source, fieldAddress: `home/home#${fieldPath}`, fieldPath }
+		const source = { sourcePath: 'src/content/composed.yaml', sourceLine: at + 1 }
+		entries[id] = { id, tag: 'p', text: title, ...source, fieldAddress: `${ENTRY}${fieldPath}`, fieldPath }
 	})
 	const fields = ['title', 'background'].map(name => ({ name, type: 'text' as const, required: false }))
 	const sections = ['hero', 'cards'].map(type => ({ type, fields }))
-	const home = { name: 'home', fields: [{ name: 'sections', type: 'array' as const, required: true, sections }] }
-	return { entries, components: {}, componentDefinitions: {}, collectionDefinitions: { home } } as unknown as CmsManifest
+	const composed = { name: 'composed', fields: [{ name: 'sections', type: 'array' as const, required: true, sections }] }
+	return { entries, components: {}, componentDefinitions: {}, collectionDefinitions: { composed } } as unknown as CmsManifest
 }
 
 /** The field routes, for what the tests use of them. */
 function write(route: string, body: { address: string; index?: number; value?: unknown }): void {
-	const [, at, name] = body.address.slice('home/home#'.length).split('.')
+	const [, at, name] = body.address.slice(ENTRY.length).split('.')
 	const index = Number(at)
 	if (route === 'move-item') file.splice(body.index!, 0, ...file.splice(index, 1))
 	else if (route === 'remove-item') file.splice(index, 1)
@@ -97,7 +99,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
 		return Response.json({ success: true, sourceHash: hash() })
 	}
 	if (url.includes('/field?address=')) {
-		const [, at] = decodeURIComponent(url.split('address=')[1]!).slice('home/home#'.length).split('.')
+		const [, at] = decodeURIComponent(url.split('address=')[1]!).slice(ENTRY.length).split('.')
 		return Response.json({ value: at === undefined ? file : file[Number(at)], sourceHash: hash() })
 	}
 	if (url.endsWith('.json') || url.includes('.json?')) return Response.json(manifest())
