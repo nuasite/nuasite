@@ -11,8 +11,8 @@ import { newRepeaterItem } from '@nuasite/cms-core/editor-write-model'
 import { type FieldDefinition, parseFieldAddress, type SectionTypeDefinition } from '@nuasite/cms-types'
 import { computed, signal } from '@preact/signals'
 import { declaredField } from '../handlers/field-ops.ts'
-import { fieldEntryKey } from './api.ts'
-import { followPageUpdate, holdSavesFor, listItemPosition, readyEntryHash, setEntryHash } from './editor.ts'
+import { fieldEntryKey, readFieldHash } from './api.ts'
+import { followPageUpdate, holdSavesFor, listItemPosition, readyEntryHash, setEntryHash, watchEntryWrites } from './editor.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { addWrittenSteps, clearHistory } from './history.ts'
 import {
@@ -22,12 +22,16 @@ import {
 	emptySection,
 	fetchRender,
 	findList,
+	isHidden,
 	isSameRender,
 	keepInPlace,
 	liveSections,
 	matchShown,
+	type PageRender,
 	ReloadNeeded,
 	sectionsOf,
+	ServerUnreachable,
+	setHidden,
 	shapeOf,
 	type ShownPage,
 	shownRevision,
@@ -67,9 +71,7 @@ export function readSection(manifest: CmsManifest, element: HTMLElement): PageSe
 	const type = element.getAttribute('data-nua-section') ?? ''
 	const definition = sectionTypesOf(manifest, position.list).find(section => section.type === type)
 	const { address, list, index, count } = position
-	// `hidden` stands on both, so a section with no component is told apart by its own mark.
-	const hidden = element.hasAttribute('hidden') && !element.hasAttribute('data-nua-section-missing')
-	return { element, list, address, index, count, type, hidden, definition }
+	return { element, list, address, index, count, type, hidden: isHidden(element), definition }
 }
 
 /** What a section type offers in the picker: each preset, or the type with its required fields blank. */
@@ -139,36 +141,75 @@ export const sectionsVersion = signal(0)
 /** Counts the times the page came to show what the file says. */
 export const renderedVersion = signal(0)
 
+/**
+ * The hash of each entry's file the page's sections are from, by `<collection>/<id>`: read before the render
+ * the page shows was asked for, and moved on by the writes made here. An operation names a section by its
+ * place, so it is written under this hash only. Under a newer one the place could be another section's.
+ */
+const pageHashes = new Map<string, string>()
+
+const entryOf = (step: Step) => fieldEntryKey(step.list)
+
 function setSteps(undo: Step[], redo: Step[]): void {
 	undoSteps.value = undo.slice(-MAX_STEPS)
 	redoSteps.value = redo
 	storeSteps()
 }
 
+interface StoredSteps {
+	path: string
+	/** The files' hashes after the last step. */
+	hashes: Record<string, string>
+	undo: Step[]
+	redo: Step[]
+}
+
 /** The steps outlive a reload of the page. */
 function storeSteps(): void {
+	const stored: StoredSteps = {
+		path: window.location.pathname,
+		hashes: Object.fromEntries(pageHashes),
+		undo: undoSteps.value,
+		redo: redoSteps.value,
+	}
 	try {
-		sessionStorage.setItem(STEPS_KEY, JSON.stringify({ path: window.location.pathname, undo: undoSteps.value, redo: redoSteps.value }))
+		sessionStorage.setItem(STEPS_KEY, JSON.stringify(stored))
 	} catch {
 		// Full or not allowed: undo works until the page reloads.
 	}
 }
 
-function restoreSteps(): void {
-	undoSteps.value = []
-	redoSteps.value = []
+function storedSteps(): StoredSteps | null {
 	try {
-		const stored: { path: string; undo: Step[]; redo: Step[] } | null = JSON.parse(sessionStorage.getItem(STEPS_KEY) ?? 'null')
-		if (stored?.path !== window.location.pathname) return
-		undoSteps.value = stored.undo
-		redoSteps.value = stored.redo
+		const stored: StoredSteps | null = JSON.parse(sessionStorage.getItem(STEPS_KEY) ?? 'null')
+		return stored?.path === window.location.pathname && stored.hashes ? stored : null
 	} catch {
 		// Not readable: nothing to take back.
+		return null
 	}
 }
 
-const fits = (step: Step | undefined, shape: 'before' | 'after') => {
-	const list = step && findList(step.list)
+/** The files' hashes now, of every entry the page has a list of sections from. One that cannot be read is left out. */
+async function readHashes(): Promise<Map<string, string>> {
+	const addresses = new Map([...document.querySelectorAll('[data-nua-sections]')].map(list => [fieldEntryKey(addressOf(list)), addressOf(list)]))
+	const read = await Promise.all([...addresses].map(async ([key, address]) => ({ key, hash: await readFieldHash(apiBase, address) })))
+	return new Map(read.flatMap(({ key, hash }): Array<[string, string]> => hash === undefined ? [] : [[key, hash]]))
+}
+
+const isOfOtherFile = (hashes: ReadonlyMap<string, string>) => [...hashes].some(([key, hash]) => pageHashes.get(key) !== hash)
+
+/** The page shows the files of these hashes. Steps in a file someone else changed go: they would undo that change too. */
+function followFiles(hashes: ReadonlyMap<string, string>): void {
+	if (!isOfOtherFile(hashes)) return
+	const isKept = (step: Step) => pageHashes.get(entryOf(step)) === (hashes.get(entryOf(step)) ?? pageHashes.get(entryOf(step)))
+	const [undo, redo] = [undoSteps.value.filter(isKept), redoSteps.value.filter(isKept)]
+	if (undo.at(-1) !== undoSteps.value.at(-1)) lastOperation.value = null
+	for (const [key, hash] of hashes) pageHashes.set(key, hash)
+	setSteps(undo, redo)
+}
+
+const fits = (step: Step, shape: 'before' | 'after') => {
+	const list = findList(step.list)
 	return !!list && shapeOf(list) === step[shape]
 }
 
@@ -216,7 +257,7 @@ function showOperation(list: HTMLElement, operation: Operation, inverse: Operati
 			return added
 		}
 		case 'hide':
-			section?.toggleAttribute('hidden', operation.hidden)
+			if (section) setHidden(section, operation.hidden)
 			return section ?? null
 		case 'set':
 			if (section) edited.add(section)
@@ -236,6 +277,8 @@ interface QueuedOperation {
 	/** The page and the steps from before it. */
 	sections: Array<{ element: HTMLElement; hidden: boolean }>
 	steps: [undo: Step[], redo: Step[]]
+	/** Told whether the operation was written. */
+	onDone: (isWritten: boolean) => void
 }
 
 const queue: QueuedOperation[] = []
@@ -249,26 +292,29 @@ let shown: ShownPage | null = null
 /** The first render, to compare the next ones with. Nothing is written before it is here: later it would be another page. */
 let shownLoading: Promise<void> = Promise.resolve()
 
-function perform(list: HTMLElement, operation: Operation, inverse: Operation): HTMLElement | null {
+function perform(list: HTMLElement, operation: Operation, inverse: Operation, onDone: QueuedOperation['onDone'] = () => {}): HTMLElement | null {
 	queue.push({
 		list,
 		operation,
 		inverse,
-		sections: sectionsOf(list).map(element => ({ element, hidden: element.hasAttribute('hidden') })),
+		sections: sectionsOf(list).map(element => ({ element, hidden: isHidden(element) })),
 		steps: [undoSteps.value, redoSteps.value],
+		onDone,
 	})
 	const section = showOperation(list, operation, inverse)
 	// Its steps are older than any of the texts from here on.
 	clearHistory()
 	sectionsVersion.value++
+	// It is written before the page is asked for again.
+	wake?.()
 	run()
 	return section
 }
 
-function doStep(list: HTMLElement, label: string, redo: Operation, undo: Operation): HTMLElement | null {
+function doStep(list: HTMLElement, label: string, redo: Operation, undo: Operation, onDone?: QueuedOperation['onDone']): HTMLElement | null {
 	const before = shapeOf(list)
 	const steps = undoSteps.value
-	const section = perform(list, redo, undo)
+	const section = perform(list, redo, undo, onDone)
 	setSteps([...steps, { list: addressOf(list), label, redo, undo, before, after: shapeOf(list) }], [])
 	lastOperation.value = { label }
 	return section
@@ -276,8 +322,9 @@ function doStep(list: HTMLElement, label: string, redo: Operation, undo: Operati
 
 function stepBack(): void {
 	const step = undoSteps.value.at(-1)
-	const list = step && findList(step.list)
-	if (!step || !list || !fits(step, 'after')) return dropSteps()
+	if (!step) return
+	const list = findList(step.list)
+	if (!list || !fits(step, 'after')) return dropSteps()
 	const [undo, redo] = [undoSteps.value, redoSteps.value]
 	bringIntoView(perform(list, step.undo, step.redo))
 	setSteps(undo.slice(0, -1), [...redo, step])
@@ -286,8 +333,9 @@ function stepBack(): void {
 
 function stepForward(): void {
 	const step = redoSteps.value.at(-1)
-	const list = step && findList(step.list)
-	if (!step || !list || !fits(step, 'before')) return dropSteps()
+	if (!step) return
+	const list = findList(step.list)
+	if (!list || !fits(step, 'before')) return dropSteps()
 	const [undo, redo] = [undoSteps.value, redoSteps.value]
 	bringIntoView(perform(list, step.redo, step.undo))
 	setSteps([...undo, step], redo.slice(0, -1))
@@ -334,6 +382,7 @@ async function work(): Promise<void> {
 			isReported = false
 			// The write filled in what taking the operation back needs.
 			storeSteps()
+			next.onDone(true)
 		} catch (error) {
 			takeBack(next)
 			signals.showToast(error instanceof Error ? error.message : TEXTS.notChanged, 'error')
@@ -345,19 +394,24 @@ async function work(): Promise<void> {
 
 /** Put the page back as it was before a refused operation and all after it. */
 function takeBack({ list, sections, steps }: QueuedOperation): void {
-	queue.length = 0
+	const refused = queue.splice(0)
 	arrange(list, sections.map(({ element }) => element))
-	for (const { element, hidden } of sections) element.toggleAttribute('hidden', hidden)
+	for (const { element, hidden } of sections) setHidden(element, hidden)
 	setSteps(...steps)
 	lastOperation.value = null
 	sectionsVersion.value++
+	// The last one first, as each goes back to what was before it.
+	for (const { onDone } of refused.reverse()) onDone(false)
 }
 
 async function write({ list, operation, inverse }: QueuedOperation): Promise<void> {
 	const address = addressOf(list)
 	const key = fieldEntryKey(address)
-	const baseHash = await readyEntryHash(key)
-	if (baseHash === undefined) throw new Error(TEXTS.hashMissing)
+	// Without a render the page is known to show, its places in the file are not certain. `refresh` gets one, or reloads.
+	if (!shown) throw new Error(TEXTS.notChanged)
+	const isWritable = await readyEntryHash(key) !== undefined
+	const baseHash = pageHashes.get(key)
+	if (!isWritable || baseHash === undefined) throw new Error(TEXTS.hashMissing)
 	const send = async (route: string, body: Record<string, unknown>) => {
 		const res = await fetchWithTimeout(`${apiBase}/field/${route}`, {
 			method: 'POST',
@@ -368,6 +422,8 @@ async function write({ list, operation, inverse }: QueuedOperation): Promise<voi
 		const result: { success?: boolean; error?: string; sourceHash?: string } = await res.json().catch(() => ({}))
 		if (!res.ok || !result.success) throw new Error(result.error ?? `${TEXTS.notChanged} (${res.status})`)
 		setEntryHash(key, result.sourceHash)
+		if (result.sourceHash) pageHashes.set(key, result.sourceHash)
+		else pageHashes.delete(key)
 	}
 	const read = async (index: number) => {
 		const value = await readValue(apiBase, `${address}.${index}`)
@@ -419,6 +475,8 @@ async function write({ list, operation, inverse }: QueuedOperation): Promise<voi
 const RENDER_MS = 6000
 /** A dev server reports a change more than once, the first time before the page has it. */
 const SETTLE_MS = 1500
+/** How often a server that cannot be reached is tried. */
+const UNREACHABLE_MS = 3000
 /** How long after a write a change the server reports is taken for that write, and not for work on the site's code. */
 const OWN_CHANGE_MS = 10000
 
@@ -439,21 +497,50 @@ function nextTry(delay: number): Promise<void> {
 	})
 }
 
+/** The page as the server renders it, with the hashes of its files; null while the server cannot be reached. */
+async function askForPage(): Promise<{ hashes: Map<string, string>; render: PageRender } | null> {
+	// The hashes first: a change written between the two is then refused by the next write, not overwritten.
+	const hashes = await readHashes()
+	try {
+		return { hashes, render: await fetchRender() }
+	} catch (error) {
+		if (error instanceof ServerUnreachable) return null
+		throw error
+	}
+}
+
 /** Ask for the page until it has the last operation in it, and show what is different there. */
 async function refresh(): Promise<void> {
-	const started = Date.now()
+	let started = Date.now()
 	try {
-		if (!shown) throw new ReloadNeeded('The page is not the one the server renders')
 		for (let delay = 100;; delay = Math.min(delay * 2, 1000)) {
-			const render = await fetchRender()
+			const answer = await askForPage()
 			// Operations done meanwhile are written first; the page is asked for after them.
 			if (queue.length > 0) return void (isStale = true)
+			if (!answer) {
+				await nextTry(UNREACHABLE_MS)
+				if (queue.length > 0) return void (isStale = true)
+				started = Date.now()
+				continue
+			}
+			const { hashes, render } = answer
+			shown ??= matchShown(render, liveSections())
+			if (!shown) throw new ReloadNeeded('The page is not the one the server renders')
+			// Someone else changed the file. The server can answer with the page from before that for a moment.
+			if (isOfOtherFile(hashes) && Date.now() - started <= SETTLE_MS) {
+				await nextTry(delay)
+				if (queue.length > 0) return void (isStale = true)
+				continue
+			}
 			const isSame = isSameRender(shown.render, render)
 			if (isAwaitingRender) {
 				const waited = Date.now() - started
 				const isDone = showsOperations(shown, render, edited)
 				// The server went through the change and the page is the same: it does not show what was written.
-				if (isSame && isDone && (waited > RENDER_MS || (isReported && waited > SETTLE_MS))) break
+				if (isSame && isDone && (waited > RENDER_MS || (isReported && waited > SETTLE_MS))) {
+					followFiles(hashes)
+					break
+				}
 				if (isSame || !isDone) {
 					if (waited > RENDER_MS && isSame) throw new ReloadNeeded('The server did not render the change')
 					if (waited <= RENDER_MS) {
@@ -463,10 +550,11 @@ async function refresh(): Promise<void> {
 					}
 				}
 			} else if (isSame) {
-				return
+				return followFiles(hashes)
 			}
 			const isShown = await showRender(shown, render, () => queue.length === 0, change => {
 				shown = change.shown
+				followFiles(hashes)
 				for (const [from, to] of change.replaced) successors.set(from, to)
 				followPageUpdate(change.ids)
 			})
@@ -509,18 +597,42 @@ function dirtyElements(): HTMLElement[] {
 /** Whether the page has a list of sections. */
 export const hasSections = () => document.querySelector('[data-nua-sections]') !== null
 
+/** Get the render the loaded page is of, the hashes of its files, and the steps stored for those files. */
+async function loadShown(): Promise<void> {
+	const url = window.location.href
+	const live = liveSections()
+	const answer = await askForPage().catch(() => null)
+	if (!answer || window.location.href !== url) return
+	shown = matchShown(answer.render, live)
+	if (!shown) return
+	for (const [key, hash] of answer.hashes) pageHashes.set(key, hash)
+	const stored = storedSteps()
+	if (!stored) return
+	// The file is another one than the last step left: the steps would undo what someone else did.
+	const isKept = (step: Step) => stored.hashes[entryOf(step)] !== undefined && stored.hashes[entryOf(step)] === pageHashes.get(entryOf(step))
+	// An operation done while this loaded comes after them.
+	const isNew = undoSteps.value.length > 0
+	setSteps([...stored.undo.filter(isKept), ...undoSteps.value], isNew ? [] : stored.redo.filter(isKept))
+}
+
 /** Keep the page's sections in step with the server while it is edited. */
 export function watchSections(base: string): () => void {
 	apiBase = base
 	const load = () => {
 		shown = null
-		restoreSteps()
+		pageHashes.clear()
+		undoSteps.value = []
+		redoSteps.value = []
 		lastOperation.value = null
-		if (!hasSections()) return
-		const live = liveSections()
-		shownLoading = fetchRender().then(render => void (shown = matchShown(render, live)), () => {})
+		if (hasSections()) shownLoading = loadShown()
 	}
 	load()
+	const stopWrites = watchEntryWrites((key, before, after) => {
+		// Written over a change the page does not show: its places in the file are as old as they were.
+		if (pageHashes.get(key) !== before) return
+		pageHashes.set(key, after)
+		storeSteps()
+	})
 	const stopSteps = addWrittenSteps({
 		canUndo: computed(() => undoSteps.value.length > 0),
 		canRedo: computed(() => redoSteps.value.length > 0),
@@ -540,6 +652,7 @@ export function watchSections(base: string): () => void {
 	return () => {
 		stopSteps()
 		stopSaves()
+		stopWrites()
 		window.removeEventListener('nua:external-change', onExternalChange)
 		document.removeEventListener('astro:page-load', load)
 	}
@@ -575,7 +688,9 @@ export function addSection(list: HTMLElement, index: number, label: string, valu
 	return added
 }
 
-/** Write the fields a settings form changed. */
-export function changeSection({ list, index }: PageSection, changes: SectionChanges): void {
-	doStep(list, TEXTS.done.set, { kind: 'set', index, changes }, { kind: 'set', index, changes: { values: {}, without: [] } })
+/** Write the fields a settings form changed. Says whether they were written. */
+export function changeSection({ list, index }: PageSection, changes: SectionChanges): Promise<boolean> {
+	return new Promise(resolve => {
+		doStep(list, TEXTS.done.set, { kind: 'set', index, changes }, { kind: 'set', index, changes: { values: {}, without: [] } }, resolve)
+	})
 }

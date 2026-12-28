@@ -25,7 +25,7 @@ function changesOf(before: SectionValue, after: SectionValue): SectionChanges {
 export function SectionSettings({ apiBase, section, onSave, onClose }: {
 	apiBase: string
 	section: PageSection
-	onSave: (changes: SectionChanges) => void
+	onSave: (changes: SectionChanges) => Promise<boolean>
 	onClose: () => void
 }) {
 	/** What the file says, and what the form does. */
@@ -101,8 +101,9 @@ export function SectionSettings({ apiBase, section, onSave, onClose }: {
 				<PrimaryButton
 					onClick={() => {
 						if (!value || !saved) return
-						onSave(changesOf(saved, value))
 						setSaved(value)
+						// Refused, the values stay in the form to be saved again.
+						void onSave(changesOf(saved, value)).then(isWritten => isWritten || setSaved(saved))
 					}}
 					disabled={!isChanged}
 				>

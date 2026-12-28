@@ -125,7 +125,7 @@ describe('a new render of the page', () => {
 		const shown = load(render([['hero', 'A']]))
 		const [a] = live()
 		const next = render([['hero', 'A']])
-		sectionsOf(next.body.querySelector('main')!)[0]!.setAttribute('hidden', '')
+		sectionsOf(next.body.querySelector('main')!)[0]!.setAttribute('data-nua-section-hidden', 'true')
 		await show(shown, next)
 		expect(live()).toEqual([a!])
 		expect(a!.hasAttribute('hidden')).toBe(true)
