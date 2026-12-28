@@ -171,11 +171,22 @@ export interface PageMatch {
  * from the start and from the end is matched first, which keeps repeated texts apart. Between them an
  * element is found by content nothing else there has, by its field, or by its place when as many elements
  * came out as went in. One found in no way is missing. Two elements that render the same in the same
- * place cannot be told apart: the first one is taken.
+ * place cannot be told apart: the first one is taken. `known` are the new IDs of elements that whoever
+ * changed the page left in it, by their old ones: those are not searched for.
  */
-export function matchPageElements(before: PageElement[], after: PageElement[]): PageMatch {
+export function matchPageElements(before: PageElement[], after: PageElement[], known?: ReadonlyMap<string, string>): PageMatch {
 	const matched = new Map<string, PageElement>()
 	const guessed = new Set<string>()
+	if (known?.size) {
+		const byId = new Map(after.map(el => [el.id, el]))
+		for (const { id } of before) {
+			const next = byId.get(known.get(id) ?? '')
+			if (next) matched.set(id, next)
+		}
+		const found = new Set(matched.values())
+		before = before.filter(({ id }) => !matched.has(id))
+		after = after.filter(el => !found.has(el))
+	}
 	let start = 0
 	while (start < before.length && start < after.length && before[start]!.key === after[start]!.key) {
 		matched.set(before[start]!.id, after[start]!)

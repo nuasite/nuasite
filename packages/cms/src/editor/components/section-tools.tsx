@@ -2,28 +2,35 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import {
 	addSection,
-	forgetSectionResult,
+	changeSection,
+	currentElement,
+	duplicateSection,
+	hasSections,
+	lastOperation,
+	moveSection,
 	type PageSection,
 	readSection,
-	readSectionResult,
-	runSectionAction,
-	saveSection,
-	type SectionResult,
+	removeSection,
+	sectionsVersion,
 	sectionTypesOf,
 	setSectionHidden,
-	undoSectionResult,
+	undoOperation,
+	watchSections,
 } from '../section-editing.ts'
 import * as signals from '../signals.ts'
+import { STRINGS } from '../strings.ts'
 import { SectionPicker } from './section-picker.tsx'
 import { SectionSettings } from './section-settings.tsx'
+
+const TEXTS = STRINGS.section
 
 const ICONS = {
 	settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6',
 	up: 'M12 19V5M5 12l7-7 7 7',
 	down: 'M12 5v14M19 12l-7 7-7-7',
 	duplicate: 'M8 8h11v11H8zM5 16V5h11',
-	hide: 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a14 14 0 0 1-2.6 3.4M6.5 7.6A14 14 0 0 0 2.500 12c1 2 4.500 6 9.500 6a9.700 9.700 0 0 0 4-.9',
-	show: 'M2.500 12C3.500 10 7 6 12 6s8.500 4 9.500 6c-1 2-4.500 6-9.500 6s-8.500-4-9.500-6zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
+	hide: 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a14 14 0 0 1-2.6 3.4M6.5 7.6A14 14 0 0 0 2.5 12c1 2 4.5 6 9.5 6a9.7 9.7 0 0 0 4-.9',
+	show: 'M2.5 12C3.5 10 7 6 12 6s8.5 4 9.5 6c-1 2-4.5 6-9.5 6s-8.5-4-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
 	add: 'M12 5v14M5 12h14',
 	remove: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
 }
@@ -31,102 +38,135 @@ const ICONS = {
 /** Shown while editing: what a visitor does not see is brought into view, faded. */
 const HIDDEN_STYLE = '[data-nua-section][hidden]{display:block!important;opacity:.45;outline:2px dashed currentColor;outline-offset:-8px}'
 
+/** How long the notice of the last operation stays; undo works after it too. */
+const NOTICE_MS = 10000
+
 /** Where the picker adds: into which list, before which index. */
 type Place = { list: HTMLElement; index: number }
 
 /**
- * Controls for a page put together from sections (`Sections` of `@nuasite/components`): a toolbar over
- * the section under the pointer, a button that adds one below it, the settings of a section, and a bar
- * to take the last operation back. As with list items, each operation reloads the page, so unsaved text
- * is to be saved first.
+ * Controls for a page put together from sections (`Sections` of `@nuasite/components`, experimental): a
+ * toolbar over the section the pointer or the focus is in, a button that adds one below it, the settings of
+ * a section, and a notice to take the last operation back. From the keyboard, Alt+F10 goes from a section
+ * to its toolbar and Escape back.
  */
 export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: string }) {
 	const manifest = signals.manifest.value
-	const [element, setElement] = useState<HTMLElement | null>(null)
+	const [selected, setSelected] = useState<HTMLElement | null>(null)
 	const [, redraw] = useState(0)
-	const [busy, setBusy] = useState(false)
 	const [place, setPlace] = useState<Place | null>(null)
-	const [settings, setSettings] = useState<PageSection | null>(null)
-	const [result, setResult] = useState<SectionResult | null>(null)
+	const [settingsOf, setSettingsOf] = useState<HTMLElement | null>(null)
+	const barRef = useRef<HTMLDivElement>(null)
+	/** Where the focus was before the toolbar took it. */
+	const leftRef = useRef<HTMLElement | null>(null)
+	void sectionsVersion.value
 
 	useEffect(() => {
 		if (!visible) {
-			setElement(null)
+			setSelected(null)
 			setPlace(null)
-			setSettings(null)
+			setSettingsOf(null)
 			return
 		}
+		const stopWatching = watchSections(apiBase)
 		const style = document.createElement('style')
 		style.textContent = HIDDEN_STYLE
 		document.head.append(style)
 
-		void readSectionResult(apiBase).then(left => {
-			setResult(left?.result ?? null)
-			if (!left?.focus || left.result.index === undefined) return
-			const target = document.querySelector<HTMLElement>(`[data-nua-item="${CSS.escape(`${left.result.list}.${left.result.index}`)}"]`)
-			target?.scrollIntoView({ block: 'center' })
-			setElement(target)
-		})
-
-		const onOver = (event: MouseEvent) => {
-			const target = event.target
+		const select = ({ target }: Event) => {
 			// The editor's own controls sit in a shadow root: over them the section stays the same.
 			if (!(target instanceof Element) || target.shadowRoot) return
-			setElement(target.closest<HTMLElement>('[data-nua-section]'))
+			setSelected(target.closest<HTMLElement>('[data-nua-section]'))
 		}
 		const onMove = () => redraw(count => count + 1)
-		document.addEventListener('mouseover', onOver)
+		const onKey = (event: KeyboardEvent) => {
+			if (!event.altKey || event.key !== 'F10' || !barRef.current) return
+			event.preventDefault()
+			leftRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+			barRef.current.querySelector<HTMLElement>('button')?.focus()
+		}
+		// A touch on plain text or a background gives no mouse event on every phone.
+		const selecting = ['mouseover', 'pointerdown', 'focusin']
+		selecting.forEach(type => document.addEventListener(type, select))
+		document.addEventListener('keydown', onKey)
 		window.addEventListener('scroll', onMove, true)
 		window.addEventListener('resize', onMove)
-		// Typed text can change a section's height.
-		document.addEventListener('input', onMove)
+		// Typed text and loaded images change the height of sections.
+		const observer = new ResizeObserver(onMove)
+		observer.observe(document.body)
 		return () => {
+			stopWatching()
 			style.remove()
-			document.removeEventListener('mouseover', onOver)
+			selecting.forEach(type => document.removeEventListener(type, select))
+			document.removeEventListener('keydown', onKey)
 			window.removeEventListener('scroll', onMove, true)
 			window.removeEventListener('resize', onMove)
-			document.removeEventListener('input', onMove)
+			observer.disconnect()
 		}
 	}, [visible, apiBase])
 
-	if (!visible) return null
-
-	const run = async (operation: () => Promise<{ success: boolean; error?: string }>) => {
-		if (signals.totalDirtyCount.value > 0) {
-			signals.showToast('Save or discard your changes first', 'info')
-			return
-		}
-		setBusy(true)
-		const outcome = await operation().catch((error: unknown) => ({ success: false, error: error instanceof Error ? error.message : undefined }))
-		// Stay disabled on success: the page's indices are stale until the reload shows the new list.
-		if (outcome.success) return
-		setBusy(false)
-		signals.showToast(outcome.error ?? 'The page was not changed', 'error')
+	const read = (element: HTMLElement | null) => {
+		const current = element && currentElement(element)
+		return current?.isConnected ? readSection(manifest, current) : null
 	}
+	const settings = visible ? read(settingsOf) : null
+	const section = settings ?? (visible ? read(selected) : null)
 
-	const remove = async (section: PageSection) => {
+	// The host's menu would open its dialogs over these.
+	const isPanelOpen = settings !== null
+	const isPickerOpen = visible && place !== null
+	useEffect(() => {
+		signals.isSectionPanelOpen.value = isPanelOpen
+		signals.isSectionPickerOpen.value = isPickerOpen
+	}, [isPanelOpen, isPickerOpen])
+
+	if (!visible || !hasSections()) return null
+
+	const remove = async (removed: PageSection) => {
 		const confirmed = await signals.showConfirmDialog({
-			title: 'Remove section',
-			message: 'Remove this whole section from the page? Hide it instead to keep its content.',
-			confirmLabel: 'Remove',
+			title: TEXTS.removeTitle,
+			message: TEXTS.removeMessage,
+			confirmLabel: TEXTS.remove,
 			variant: 'danger',
 		})
-		if (confirmed) await run(() => runSectionAction(apiBase, section, 'remove'))
+		// It can have moved, or gone, while the dialog was open.
+		const now = confirmed ? read(removed.element) : null
+		if (!now) return
+		const next = now.element.nextElementSibling ?? now.element.previousElementSibling
+		removeSection(now)
+		setSettingsOf(null)
+		setSelected(next instanceof HTMLElement ? next : null)
 	}
 
-	const section = settings ?? (element?.isConnected ? readSection(manifest, element) : null)
+	const onBarKey = (event: KeyboardEvent) => {
+		const buttons = [...barRef.current?.querySelectorAll<HTMLElement>('button') ?? []]
+		const at = buttons.findIndex(button => button.matches(':focus'))
+		const sibling = event.key === 'ArrowUp' ? section?.element.previousElementSibling : section?.element.nextElementSibling
+		if (event.key === 'ArrowRight') buttons[(at + 1) % buttons.length]?.focus()
+		else if (event.key === 'ArrowLeft') buttons.at(at - 1)?.focus()
+		else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !settings) {
+			if (sibling instanceof HTMLElement) {
+				setSelected(sibling)
+				sibling.scrollIntoView({ block: 'nearest' })
+			}
+		} else if (event.key === 'Escape') (leftRef.current ?? section?.element.querySelector<HTMLElement>('[contenteditable="true"]'))?.focus()
+		else return
+		event.preventDefault()
+	}
+
 	const emptyLists = [...document.querySelectorAll<HTMLElement>('[data-nua-sections]')].filter(list => !list.querySelector('[data-nua-section]'))
 
 	return (
-		<>
+		<div class="cms-on-dark">
 			{section && !place && (
 				<Frame
 					section={section}
-					busy={busy}
-					onSettings={() => setSettings(section)}
-					onMove={direction => run(() => runSectionAction(apiBase, section, direction))}
-					onDuplicate={() => run(() => runSectionAction(apiBase, section, 'duplicate'))}
-					onHide={() => run(() => setSectionHidden(apiBase, section, !section.hidden))}
+					barRef={barRef}
+					onBarKey={onBarKey}
+					onSettings={() => setSettingsOf(section.element)}
+					onMove={by => setSelected(moveSection(section, by) ?? section.element)}
+					onDuplicate={() => setSelected(duplicateSection(section))}
+					onHide={() => setSectionHidden(section, !section.hidden)}
 					onRemove={() => remove(section)}
 					onAdd={() => setPlace({ list: section.list, index: section.index + 1 })}
 				/>
@@ -137,73 +177,91 @@ export function SectionTools({ visible, apiBase }: { visible: boolean; apiBase: 
 			})}
 			{settings && (
 				<SectionSettings
-					key={settings.address}
 					apiBase={apiBase}
 					section={settings}
-					busy={busy}
-					onSave={value => run(() => saveSection(apiBase, settings, value))}
-					onClose={() => setSettings(null)}
+					onSave={changes => changeSection(settings, changes)}
+					onClose={() => {
+						setSettingsOf(null)
+						barRef.current?.querySelector<HTMLElement>('button')?.focus()
+					}}
 				/>
 			)}
 			{place && (
 				<SectionPicker
 					types={sectionTypesOf(manifest, place.list)}
-					busy={busy}
-					onPick={(label, value) => run(() => addSection(apiBase, place.list, place.index, label, value))}
+					onPick={(label, value) => {
+						setSelected(addSection(place.list, Math.min(place.index, place.list.children.length), label, value))
+						setPlace(null)
+					}}
 					onClose={() => setPlace(null)}
 				/>
 			)}
-			{result && !settings && !place && (
+			{!settings && !place && <LastOperation />}
+		</div>
+	)
+}
+
+/** What was done last, with a button to take it back. */
+function LastOperation() {
+	const operation = lastOperation.value
+	useEffect(() => {
+		if (!operation) return
+		const timer = setTimeout(() => {
+			if (lastOperation.value === operation) lastOperation.value = null
+		}, NOTICE_MS)
+		return () => clearTimeout(timer)
+	}, [operation])
+	return (
+		<div role="status" class="fixed inset-x-0 top-4 mx-auto w-fit" style={{ zIndex: Z_INDEX.MODAL }}>
+			{operation && (
 				<div
-					class="fixed inset-x-0 top-4 mx-auto flex w-fit items-center gap-3 whitespace-nowrap rounded-cms-pill bg-cms-dark py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg"
-					style={{ zIndex: Z_INDEX.MODAL }}
+					class="flex items-center gap-3 whitespace-nowrap rounded-cms-pill border border-white/10 bg-cms-dark py-1.5 pl-4 pr-1.5 text-sm text-white shadow-cms-lg"
 					data-cms-ui
 				>
-					{result.label}
+					{operation.label}
 					<button
 						type="button"
-						disabled={busy}
-						onClick={() => run(() => undoSectionResult(apiBase, result))}
-						class="rounded-cms-pill bg-white/15 px-3 py-1 font-medium hover:bg-white/25 cursor-pointer"
+						onClick={undoOperation}
+						class="cursor-pointer rounded-cms-pill bg-white/15 px-3 py-1 font-medium hover:bg-white/25 pointer-coarse:py-2"
 						data-cms-ui
 					>
-						Undo
+						{TEXTS.undo}
 					</button>
 					<button
 						type="button"
-						aria-label="Close"
+						aria-label={TEXTS.close}
 						onClick={() => {
-							forgetSectionResult()
-							setResult(null)
+							lastOperation.value = null
 						}}
-						class="px-2 text-white/60 hover:text-white cursor-pointer"
+						class="cursor-pointer px-2 text-white/60 hover:text-white"
 						data-cms-ui
 					>
 						×
 					</button>
 				</div>
 			)}
-		</>
+		</div>
 	)
 }
 
 /** The outline, toolbar and add button of one section. */
-function Frame({ section, busy, onSettings, onMove, onDuplicate, onHide, onRemove, onAdd }: {
+function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onHide, onRemove, onAdd }: {
 	section: PageSection
-	busy: boolean
+	barRef: { current: HTMLDivElement | null }
+	onBarKey: (event: KeyboardEvent) => void
 	onSettings: () => void
-	onMove: (direction: 'up' | 'down') => void
+	onMove: (by: -1 | 1) => void
 	onDuplicate: () => void
 	onHide: () => void
 	onRemove: () => void
 	onAdd: () => void
 }) {
-	const barRef = useRef<HTMLDivElement>(null)
 	const rect = section.element.getBoundingClientRect()
 	const { definition, hidden, index, count } = section
 	if (rect.bottom < 0 || rect.top > window.innerHeight) return null
 	// In view for as long as any of the section is.
 	const top = Math.min(Math.max(rect.top + 8, 8), rect.bottom - 44)
+	const label = definition?.label ?? section.type
 	return (
 		<>
 			<div
@@ -215,45 +273,57 @@ function Frame({ section, busy, onSettings, onMove, onDuplicate, onHide, onRemov
 					height: rect.height,
 					zIndex: Z_INDEX.HIGHLIGHT,
 					// Two tones, so the frame shows on a light section and on a dark one.
-					boxShadow: 'inset 0 0 0 2px #1a1a1a, inset 0 0 0 4px var(--color-cms-primary)',
+					boxShadow: 'inset 0 0 0 2px var(--color-cms-primary), inset 0 0 0 3px var(--color-cms-primary-text)',
 				}}
 				data-cms-ui
 			/>
 			<div
 				ref={barRef}
-				class="fixed flex items-center gap-0.5 rounded-cms-pill bg-cms-dark py-1 pl-3 pr-1 shadow-lg"
+				role="toolbar"
+				aria-label={TEXTS.toolbar(label)}
+				onKeyDown={onBarKey}
+				class="fixed flex items-center gap-0.5 rounded-cms-pill border border-white/10 bg-cms-dark py-1 pl-3 pr-1 shadow-cms-lg"
 				style={{ top, left: Math.max(rect.left + 8, 8), zIndex: Z_INDEX.SELECTION }}
 				data-cms-ui
 			>
-				<span class="mr-1 max-w-[7rem] truncate text-xs font-medium text-white">
-					{definition?.label ?? section.type}
-					{hidden && <span class="text-white/50"> (hidden)</span>}
+				<span class="mr-1 max-w-[7rem] truncate text-xs font-medium text-white pointer-coarse:max-w-[4rem]">
+					{label}
+					{hidden && <span class="text-white/60"> {TEXTS.hidden}</span>}
 				</span>
-				<ToolButton label="Settings" icon={ICONS.settings} disabled={busy || !definition} onClick={onSettings} />
-				<ToolButton label="Move up" icon={ICONS.up} disabled={busy || index === 0} onClick={() => onMove('up')} />
-				<ToolButton label="Move down" icon={ICONS.down} disabled={busy || index === count - 1} onClick={() => onMove('down')} />
-				<ToolButton label="Duplicate" icon={ICONS.duplicate} disabled={busy || !definition} onClick={onDuplicate} />
-				<ToolButton label={hidden ? 'Show' : 'Hide'} icon={hidden ? ICONS.show : ICONS.hide} disabled={busy} onClick={onHide} />
-				<ToolButton label="Remove" icon={ICONS.remove} disabled={busy} onClick={onRemove} />
-				<ToolButton label="Add a section below" icon={ICONS.add} disabled={busy} onClick={onAdd} />
+				<ToolButton label={TEXTS.settings} icon={ICONS.settings} disabled={!definition} onClick={onSettings} />
+				<ToolButton label={TEXTS.moveUp} icon={ICONS.up} disabled={index === 0} onClick={() => onMove(-1)} />
+				<ToolButton label={TEXTS.moveDown} icon={ICONS.down} disabled={index === count - 1} onClick={() => onMove(1)} />
+				<ToolButton label={TEXTS.duplicate} icon={ICONS.duplicate} disabled={!definition} onClick={onDuplicate} />
+				<ToolButton label={hidden ? TEXTS.show : TEXTS.hide} icon={hidden ? ICONS.show : ICONS.hide} onClick={onHide} />
+				<ToolButton label={TEXTS.remove} icon={ICONS.remove} onClick={onRemove} />
+				<ToolButton label={TEXTS.addBelow} icon={ICONS.add} onClick={onAdd} />
 			</div>
 			{rect.bottom < window.innerHeight && <AddButton top={rect.bottom} left={rect.left + rect.width / 2} onClick={onAdd} />}
 		</>
 	)
 }
 
-function ToolButton({ label, icon, disabled, onClick }: { label: string; icon: string; disabled: boolean; onClick: () => void }) {
+function ToolButton({ label, icon, disabled = false, onClick }: { label: string; icon: string; disabled?: boolean; onClick: () => void }) {
 	return (
 		<button
 			type="button"
 			title={label}
 			aria-label={label}
-			disabled={disabled}
-			onClick={onClick}
-			class="flex h-7 w-7 items-center justify-center rounded-cms-pill text-white/80 hover:bg-white/15 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
+			// Not `disabled`: moved to the end of the page, the button would lose the focus it was pressed with.
+			aria-disabled={disabled}
+			onClick={disabled ? undefined : onClick}
+			class="flex h-(--cms-control-size) w-(--cms-control-size) cursor-pointer items-center justify-center rounded-cms-pill text-white/80 hover:bg-white/15 hover:text-white aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent pointer-coarse:h-10 pointer-coarse:w-10"
 			data-cms-ui
 		>
-			<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<svg
+				viewBox="0 0 24 24"
+				class="h-4 w-4"
+				fill="none"
+				stroke="currentColor"
+				style={{ strokeWidth: 'var(--cms-icon-weight)' }}
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			>
 				<path d={icon} />
 			</svg>
 		</button>
@@ -265,11 +335,11 @@ function AddButton({ top, left, onClick }: { top: number; left: number; onClick:
 		<button
 			type="button"
 			onClick={onClick}
-			class="fixed -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-cms-pill bg-cms-primary px-4 py-1.5 text-xs font-semibold text-cms-primary-text shadow-lg hover:bg-cms-primary-hover cursor-pointer"
+			class="fixed -translate-x-1/2 -translate-y-1/2 cursor-pointer whitespace-nowrap rounded-cms-pill bg-cms-primary px-4 py-1.5 text-xs font-semibold text-cms-primary-text shadow-cms-lg hover:bg-cms-primary-hover pointer-coarse:py-2.5"
 			style={{ top, left, zIndex: Z_INDEX.SELECTION }}
 			data-cms-ui
 		>
-			+ Add section
+			{TEXTS.add}
 		</button>
 	)
 }

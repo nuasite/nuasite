@@ -475,6 +475,8 @@ interface SchemaFrontmatterFieldProps {
 	entrySlug?: string
 	/** True when the schema declares a `${field.name}OpenInNewTab` companion boolean — controls toggle visibility next to URL fields. */
 	hasOpenInNewTabSibling?: boolean
+	/** The name to show; made from the field's key when absent. */
+	fieldName?: string
 }
 
 export function SchemaFrontmatterField({
@@ -484,8 +486,9 @@ export function SchemaFrontmatterField({
 	collection,
 	entrySlug,
 	hasOpenInNewTabSibling,
+	fieldName,
 }: SchemaFrontmatterFieldProps) {
-	const name = field.label ?? formatFieldLabel(field.name)
+	const name = fieldName ?? formatFieldLabel(field.name)
 	const label = field.required ? `${name} *` : name
 	const hints = field.hints
 

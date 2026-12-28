@@ -628,13 +628,17 @@ export const canDeletePage = computed(() => isInlineEditingEnabled.value && !(op
 /** The SEO editor: with inline editing, on a page whose manifest has SEO data. */
 export const hasSeoEditor = computed(() => isInlineEditingEnabled.value && !!(manifest.value as { seo?: unknown }).seo)
 
+/** The settings of a section and the list of sections to add (`SectionTools`). */
+export const isSectionPanelOpen = signal(false)
+export const isSectionPickerOpen = signal(false)
+
 /**
  * Whether an editor or side panel is open that a dialog opened by the host would cover, with its
  * unsaved work (the markdown editor renders above the modals).
  */
 export const isEditorPanelOpen = computed(() =>
 	isMarkdownEditorOpen.value || isMarkdownPreview.value || isColorEditorOpen.value || isAttributeEditorOpen.value
-	|| isBgImageOverlayOpen.value
+	|| isBgImageOverlayOpen.value || isSectionPanelOpen.value
 )
 
 /**
@@ -645,6 +649,7 @@ export const isEditorPanelOpen = computed(() =>
 export const isEditorDialogOpen = computed(() =>
 	isCreatePageOpen.value || isDeletePageOpen.value || isSeoEditorOpen.value || isRedirectsManagerOpen.value
 	|| isCollectionsBrowserOpen.value || isMediaLibraryOpen.value || isConfirmDialogOpen.value
+	|| isSectionPickerOpen.value
 )
 
 /** Whether the host's actions are refused now: an editor, panel or dialog is open over the page. */
