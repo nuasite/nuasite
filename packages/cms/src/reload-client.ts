@@ -13,7 +13,7 @@ export interface ReloadClientOptions {
  * The browser script that reloads the page when the host reports a change, for hosts without
  * Vite's HMR. Messages are JSON `{ "revision": "…" }` (or anything, without a page revision).
  * Before reloading it dispatches a cancelable `nua:external-change` event on `window`, so a page
- * with unsaved edits can keep itself open.
+ * with unsaved edits can keep itself open. Its `detail.revision` is the one the host reported.
  */
 export function reloadClientScript(options: ReloadClientOptions): string {
 	const config = JSON.stringify({ url: options.url, revision: options.revision ?? null })
@@ -37,7 +37,9 @@ export function reloadClientScript(options: ReloadClientOptions): string {
 		socket.addEventListener('open', () => { delay = 500; });
 		socket.addEventListener('message', (event) => {
 			if (!changed(String(event.data))) return;
-			if (window.dispatchEvent(new CustomEvent('nua:external-change', { cancelable: true }))) location.reload();
+			let revision;
+			try { revision = JSON.parse(String(event.data)).revision; } catch {}
+			if (window.dispatchEvent(new CustomEvent('nua:external-change', { cancelable: true, detail: { revision } }))) location.reload();
 		});
 		socket.addEventListener('close', () => {
 			setTimeout(connect, delay);
