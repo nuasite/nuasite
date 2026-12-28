@@ -17,6 +17,8 @@ const articles = defineCollection({
 		buttonHref: n.text().optional(),
 		kind: n.select({ options: ['a', 'b'] }).optional(),
 		menu: n.array(n.object({ label: n.text(), target: n.url() })).optional(),
+		links: n.array(n.object({ caption: n.text(), target: n.url() })).optional(),
+		link: n.object({ caption: n.text(), page: n.url() }).optional(),
 		footer: n.object({ note: n.markdown() }).optional(),
 	}),
 })
@@ -107,7 +109,7 @@ describe('the addresses in an entry', () => {
 		})
 
 		test('MDX with a mistake can be repaired whatever addresses it has, and saved with code in it', async () => {
-			const menu = `<Menu items={[{ href: '${OLD}' }]} />`
+			const menu = `<Menu items={[{ href: '${OLD}' }]} />\n\n<Card>\n[old](${OLD}#card)\n</Card>`
 			await write('src/content/articles/broken.mdx', `---\ntitle: Peas\n---\n${menu}\n\nand {\n`)
 			const save = (body: string) => core().updateEntry({ collection: 'articles', slug: 'broken', body })
 			expect(await save(`${menu}\n\nand more\n`)).toMatchObject({ success: true })
@@ -164,8 +166,18 @@ describe('the addresses in an entry', () => {
 				expect(await update(frontmatter)).toMatchObject(refused)
 			}
 			expect(await update({ links: { shop: '/shop', blog: REFUSED } })).toMatchObject({ error: expect.stringContaining('in the field "links > blog"') })
-			expect(await update({ link: { label: 'Note:peas', href: '/page' } })).toMatchObject({ success: true })
+			expect(await update({ link: { label: 'News: summer', href: '/page' } })).toMatchObject({ success: true })
+			expect(await update({ link: { text: 'News: summer', page: '/page' } })).toMatchObject({ success: true })
+			expect(await update({ links: [{ label: 'News: summer', target: '/page' }] })).toMatchObject({ success: true })
 			expect(await update({ linkLabel: 'Note:peas', title: 'Note:peas', blink: 'Note:peas', link: '#part' })).toMatchObject({ success: true })
+		})
+
+		test('a declared text in a link is text, a declared address in it is checked', async () => {
+			const update = (frontmatter: Record<string, unknown>) => core().updateEntry({ collection: 'articles', slug: 'plain', frontmatter })
+			expect(await update({ links: [{ caption: 'News: summer', target: '/page' }], link: { caption: 'News: summer', page: '/page' } }))
+				.toMatchObject({ success: true })
+			expect(await update({ links: [{ caption: 'News', target: REFUSED }] })).toMatchObject(refused)
+			expect(await update({ link: { caption: 'News', page: REFUSED } })).toMatchObject(refused)
 		})
 
 		test('usual addresses and ordinary text are saved', async () => {

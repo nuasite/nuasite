@@ -8,6 +8,8 @@ import { isPlainRecord } from './shared.ts'
 
 const markdown = unified().use(remarkParse)
 const mdx = unified().use(remarkParse).use(remarkMdx)
+/** For MDX that does not parse. Like MDX, it reads the Markdown between two tags and has no indented code. */
+const brokenMdx = unified().data({ micromarkExtensions: [{ disable: { null: ['htmlFlow', 'codeIndented'] } }] }).use(remarkParse)
 
 interface MarkdownNode {
 	type: string
@@ -36,17 +38,17 @@ export function addressesInMarkdown(source: string, isMdx = false): string[] {
 	} catch {
 		// MDX with a mistake in it does not build, but can be saved and finished later. Plain Markdown knows no
 		// expressions: without them, an address would be a new one once the mistake is fixed.
-		const plain: MarkdownNode = markdown.parse(source)
+		const plain: MarkdownNode = brokenMdx.parse(source)
 		return [...addressesOfNode(plain), ...addressesInCode(withoutCode(source, plain))]
 	}
 	return addressesOfNode(tree)
 }
 
-/** The source without its code blocks and code in a line. An indented block stays: MDX has none. */
+/** The source without its code blocks and code in a line. */
 function withoutCode(source: string, node: MarkdownNode): string {
 	const start = node.position?.start.offset
 	const end = node.position?.end.offset
-	if ((node.type === 'code' || node.type === 'inlineCode') && start !== undefined && end !== undefined && /[`~]/.test(source[start]!)) {
+	if ((node.type === 'code' || node.type === 'inlineCode') && start !== undefined && end !== undefined) {
 		return source.slice(0, start) + ' '.repeat(end - start) + source.slice(end)
 	}
 	return (node.children ?? []).reduce(withoutCode, source)
@@ -110,6 +112,9 @@ export function addressesInFields(data: unknown, fields: readonly AddressField[]
 	return addressesInValue(data, { path: [], isNamed: false, fields })
 }
 
+/** What is said of a link next to where it leads. */
+const TEXT_NAME = /(?:label|text|title|name|description|note)$/i
+
 interface ValuePlace {
 	path: readonly string[]
 	/** Whether a name says that the value is an address. */
@@ -121,7 +126,10 @@ interface ValuePlace {
 
 function addressesInValue(value: unknown, place: ValuePlace): FieldAddress[] {
 	const { path, isNamed, type, itemType, fields = [] } = place
-	if (Array.isArray(value)) return value.flatMap(item => addressesInValue(item, { ...place, type: itemType }))
+	if (Array.isArray(value)) {
+		// `links: ['/shop']` is a list of addresses, the names in `links: [{ label: …, target: … }]` speak for themselves.
+		return value.flatMap(item => addressesInValue(item, { ...place, type: itemType, isNamed: isNamed && !isPlainRecord(item) }))
+	}
 	if (isPlainRecord(value)) {
 		// `links: { shop: … }` holds addresses under names of its own, `link: { label: …, href: … }` says which one is.
 		const isInherited = isNamed && !Object.keys(value).some(isAddressName)
@@ -129,7 +137,7 @@ function addressesInValue(value: unknown, place: ValuePlace): FieldAddress[] {
 			const field = fields.find(candidate => candidate.name === name)
 			return addressesInValue(inner, {
 				path: [...path, name],
-				isNamed: isInherited || isAddressName(name),
+				isNamed: isAddressName(name) || (isInherited && !field && !TEXT_NAME.test(name)),
 				type: field?.type,
 				itemType: field?.itemType,
 				fields: field?.fields,
