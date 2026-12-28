@@ -1,6 +1,7 @@
 import { isRenderedAttribute } from '../list-item.ts'
 import type { Attribute } from '../types.ts'
 import { CSS } from './constants.ts'
+import { dropUnsaved } from './list-editing.ts'
 import { hasOwnText, ownTextOf } from './own-text.ts'
 
 /**
@@ -40,11 +41,17 @@ export function textOfHtml(html: string): string {
 
 /**
  * The elements in some HTML, such as bold text or the items of a list, each with its attributes and text. Of a
- * CMS element only that it is there: it has edits of its own.
+ * CMS element only that it is there: it has edits of its own. Of an item only what a save writes: an empty one, or
+ * the line break left in one that was emptied, is in the editor alone.
  */
 function formattingOf(html: string): string {
 	const template = document.createElement('template')
 	template.innerHTML = html
+	for (const item of Array.from(template.content.children)) {
+		if (!(item instanceof HTMLLIElement)) continue
+		dropUnsaved(item)
+		if (!item.innerHTML.trim()) item.remove()
+	}
 	return Array.from(template.content.querySelectorAll('*'), el => {
 		return el.closest(`[${CSS.ID_ATTRIBUTE}]`) ? el.tagName : `${[el.tagName, ...ownAttributes(el)].join(' ')}:${collapse(el.textContent)}`
 	}).join('|')

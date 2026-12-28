@@ -590,6 +590,45 @@ describe('the dev server patches the page in edit mode', () => {
 		}
 	})
 
+	test('typing on in a list while its save runs is kept after a reload, whatever editing left in the items', async () => {
+		const link = `<a href="/a" data-cms-list-link="${encodeURIComponent('<a href="/a">')}">Spade</a>`
+		const leftovers = {
+			'the break of a refilled item': (list: HTMLElement) => list.children[1]!.append(' old', document.createElement('br')),
+			'the break of a refilled link': (list: HTMLElement) => list.children[0]!.append(document.createElement('br')),
+			'an emptied link': (list: HTMLElement) => {
+				list.querySelector('a')!.textContent = ''
+				list.children[0]!.append('Spade')
+			},
+			'an empty item': (list: HTMLElement) => list.insertAdjacentHTML('beforeend', '<li><br></li>'),
+		}
+		for (const [name, leave] of Object.entries(leftovers)) {
+			sessionStorage.clear()
+			signals.toasts.value = []
+			_resetToastThrottles()
+			page = withList([link, 'Rake'], 'A')
+			Object.assign(page.entries['cms-0']!, { text: 'Spade\nRake' })
+			await open()
+			signals.setCurrentEditingId('cms-0')
+			const input = () => el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			el('cms-0').children[1]!.prepend('Good ')
+			leave(el('cms-0'))
+			input()
+			beforeSaveAnswer = () => {
+				el('cms-0').children[1]!.prepend('Very ')
+				input()
+			}
+			expect(await saveAllChanges(config)).toMatchObject({ success: true })
+			beforeSaveAnswer = () => {}
+			const { listItems } = (sentUpdates.at(-1) as unknown as ChangePayload[])[0]!
+			const saved = listItems!.filter(Boolean).map(item => item.replace(/<a [^>]*>Spade<\/a>/, link))
+			page = withList(saved, 'A')
+			Object.assign(page.entries['cms-0']!, { text: `Spade\n${saved[1]}` })
+			await open()
+			expect([name, toasts(), signals.totalDirtyCount.value]).toEqual([name, [], 1])
+			expect(el('cms-0').children[1]!.textContent).toStartWith('Very Good Rake')
+		}
+	})
+
 	describe('an element marked with a prop, with a link beside its text', () => {
 		const link = (title: string) => `<a href="#x"><i>#</i><span>Link to ${title}</span></a>`
 		const heading = (title: string, more: Partial<ManifestEntry> = {}, place = 0) => ({

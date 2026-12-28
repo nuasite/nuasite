@@ -158,6 +158,14 @@ function joinAt(item: HTMLElement, content: DocumentFragment): Range {
 	return caret
 }
 
+/** Remove from an item what editing left in it and a save does not write: links without a text, and what is at its end (see {@link dropFillers}). */
+export function dropUnsaved(item: HTMLElement): void {
+	for (const link of Array.from(item.querySelectorAll(`a[${LIST_LINK_ATTRIBUTE}]`))) {
+		if (!link.textContent?.trim()) link.replaceWith(link.textContent ?? '')
+	}
+	dropFillers(item)
+}
+
 /** Remove what is left at the end of an item of a line break that only gave an empty line its height, or of a text that was deleted. */
 function dropFillers(item: HTMLElement): void {
 	while (item.lastChild && isFiller(item.lastChild)) item.lastChild.remove()
@@ -505,7 +513,6 @@ export function getListItems(list: HTMLElement): string[] {
 			const mark = linkMark(el)
 			if (mark) {
 				// The mark says all the source has on the link; a script of the page may have added to it.
-				if (!el.textContent?.trim()) el.replaceWith(el.textContent ?? '')
 				for (const name of el.getAttributeNames()) if (name !== LIST_LINK_ATTRIBUTE) el.removeAttribute(name)
 				continue
 			}
@@ -518,7 +525,7 @@ export function getListItems(list: HTMLElement): string[] {
 		}
 		const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
 		while (texts.nextNode()) texts.currentNode.nodeValue = normalizeEditorSpaces(texts.currentNode.nodeValue ?? '')
-		dropFillers(copy)
+		dropUnsaved(copy)
 		return copy.innerHTML.trim()
 	})
 }
