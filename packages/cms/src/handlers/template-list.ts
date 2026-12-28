@@ -12,7 +12,17 @@
  */
 
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
-import { copiedTag, isPlainTag, LIST_LINK_ATTRIBUTE, markedTag, scriptsOf, type SplitListReason } from '../list-item.ts'
+import { ADDRESS_REFUSED, isAllowedAddress } from '../link-address.ts'
+import {
+	addressesOf,
+	copiedTag,
+	isPlainTag,
+	isRenderedAttribute,
+	LIST_LINK_ATTRIBUTE,
+	markedTag,
+	scriptsOf,
+	type SplitListReason,
+} from '../list-item.ts'
 import { type ElementSpan, findElements, lineEnd, lineOf, lineStart, locateSnippet } from './element-span.ts'
 import { escapeTemplateText } from './template-text.ts'
 
@@ -197,9 +207,11 @@ function markLinks(html: string, links: string[], claim: (open: string) => strin
 	const marked = html.replace(LINK_TAG, (tag) => {
 		const attributes = parse(tag).querySelector('a')?.attributes ?? {}
 		const mark = attributes[LIST_LINK_ATTRIBUTE]
+		// Those editors leave out every attribute of Astro's.
+		const keyOf = (of: Record<string, string>) => attributesKey(Object.fromEntries(Object.entries(of).filter(([name]) => !name.startsWith('data-astro-'))))
 		const open = mark
 			? markedTag('a', mark)
-			: links.find(link => attributesKey(parse(link).querySelector('a')?.attributes ?? {}) === attributesKey(attributes))
+			: links.find(link => keyOf(parse(link).querySelector('a')?.attributes ?? {}) === keyOf(attributes))
 		if (!open) {
 			isKnown = false
 			return tag
@@ -266,15 +278,18 @@ export function applyListChange(
 	// A mark comes with the request: an `on…` attribute is taken only from the file.
 	const scripts = new Set([...list.items.map(item => item.open), ...list.links].flatMap(scriptsOf))
 	const isScripted = (open: string) => scriptsOf(open).some(script => !scripts.has(script))
+	// An address of the file stays, whatever it is: refusing it would block every other edit of the list.
+	const addresses = new Set(list.links.flatMap(addressesOf))
+	const isRefused = (open: string) => addressesOf(open).some(address => !addresses.has(address) && !isAllowedAddress(address))
 	const written: string[] = []
 	for (const { html, mark } of wanted) {
 		const own = mark ? markedTag('li', mark) : shared
 		const marked = markLinks(html, list.links, claimLink)
 		if (own === null || marked === null) return { success: false, error: LIST_CHANGED }
 		const open = claimItem(own)
-		if ([open, ...[...marked.matchAll(MARKED_LINK)].map(([, link]) => decodeURIComponent(link!))].some(isScripted)) {
-			return { success: false, error: LIST_CHANGED }
-		}
+		const links = [...marked.matchAll(MARKED_LINK)].map(([, link]) => decodeURIComponent(link!))
+		if ([open, ...links].some(isScripted)) return { success: false, error: LIST_CHANGED }
+		if (links.some(isRefused)) return { success: false, error: ADDRESS_REFUSED }
 		const key = itemKey(writeLinks(marked))
 		const from = [...unused].find(item => item.open === open && itemKey(item.inner) === key)
 		if (from) unused.delete(from)
@@ -315,7 +330,7 @@ function itemKey(html: string): string {
 
 function attributesKey(attributes: Record<string, string>): string {
 	return Object.entries(attributes)
-		.filter(([name]) => !name.startsWith('data-astro-') && !name.startsWith('data-cms-'))
+		.filter(([name]) => !isRenderedAttribute(name))
 		.map(([name, value]) => `${name}=${name === 'class' ? value.split(/\s+/).filter(token => token && !SCOPE_CLASS.test(token)).join(' ') : value}`)
 		.filter(attribute => attribute !== 'class=')
 		.sort()

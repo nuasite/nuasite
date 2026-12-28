@@ -439,6 +439,42 @@ withTempDir('A list its template spells out', getCtx => {
 			}
 		})
 
+		test('a new address has to be a web, mail or phone one or lead somewhere on the site; one the file has already stays', async () => {
+			const REFUSED = "This address can't be used"
+			for (const url of ['javascript:x()', ' JAVA\tscript:x()', 'data:text/html,x']) {
+				const list = await open(LINKS)
+				const original = listItemsOfHtml(list.innerHTML)
+				setLinkUrl(list.querySelectorAll('a')[1]!, url)
+				await expect(saveList(LINKS, list, original)).rejects.toThrow(REFUSED)
+			}
+			const entity = `<a data-cms-list-link="${encodeURIComponent('<a href="javascript&#58;x()">')}">Mill</a>`
+			const marks = getListItemMarks(await open(LINKS)).slice(0, 1)
+			await expect(save(LINKS, LINKS.trim(), 1, [entity], marks)).rejects.toThrow(REFUSED)
+
+			const old = LINKS.replace('"/b"', '"javascript:void(0)"')
+			const list = await open(old)
+			const original = listItemsOfHtml(list.innerHTML)
+			list.children[2]!.textContent = 'Fair'
+			textOf(list, 1).data = 'Loom'
+			expect(await saveList(old, list, original)).toBe(old.replace('Market', 'Fair').replace('Mill', 'Loom'))
+		})
+
+		test('a URL with braces leaves the list one that is edited as a whole', async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			setLinkUrl(list.querySelectorAll('a')[1]!, '/{id}')
+			const saved = await saveList(LINKS, list, original)
+			expect(saved).toBe(LINKS.replace('"/b"', '"/%7Bid%7D"'))
+			expect(Object.values((await render(getCtx(), saved, saved.trim(), 1)).entries)).toHaveLength(1)
+		})
+
+		test("is refused when somebody gave a link an attribute of Astro's router meanwhile", async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			textOf(list, 1).data = 'Loom'
+			await expect(saveList(LINKS.replace('"/b"', '"/b" data-astro-reload'), list, original)).rejects.toThrow('no longer in the file')
+		})
+
 		test('links from an editor that does not know their marks keep their tags', async () => {
 			const plain = LINKS.replaceAll('\n\t\t', ' ')
 			const list = await open(plain)

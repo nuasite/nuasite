@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'preact/hooks'
+import { ADDRESS_REFUSED, isAllowedAddress } from '../../link-address.ts'
 import { CSS, Z_INDEX } from '../constants.ts'
 import { removeLink, setLinkUrl } from '../list-editing.ts'
 import * as signals from '../signals.ts'
+import { STRINGS } from '../strings.ts'
 import { LinkEditPopover } from './link-edit-popover.tsx'
 
 const WIDTH = 380
@@ -18,11 +20,18 @@ export function ListLinkEditor() {
 	const close = useCallback(() => {
 		signals.listLinkEditor.value = null
 	}, [])
+	// A page update can have replaced the link meanwhile.
+	const refusalOf = useCallback((url: string) => {
+		if (!target?.link.isConnected) return STRINGS.editor.linkReplaced
+		return url === target.link.getAttribute('href') || isAllowedAddress(url) ? null : ADDRESS_REFUSED
+	}, [target])
 	const change = useCallback((edit: (link: HTMLElement) => void) => {
 		close()
 		const list = target?.link.closest<HTMLElement>(`[${CSS.ID_ATTRIBUTE}]`)
-		// A page update can have replaced the link meanwhile.
-		if (!target?.link.isConnected || !list) return
+		if (!target?.link.isConnected || !list) {
+			signals.showToast(STRINGS.editor.linkReplaced, 'info')
+			return
+		}
 		signals.setCurrentEditingId(list.getAttribute(CSS.ID_ATTRIBUTE))
 		edit(target.link)
 		list.dispatchEvent(new Event('input', { bubbles: true }))
@@ -48,6 +57,7 @@ export function ListLinkEditor() {
 				suggestions={suggestions}
 				onApply={url => change(link => setLinkUrl(link, url))}
 				onRemove={() => change(removeLink)}
+				refusalOf={refusalOf}
 				onClose={close}
 			/>
 		</div>

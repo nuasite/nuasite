@@ -1,5 +1,7 @@
 /** What the page says of the lists written in its templates, shared by the server that writes it and the editor that reads it. */
 
+import { isAddressAttribute } from './link-address.ts'
+
 /**
  * On the items of a list edited as a whole: the item's opening tag as the source has it, encoded as a URI component.
  * It stays true through saves and reloads, whatever becomes of the other items. The editor puts a `+` before it on an
@@ -66,12 +68,30 @@ export function scriptsOf(open: string): string[] {
 	return [...open.matchAll(ATTRIBUTE)].filter(([, name]) => /^on/i.test(name!)).map(([attribute]) => attribute.trim())
 }
 
+/** The addresses in an opening tag, each as written. */
+export function addressesOf(open: string): string[] {
+	return [...open.matchAll(ATTRIBUTE)].flatMap(([, name, value]) => {
+		return value && isAddressAttribute(name!) ? [value.replace(/^\s*=\s*/, '').replace(/^(["'])(.*)\1$/s, '$2')] : []
+	})
+}
+
+/** Whether the renderer or the CMS puts an attribute with this name on elements. Astro's router has some that a page's author writes. */
+export function isRenderedAttribute(name: string): boolean {
+	return /^data-(?:cms-|astro-(?!(?:reload|prefetch|history)$))/.test(name)
+}
+
+/** A URL without braces, which would be an expression in a template. */
+export function urlForTemplate(url: string): string {
+	return url.replaceAll('{', '%7B').replaceAll('}', '%7D')
+}
+
 /** The mark of a link that leads to `url`, with the rest of its tag as it is; `null` when the mark is not a plain link's. */
 export function markWithUrl(mark: string, url: string): string | null {
 	const copied = mark.startsWith('+') ? '+' : ''
 	const open = markedTag('a', mark.slice(copied.length))
 	if (open === null) return null
-	const spell = (quote: string) => `href=${quote}${url.replace(/&/g, '&amp;').replaceAll(quote, quote === '"' ? '&quot;' : '&#39;')}${quote}`
+	const spelled = urlForTemplate(url).replace(/&/g, '&amp;')
+	const spell = (quote: string) => `href=${quote}${spelled.replaceAll(quote, quote === '"' ? '&quot;' : '&#39;')}${quote}`
 	let isWritten = false
 	const written = open.replace(ATTRIBUTE, (attribute, name: string, value: string | undefined) => {
 		if (isWritten || name.toLowerCase() !== 'href') return attribute
