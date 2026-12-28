@@ -1973,7 +1973,7 @@ async function saveDirtyChanges(
 				if (cmsId === undefined) return
 				signals.updatePendingChange(cmsId, (c) => {
 					const isSaved = isSameEdit(sent.newText, c.newText)
-						&& (!signals.manifest.value.entries[cmsId]?.isList ||isSameEdit(savedListItems(sent.currentHTML), savedListItems(c.element.innerHTML)))
+						&& (!signals.manifest.value.entries[cmsId]?.isList || isSameEdit(savedListItems(sent.currentHTML), savedListItems(c.element.innerHTML)))
 					return {
 						...c,
 						originalText: sent.newText,

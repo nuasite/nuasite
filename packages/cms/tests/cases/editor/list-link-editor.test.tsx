@@ -12,7 +12,8 @@ let host: HTMLElement
 const link = () => document.querySelector<HTMLElement>('#list a')
 
 beforeEach(async () => {
-	document.body.innerHTML = `<ul id="list" data-cms-id="cms-0"><li><a href="/a" data-cms-list-link="${mark('/a')}">Mill</a></li></ul><div id="host"></div>`
+	const list = `<ul id="list" data-cms-id="cms-0"><li><a href="/a" data-cms-list-link="${mark('/a')}">Mill</a></li></ul>`
+	document.body.innerHTML = `${list}<div id="host"></div>`
 	host = document.querySelector<HTMLElement>('#host')!
 	await act(() => {
 		signals.listLinkEditor.value = { link: link()!, rect: new DOMRect() }
