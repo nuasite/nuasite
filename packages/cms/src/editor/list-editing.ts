@@ -138,7 +138,7 @@ function joinAt(item: HTMLElement, content: DocumentFragment): Range {
 		const offset = last.childNodes.length
 		last.append(...next.childNodes)
 		// The first part can be the copy, when items were moved.
-		if (linkMark(last).startsWith('+')) for (const { name, value } of Array.from(next.attributes)) last.setAttribute(name, value)
+		if (linkMark(last).startsWith('+')) { for (const { name, value } of Array.from(next.attributes)) last.setAttribute(name, value) }
 		next.remove()
 		caret.setStart(last, offset)
 	} else {

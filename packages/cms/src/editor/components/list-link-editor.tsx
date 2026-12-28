@@ -11,8 +11,10 @@ const MARGIN = 8
 export function ListLinkEditor() {
 	const target = signals.listLinkEditor.value
 	const pages = signals.manifest.value.pages
-	const suggestions = useMemo(() =>
-		(pages ?? []).map(({ pathname, title }) => ({ value: pathname, label: title || pathname, description: title ? pathname : undefined })), [pages])
+	const suggestions = useMemo(
+		() => (pages ?? []).map(({ pathname, title }) => ({ value: pathname, label: title || pathname, description: title ? pathname : undefined })),
+		[pages],
+	)
 	const close = useCallback(() => {
 		signals.listLinkEditor.value = null
 	}, [])
