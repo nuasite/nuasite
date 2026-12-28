@@ -3,10 +3,12 @@ import { _resetToastThrottles, saveAllChanges, startEditMode, stopEditMode } fro
 import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
 import {
 	deleteAcrossItems,
+	editLink,
 	getListItemMarks,
 	getListItems,
 	insertLines,
 	moveItem,
+	removeLink,
 	selectsSeveralItems,
 	splitItem,
 } from '../../../src/editor/list-editing'
@@ -176,6 +178,113 @@ describe('typing in a list', () => {
 		moveItem(list, 'down')
 		moveItem(list, 'down')
 		expect(shown(list)).toEqual(['Spade', 'Hose', 'Ra|ke'])
+	})
+
+	describe('with a link in an item', () => {
+		const link = (text: string) => `<a href="/a" id="x" data-cms-list-link="M">${text}</a>`
+		const M = '<a data-cms-list-link="M">'
+		const typed = (list: HTMLElement, text: string | null) => editLink(list, getSelection()!.getRangeAt(0), text)
+
+		test('Enter at an end of the link starts a plain item, inside it both parts stay links and Backspace makes them one', () => {
+			const end = listWith(`<ul><li>${link('Mill|')}</li></ul>`)
+			splitItem(end)
+			expect(shown(end)).toEqual([`${M}Mill</a>`, '|'])
+
+			const start = listWith(`<ul><li>See ${link('|Mill')} now</li></ul>`)
+			splitItem(start)
+			expect(getListItems(start)).toEqual(['See', `${M}Mill</a> now`])
+
+			const inside = listWith(`<ul><li>${link('Mi|ll')}: linen</li></ul>`)
+			splitItem(inside)
+			expect(getListItems(inside)).toEqual([`${M}Mi</a>`, '<a data-cms-list-link="+M">ll</a>: linen'])
+			expect(inside.querySelectorAll('#x')).toHaveLength(1)
+			deleteAcrossItems(inside, 'backward')
+			expect(shown(inside)).toEqual([`${M}Mi|ll</a>: linen`])
+			expect(inside.querySelectorAll('a')).toHaveLength(1)
+		})
+
+		test('its text can be typed over as a whole, and the link goes only with a deletion after its text', () => {
+			const over = listWith(`<ul><li>${link('|<b>Mi</b>ll|')}: linen</li></ul>`)
+			expect(typed(over, 'L')).toBe(true)
+			expect(typed(over, 'oom')).toBe(true)
+			expect(getListItems(over)[0]).toContain('Loom')
+			expect(over.querySelector('a')!.textContent).toBe('Loom')
+
+			const emptied = listWith(`<ul><li>${link('|Mill|')}</li><li>Hose</li></ul>`)
+			expect(typed(emptied, null)).toBe(true)
+			expect(getListItems(emptied)).toEqual(['', 'Hose'])
+			expect(emptied.querySelectorAll('a')).toHaveLength(1)
+			expect(typed(emptied, 'New')).toBe(true)
+			expect(shown(emptied)).toEqual([`${M}New|</a>`, 'Hose'])
+
+			// A browser moves the caret out of a link without a text.
+			for (const markup of [`A |${link('')}`, `${link('')}|<br>`, `|${link('')}<br>`]) {
+				const beside = listWith(`<ul><li>${markup}</li></ul>`)
+				expect(typed(beside, 'New')).toBe(true)
+				expect(beside.querySelector('a')!.textContent).toBe('New')
+			}
+			expect(typed(listWith(`<ul><li>|A ${link('')}</li></ul>`), 'New')).toBe(false)
+
+			const gone = listWith(`<ul><li>A ${link('|Mill|')}</li></ul>`)
+			typed(gone, null)
+			expect(typed(gone, null)).toBe(true)
+			expect(gone.querySelector('a')).toBeNull()
+			expect(typed(gone, null)).toBe(false)
+		})
+
+		test('typing at its end goes on in it, except for a space after a link that ends a sentence', () => {
+			const cases = [
+				[`${link('Mill|')}: linen`, ' s', `${M}Mill s</a>: linen`],
+				[link('Mill|'), ' s', `${M}Mill s</a>`],
+				[`See ${link('Mill|')}`, 's', `See ${M}Mills</a>`],
+				[`See ${link('Mill|')}`, ', s', `See ${M}Mill</a>, s`],
+				[`See ${link('|Mill')}`, 'the ', `See ${M}the Mill</a>`],
+				[`See ${link('Mi|ll|')} now`, 'x', `See ${M}Mix</a> now`],
+			]
+			for (const [markup, text, expected] of cases) {
+				const list = listWith(`<ul><li>${markup}</li></ul>`)
+				expect(typed(list, text!)).toBe(true)
+				expect(getListItems(list)).toEqual([expected!])
+			}
+			expect(typed(listWith(`<ul><li>|See ${link('Mill')}</li></ul>`), 'x')).toBe(false)
+			expect(typed(listWith(`<ul><li>${link('Mi|ll')}</li></ul>`), null)).toBe(false)
+		})
+
+		test('an icon in a link, or in other formatting, stays with its text when the item is split beside it', () => {
+			const icon = '<i class="arrow"></i>'
+			const cases = [
+				[link(`More |${icon}`), [`${M}More ${icon}</a>`, '']],
+				[`See ${link(`${icon}|Mill`)}`, ['See', `${M}${icon}Mill</a>`]],
+				[`<strong>More|${icon}</strong> now`, [`<strong>More${icon}</strong>`, 'now']],
+				[`See ${link(`<b>Mill|${icon}</b>`)}: linen`, [`See ${M}<b>Mill${icon}</b></a>`, ': linen']],
+			] as const
+			for (const [markup, items] of cases) {
+				const list = listWith(`<ul><li>${markup}</li></ul>`)
+				splitItem(list)
+				expect(getListItems(list)).toEqual([...items])
+			}
+		})
+
+		test('what is pasted where its text was deleted is its new text', () => {
+			const list = listWith(`<ul><li>${link('|Mill|')}</li></ul>`)
+			typed(list, null)
+			insertLines(list, 'Loom', null)
+			expect(shown(list)).toEqual([`${M}Loom|</a>`])
+		})
+
+		test('typing over it leaves no empty formatting in it', () => {
+			const list = listWith(`<ul><li>${link('|Mi<b>l<i class="dot"></i></b><b>l</b>|')}</li></ul>`)
+			typed(list, 'Loom')
+			expect(getListItems(list)).toEqual([`${M}Loom<b><i class="dot"></i></b></a>`])
+		})
+
+		test('a phrase pasted over its text is its new text, and removing the link leaves the text', () => {
+			const list = listWith(`<ul><li>${link('|Mill|')}: linen</li></ul>`)
+			insertLines(list, 'Loom', null)
+			expect(shown(list)).toEqual([`${M}Loom|</a>: linen`])
+			removeLink(list.querySelector('a')!)
+			expect(getListItems(list)).toEqual(['Loom: linen'])
+		})
 	})
 
 	test('what is saved leaves out what rendering and editing added', () => {

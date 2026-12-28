@@ -13,7 +13,7 @@ import {
 	templateListKey,
 	templateListText,
 } from './handlers/template-list.ts'
-import { LIST_ITEM_ATTRIBUTE, SPLIT_LIST_ATTRIBUTE, type SplitListReason } from './list-item.ts'
+import { LIST_ITEM_ATTRIBUTE, LIST_LINK_ATTRIBUTE, SPLIT_LIST_ATTRIBUTE, type SplitListReason } from './list-item.ts'
 import { OWN_TEXT_ATTRIBUTE } from './own-text.ts'
 import { RENDER_HASH_ATTRIBUTE } from './page-revision.ts'
 import { projectFiles } from './project/context.ts'
@@ -147,7 +147,7 @@ export interface ProcessHtmlOptions {
 	/** Which elements are offered for editing (see {@link EditingMode}); defaults to `'auto'`. */
 	editing?: EditingMode
 	/**
-	 * Offer a list its `.astro` template spells out (text and inline formatting only) as one element
+	 * Offer a list its `.astro` template spells out (text, inline formatting and links) as one element
 	 * instead of one per item. Reads the template, so it is for the dev server; defaults to false.
 	 */
 	plainLists?: boolean
@@ -1030,6 +1030,8 @@ export async function processHtml(
 			templateListNodes.add(node)
 			const items = node.childNodes.filter((child): child is HTMLNode => child.nodeType === 1)
 			list.itemMarks.forEach((mark, i) => items[i]?.setAttribute(LIST_ITEM_ATTRIBUTE, mark))
+			const links = items.flatMap(item => item.querySelectorAll('a'))
+			list.linkMarks.forEach((mark, i) => links[i]?.setAttribute(LIST_LINK_ATTRIBUTE, mark))
 			sourceLocationMap.set(id, { file: list.file, line: list.line })
 			// A new item is a copy of its neighbour, which must not claim the neighbour's place in the source.
 			for (const el of [node, ...node.querySelectorAll('*')]) {

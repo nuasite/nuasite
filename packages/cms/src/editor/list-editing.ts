@@ -7,8 +7,17 @@
  * inline styles over when they merge two.
  */
 
-import { belongsToOneItem, LIST_ITEM_ATTRIBUTE } from '../list-item.ts'
+import {
+	belongsToOneItem,
+	isRenderedAttribute,
+	LIST_ITEM_ATTRIBUTE,
+	LIST_LINK_ATTRIBUTE,
+	markedTag,
+	markWithUrl,
+	urlForTemplate,
+} from '../list-item.ts'
 import { getEditableHtmlFromElement, normalizeEditorSpaces } from './dom.ts'
+import { typeInText } from './own-text.ts'
 
 /** The bullet or number a pasted line starts with, as other apps write a list into plain text. */
 const PASTED_BULLET = /^\s*(?:[-*+\u2022\u25E6\u25AA\u2023\u00B7\u2013]|\d{1,3}[.)])\s+/
@@ -126,21 +135,55 @@ function deleteSelection(list: HTMLElement, range?: Range | null): { item: HTMLE
 	return { item: first, caret }
 }
 
-/** Append `content` to `item` and return the caret between the two. */
+/** Append `content` to `item` and return the caret between the two. The parts of a link split in two are one link again. */
 function joinAt(item: HTMLElement, content: DocumentFragment): Range {
 	dropFillers(item)
-	const offset = item.childNodes.length
+	content.normalize()
+	const caret = document.createRange()
+	const last = item.lastChild
+	const next = content.firstChild
+	if (last instanceof HTMLElement && next instanceof HTMLElement && isSameLink(last, next)) {
+		const offset = last.childNodes.length
+		last.append(...next.childNodes)
+		// The first part can be the copy, when items were moved.
+		if (linkMark(last).startsWith('+')) { for (const { name, value } of Array.from(next.attributes)) last.setAttribute(name, value) }
+		next.remove()
+		caret.setStart(last, offset)
+	} else {
+		caret.setStart(item, item.childNodes.length)
+	}
 	item.append(content)
 	keepOpen(item)
-	const caret = document.createRange()
-	caret.setStart(item, offset)
 	caret.collapse(true)
 	return caret
 }
 
-/** Remove the line breaks at the end of an item that only gave an empty line its height. */
+/** Remove from an item what editing left in it and a save does not write: links without a text, and what is at its end (see {@link dropFillers}). */
+export function dropUnsaved(item: HTMLElement): void {
+	for (const link of Array.from(item.querySelectorAll(`a[${LIST_LINK_ATTRIBUTE}]`))) {
+		if (!link.textContent?.trim()) link.replaceWith(link.textContent ?? '')
+	}
+	dropFillers(item)
+}
+
+/** Remove what is left at the end of an item of a line break that only gave an empty line its height, or of a text that was deleted. */
 function dropFillers(item: HTMLElement): void {
-	while (item.lastChild && (item.lastChild.nodeName === 'BR' || item.lastChild.textContent === '')) item.lastChild.remove()
+	while (item.lastChild && isFiller(item.lastChild)) item.lastChild.remove()
+}
+
+/** An element with attributes and no text can be an icon, which is the source's. A link without a text is nothing to click on. */
+function isFiller(node: Node): boolean {
+	if (node.nodeName === 'BR') return true
+	if (node.textContent !== '') return false
+	return !(node instanceof HTMLElement) || node.nodeName === 'A' || node.attributes.length === 0 || node.querySelector('br') !== null
+}
+
+function linkMark(el: Element): string {
+	return el.getAttribute(LIST_LINK_ATTRIBUTE) ?? ''
+}
+
+function isSameLink(one: Element, other: Element): boolean {
+	return linkMark(one) !== '' && linkMark(one).replace(/^\+/, '') === linkMark(other).replace(/^\+/, '')
 }
 
 /** End the item at the caret and start another with what followed it. An empty item stays the only empty one. */
@@ -173,17 +216,42 @@ function isAtStart(item: HTMLElement, caret: Range): boolean {
 	return !/[^ \t\r\n\f]/.test(before.toString()) && !before.cloneContents().querySelector('br')
 }
 
+/** The place of `caret`, taken out of the elements that have no text on one side of it: what they have there, such as an icon, stays with their text. */
+function outOfTextless(item: HTMLElement, caret: Range): Range {
+	const at = caret.cloneRange()
+	const { startContainer } = at
+	for (let el = startContainer instanceof Element ? startContainer : startContainer.parentElement; el && el !== item; el = el.parentElement) {
+		const beside = document.createRange()
+		beside.selectNodeContents(el)
+		beside.setStart(at.startContainer, at.startOffset)
+		if (!beside.toString().trim()) {
+			at.setStartAfter(el)
+			at.collapse(true)
+			continue
+		}
+		beside.selectNodeContents(el)
+		beside.setEnd(at.startContainer, at.startOffset)
+		if (beside.toString().trim()) return at
+		at.setStartBefore(el)
+		at.collapse(true)
+	}
+	return at
+}
+
 function contentAfter(item: HTMLElement, caret: Range): DocumentFragment {
-	const rest = document.createRange()
-	rest.setStart(caret.startContainer, caret.startOffset)
+	const rest = outOfTextless(item, caret)
+	const split = linkAround(item, rest.startContainer)
 	rest.setEnd(item, item.childNodes.length)
+	const icons = new Set(Array.from(item.querySelectorAll('*')).filter(el => !el.textContent && el.tagName !== 'A'))
 	const content = rest.extractContents()
+	const moved = split && content.querySelector('a')
 	// Splitting inside a `<strong>` leaves an empty one on the side that got no text.
 	for (const part of [content, item]) {
 		for (const el of Array.from(part.querySelectorAll('*'))) {
-			if (el.tagName !== 'BR' && el.tagName !== 'WBR' && !el.textContent && !el.querySelector('br')) el.remove()
+			if (el.tagName !== 'BR' && el.tagName !== 'WBR' && !el.textContent && !el.querySelector('br') && !icons.has(el)) el.remove()
 		}
 	}
+	if (moved && item.contains(split)) makeCopy(moved, LIST_LINK_ATTRIBUTE)
 	// The part of a split element that moves on is a copy of it.
 	const ids = new Set(Array.from(item.querySelectorAll('[id]'), el => el.id))
 	for (const el of Array.from(content.querySelectorAll('[id]'))) if (ids.has(el.id)) el.removeAttribute('id')
@@ -199,12 +267,110 @@ function newItemAfter(item: HTMLElement, content: DocumentFragment): HTMLElement
 /** A new item with the attributes of `item`, as the server will write it: the page's styles match on them. */
 function newItemFrom(item: HTMLElement, content: DocumentFragment): HTMLElement {
 	const next = item.cloneNode(false) as HTMLElement
-	for (const { name, value } of Array.from(next.attributes)) if (belongsToOneItem(name, value)) next.removeAttribute(name)
-	const mark = next.getAttribute(LIST_ITEM_ATTRIBUTE)
-	if (mark && !mark.startsWith('+')) next.setAttribute(LIST_ITEM_ATTRIBUTE, `+${mark}`)
+	makeCopy(next, LIST_ITEM_ATTRIBUTE)
 	next.append(content)
 	keepOpen(next)
 	return next
+}
+
+/** Take off a cloned element what belongs to the one it was cloned from, and say so in its mark. */
+function makeCopy(el: Element, markAttribute: string): void {
+	for (const { name, value } of Array.from(el.attributes)) if (belongsToOneItem(name, value)) el.removeAttribute(name)
+	const mark = el.getAttribute(markAttribute)
+	if (mark && !mark.startsWith('+')) el.setAttribute(markAttribute, `+${mark}`)
+}
+
+/** The link of a list edited as a whole that `node` is in. */
+export function linkAround(list: HTMLElement, node: Node): HTMLElement | null {
+	const link = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(`a[${LIST_LINK_ATTRIBUTE}]`)
+	return link && list.contains(link) ? link : null
+}
+
+/** The link whose whole text `range` has, and nothing else. */
+function linkCovered(list: HTMLElement, range: AbstractRange): HTMLElement | null {
+	const covered = document.createRange()
+	covered.setStart(range.startContainer, range.startOffset)
+	covered.setEnd(range.endContainer, range.endOffset)
+	const text = covered.toString().trim()
+	if (!text) return null
+	const links = Array.from(list.querySelectorAll<HTMLElement>(`a[${LIST_LINK_ATTRIBUTE}]`))
+	return links.find(link => covered.intersectsNode(link) && link.textContent?.trim() === text) ?? null
+}
+
+/** The link without a text that a caret is right beside: a browser does not keep the caret inside one. */
+function emptyLinkAt(list: HTMLElement, range: AbstractRange): HTMLElement | null {
+	if (!range.collapsed) return null
+	const item = itemHolding(list, range.startContainer)
+	const links = item ? Array.from(item.querySelectorAll<HTMLElement>(`a[${LIST_LINK_ATTRIBUTE}]`)) : []
+	return links.find(link => {
+		if (link.textContent) return false
+		const between = document.createRange()
+		between.selectNode(link)
+		if (between.comparePoint(range.startContainer, range.startOffset) < 0) between.setStart(range.startContainer, range.startOffset)
+		else between.setEnd(range.startContainer, range.startOffset)
+		return !between.toString()
+	}) ?? null
+}
+
+/** Write over the whole text of a link, in the formatting it begins with, and put the caret after it. The link stays, also without a text. */
+function writeLinkText(link: HTMLElement, inserted: string): void {
+	const texts = document.createTreeWalker(link, NodeFilter.SHOW_TEXT)
+	const first = texts.nextNode() instanceof Text ? texts.currentNode as Text : link.appendChild(document.createTextNode(''))
+	const others: Node[] = []
+	while (texts.nextNode()) others.push(texts.currentNode)
+	for (let other of others) {
+		// The formatting of a text goes with it, unless there is an icon in it.
+		while (other.parentElement && other.parentElement !== link && other.parentElement.childNodes.length === 1) other = other.parentElement
+		if (!other.contains(first)) other.parentNode?.removeChild(other)
+	}
+	putCaret(first, typeInText(first, 0, first.length, inserted))
+	const item = link.closest('li')
+	if (item && isBlank(item) && !item.querySelector('br')) item.append(document.createElement('br'))
+}
+
+/**
+ * Typing in a link, and deleting its whole text. A browser would remove the link with its text, and put what is
+ * typed at its ends beside it. `range` is what the input replaces, `inserted` is `null` for a deletion. `false`
+ * when the browser's own editing is right.
+ */
+export function editLink(list: HTMLElement, range: AbstractRange, inserted: string | null): boolean {
+	const covered = linkCovered(list, range)
+	if (covered) {
+		writeLinkText(covered, inserted ?? '')
+		return true
+	}
+	const link = linkAround(list, range.startContainer) ?? emptyLinkAt(list, range)
+	if (!link) return false
+	if (!link.textContent) {
+		if (inserted !== null) {
+			writeLinkText(link, inserted)
+			return true
+		}
+		// The text is gone already, now the link goes too.
+		const place = document.createTextNode('')
+		link.replaceWith(place)
+		putCaret(place, 0)
+		return true
+	}
+	if (!link.contains(range.endContainer)) return false
+	const text = range.startContainer
+	const item = itemHolding(list, link)
+	if (inserted === null || !item || !(text instanceof Text) || text !== range.endContainer) return false
+
+	const after = document.createRange()
+	after.selectNodeContents(item)
+	after.setStart(text, range.startOffset)
+	const isLastInItem = range.collapsed && !after.toString().trim()
+	const isWholeItem = item.textContent?.trim() === link.textContent.trim()
+	if (isLastInItem && !isWholeItem && !/^[\p{L}\p{N}]/u.test(inserted)) {
+		// After a link that ends a sentence, a space or a comma ends the link too: the sentence goes on after it.
+		const next = link.nextSibling instanceof Text ? link.nextSibling : document.createTextNode('')
+		if (next !== link.nextSibling) link.after(next)
+		putCaret(next, typeInText(next, 0, 0, inserted))
+		return true
+	}
+	putCaret(text, typeInText(text, range.startOffset, range.endOffset, inserted))
+	return true
 }
 
 /**
@@ -257,6 +423,19 @@ export function deleteAcrossItems(list: HTMLElement, direction: 'backward' | 'fo
 	return true
 }
 
+/** Make a link of the list lead elsewhere. The rest of its tag stays as the source has it. */
+export function setLinkUrl(link: HTMLElement, url: string): void {
+	const mark = markWithUrl(linkMark(link), url)
+	if (mark === null || url === link.getAttribute('href')) return
+	link.setAttribute('href', urlForTemplate(url))
+	link.setAttribute(LIST_LINK_ATTRIBUTE, mark)
+}
+
+/** Take a link off its text. */
+export function removeLink(link: HTMLElement): void {
+	link.replaceWith(...link.childNodes)
+}
+
 /** Insert pasted text at `range`: its first line goes into the item there, each further line is an item. */
 export function insertLines(list: HTMLElement, text: string, range: Range | null): boolean {
 	const lines = text.split(LINE_BREAK)
@@ -267,6 +446,12 @@ export function insertLines(list: HTMLElement, text: string, range: Range | null
 		: [lines.find(line => line.trim()) ?? lines[0]!]
 	if (!parts[0]) return false
 
+	const selected = range ?? window.getSelection()?.getRangeAt(0)
+	const link = parts.length === 1 && selected ? linkCovered(list, selected) ?? emptyLinkAt(list, selected) : null
+	if (link) {
+		writeLinkText(link, parts[0])
+		return true
+	}
 	const at = deleteSelection(list, range)
 	if (!at) return false
 	let { item } = at
@@ -325,8 +510,14 @@ export function getListItems(list: HTMLElement): string[] {
 		const copy = document.createElement('li')
 		copy.innerHTML = getEditableHtmlFromElement(item)
 		for (const el of Array.from(copy.querySelectorAll('*'))) {
+			const mark = linkMark(el)
+			if (mark) {
+				// The mark says all the source has on the link; a script of the page may have added to it.
+				for (const name of el.getAttributeNames()) if (name !== LIST_LINK_ATTRIBUTE) el.removeAttribute(name)
+				continue
+			}
 			for (const name of el.getAttributeNames()) {
-				if (name.startsWith('data-astro-') || name.startsWith('data-cms-')) el.removeAttribute(name)
+				if (isRenderedAttribute(name)) el.removeAttribute(name)
 			}
 			const classes = (el.getAttribute('class') ?? '').split(/\s+/).filter(token => token && !SCOPE_CLASS.test(token))
 			if (classes.length > 0) el.setAttribute('class', classes.join(' '))
@@ -334,7 +525,7 @@ export function getListItems(list: HTMLElement): string[] {
 		}
 		const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
 		while (texts.nextNode()) texts.currentNode.nodeValue = normalizeEditorSpaces(texts.currentNode.nodeValue ?? '')
-		dropFillers(copy)
+		dropUnsaved(copy)
 		return copy.innerHTML.trim()
 	})
 }
@@ -359,6 +550,23 @@ export function listItemsOfHtml(html: string): string[] {
 	return getListItems(listOfHtml(html))
 }
 
+/**
+ * What a save of the list `html` is the content of writes, to compare it with another: its items without the empty
+ * ones, each link with the tag it gets. A list can read the same and lead elsewhere.
+ */
+export function savedListItems(html: string): Array<{ content: string; tag: string }> {
+	const list = listOfHtml(html)
+	const marks = getListItemMarks(list)
+	return getListItems(list).flatMap((item, i) => {
+		const holder = listOfHtml(item)
+		if (!holder.textContent?.trim()) return []
+		for (const link of Array.from(holder.querySelectorAll(`a[${LIST_LINK_ATTRIBUTE}]`))) {
+			link.setAttribute(LIST_LINK_ATTRIBUTE, markedTag('a', linkMark(link)) ?? linkMark(link))
+		}
+		return [{ content: holder.innerHTML.replace(/\s+/g, ' '), tag: markedTag('li', marks[i]!) ?? marks[i]! }]
+	})
+}
+
 /** {@link getListItemMarks} of the list `html` is the content of. */
 export function listItemMarksOfHtml(html: string): string[] {
 	return getListItemMarks(listOfHtml(html))
@@ -368,6 +576,21 @@ function listOfHtml(html: string): HTMLElement {
 	const list = document.createElement('ul')
 	list.innerHTML = html
 	return list
+}
+
+/** {@link editLink} for an input event, with the range the browser says it is about to change. */
+function editsLink(list: HTMLElement, event: InputEvent): boolean {
+	const { inputType: type } = event
+	const isDeletion = type.startsWith('delete')
+	if (event.isComposing || (!isDeletion && type !== 'insertText' && type !== 'insertReplacementText')) return false
+	const selection = window.getSelection()
+	const selected = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+	// The selection may have been settled since the browser worked out its range. Beside an empty link the link goes
+	// first, not the character before it.
+	const isSettled = selected && (!selected.collapsed || emptyLinkAt(list, selected))
+	const range = isSettled ? selected : event.getTargetRanges?.()[0] ?? selected
+	const inserted = isDeletion ? null : event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
+	return range !== null && editLink(list, range, inserted)
 }
 
 /** Take over the typing in `list` that changes its items. `onChange` runs after each change made here. */
@@ -380,6 +603,9 @@ export function setupListEditing(list: HTMLElement, onChange: () => void, signal
 		if (type === 'insertParagraph' || type === 'insertLineBreak') {
 			event.preventDefault()
 			if (splitItem(list)) onChange()
+		} else if (editsLink(list, event)) {
+			event.preventDefault()
+			onChange()
 		} else if (type.startsWith('delete')) {
 			if (!deleteAcrossItems(list, type.endsWith('Forward') ? 'forward' : 'backward')) return
 			event.preventDefault()

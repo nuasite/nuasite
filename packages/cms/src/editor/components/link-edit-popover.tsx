@@ -15,11 +15,14 @@ export interface LinkEditPopoverProps {
 	onApply: (url: string) => void
 	onRemove?: () => void
 	onClose: () => void
+	/** Why a URL cannot be applied, if it cannot: said under the field, which stays open with what was typed. */
+	refusalOf?: (url: string) => string | null
 	/** Use static positioning instead of absolute (for inline contexts) */
 	inline?: boolean
 }
 
-export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, onClose, inline }: LinkEditPopoverProps) {
+export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, onClose, refusalOf, inline }: LinkEditPopoverProps) {
+	const [refusal, setRefusal] = useState<string | null>(null)
 	const inputRef = useRef<HTMLInputElement>(null)
 	const rootRef = useRef<HTMLDivElement>(null)
 	const listRef = useRef<HTMLDivElement>(null)
@@ -64,23 +67,29 @@ export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, on
 		}
 	}, [highlightedIndex])
 
+	const apply = useCallback((url: string) => {
+		const reason = refusalOf?.(url) ?? null
+		setRefusal(reason)
+		if (reason) setShowSuggestions(false)
+		else onApply(url)
+	}, [onApply, refusalOf])
+
 	const handleSubmit = useCallback((e: Event) => {
 		e.preventDefault()
 		const url = inputRef.current?.value.trim()
-		if (url) {
-			onApply(url)
-		}
-	}, [onApply])
+		if (url) apply(url)
+	}, [apply])
 
 	const selectOption = useCallback((value: string) => {
 		if (inputRef.current) inputRef.current.value = value
 		setQuery(value)
 		setShowSuggestions(false)
-		onApply(value)
-	}, [onApply])
+		apply(value)
+	}, [apply])
 
 	const handleInput = useCallback((e: Event) => {
 		const v = (e.target as HTMLInputElement).value
+		setRefusal(null)
 		setQuery(v)
 		setShowSuggestions(true)
 		setHighlightedIndex(-1)
@@ -229,6 +238,7 @@ export function LinkEditPopover({ initialUrl, suggestions, onApply, onRemove, on
 					</svg>
 				</button>
 			</form>
+			{refusal && <p role="alert" class={cn('pb-2 text-xs text-red-300', !inline && 'px-4 bg-cms-dark')}>{refusal}</p>}
 		</div>
 	)
 }

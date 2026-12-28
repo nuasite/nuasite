@@ -8,6 +8,7 @@ import {
 	stopEditMode,
 } from '../../../src/editor/editor'
 import { canUndo, clearHistory, performRedo, performUndo, recordChange } from '../../../src/editor/history'
+import { removeLink, setLinkUrl } from '../../../src/editor/list-editing'
 import {
 	listPageElements,
 	matchPageElements,
@@ -589,6 +590,45 @@ describe('the dev server patches the page in edit mode', () => {
 		}
 	})
 
+	test('typing on in a list while its save runs is kept after a reload, whatever editing left in the items', async () => {
+		const link = `<a href="/a" data-cms-list-link="${encodeURIComponent('<a href="/a">')}">Spade</a>`
+		const leftovers = {
+			'the break of a refilled item': (list: HTMLElement) => list.children[1]!.append(' old', document.createElement('br')),
+			'the break of a refilled link': (list: HTMLElement) => list.children[0]!.append(document.createElement('br')),
+			'an emptied link': (list: HTMLElement) => {
+				list.querySelector('a')!.textContent = ''
+				list.children[0]!.append('Spade')
+			},
+			'an empty item': (list: HTMLElement) => list.insertAdjacentHTML('beforeend', '<li><br></li>'),
+		}
+		for (const [name, leave] of Object.entries(leftovers)) {
+			sessionStorage.clear()
+			signals.toasts.value = []
+			_resetToastThrottles()
+			page = withList([link, 'Rake'], 'A')
+			Object.assign(page.entries['cms-0']!, { text: 'Spade\nRake' })
+			await open()
+			signals.setCurrentEditingId('cms-0')
+			const input = () => el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+			el('cms-0').children[1]!.prepend('Good ')
+			leave(el('cms-0'))
+			input()
+			beforeSaveAnswer = () => {
+				el('cms-0').children[1]!.prepend('Very ')
+				input()
+			}
+			expect(await saveAllChanges(config)).toMatchObject({ success: true })
+			beforeSaveAnswer = () => {}
+			const { listItems } = (sentUpdates.at(-1) as unknown as ChangePayload[])[0]!
+			const saved = listItems!.filter(Boolean).map(item => item.replace(/<a [^>]*>Spade<\/a>/, link))
+			page = withList(saved, 'A')
+			Object.assign(page.entries['cms-0']!, { text: `Spade\n${saved[1]}` })
+			await open()
+			expect([name, toasts(), signals.totalDirtyCount.value]).toEqual([name, [], 1])
+			expect(el('cms-0').children[1]!.textContent).toStartWith('Very Good Rake')
+		}
+	})
+
 	describe('an element marked with a prop, with a link beside its text', () => {
 		const link = (title: string) => `<a href="#x"><i>#</i><span>Link to ${title}</span></a>`
 		const heading = (title: string, more: Partial<ManifestEntry> = {}, place = 0) => ({
@@ -737,6 +777,108 @@ describe('the dev server patches the page in edit mode', () => {
 			const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
 			expect(sent).toMatchObject({ listItems: ['Spade', 'Hose two'], listItemMarks: [mark, mark], originalListItemMarks: [wide, mark] })
 		}
+	})
+
+	test('a list with a link is saved and undone with its links as the source has them, and an update of the page keeps the edit', async () => {
+		const li = encodeURIComponent('<li>')
+		const link = encodeURIComponent(`<a href='/a' target=_blank>`)
+		const rendered = (other: string) => {
+			const list = withList([`<a href="/a" target="_blank" data-cms-list-link="${link}">Spade</a>: old`, 'Hose'], other)
+			list.html = list.html.replaceAll('<li>', `<li data-cms-list-item="${li}">`)
+			Object.assign(list.entries['cms-0'], { text: 'Spade: old\nHose' })
+			return list
+		}
+		const items = (text: string) => [`<a data-cms-list-link="${link}">${text}</a>: old`, 'Hose']
+		page = rendered('A')
+		await open()
+		el('cms-0').focus()
+		el('cms-0').querySelector('a')!.textContent = 'Fork'
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		performUndo()
+		expect(el('cms-0').querySelector('a')!.textContent).toBe('Spade')
+		expect(signals.totalDirtyCount.value).toBe(0)
+		performRedo()
+		expect(el('cms-0').querySelector('a')!.outerHTML).toContain(link)
+
+		page = rendered('B')
+		updatePage()
+		await settle()
+		expect(el('cms-1').textContent).toBe('B')
+		expect(el('cms-0').querySelector('a')!.textContent).toBe('Fork')
+
+		expect(await saveAllChanges(config)).toMatchObject({ success: true })
+		const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+		expect(sent).toMatchObject({ listItems: items('Fork'), originalListItems: items('Spade'), listItemMarks: [li, li] })
+	})
+
+	describe('a link in a list whose text stays the same', () => {
+		const mark = (url: string) => encodeURIComponent(`<a href="${url}">`)
+		const rendered = (item: string, other = 'A') => {
+			const list = withList([item], other)
+			Object.assign(list.entries['cms-0'], { text: 'Spade' })
+			return list
+		}
+		const linked = (url: string, more = '') => `<a href="${url}"${more} data-cms-list-link="${mark(url)}">Spade</a>`
+		const link = () => el('cms-0').querySelector('a')
+		const edits = {
+			'a new URL': () => setLinkUrl(link()!, '/b'),
+			'a removed link': () => removeLink(link()!),
+		}
+		const edit = (name: keyof typeof edits) => {
+			signals.setCurrentEditingId('cms-0')
+			edits[name]()
+			el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		}
+		const leadsTo = { 'a new URL': '/b', 'a removed link': undefined }
+		const names = ['a new URL', 'a removed link'] as const
+
+		for (const name of names) {
+			test(`${name} survives an update of the page, and is done once the page has it`, async () => {
+				page = rendered(linked('/a'))
+				await open()
+				edit(name)
+				page = rendered(linked('/a'), 'B')
+				updatePage()
+				await settle()
+				expect(link()?.getAttribute('href')).toBe(leadsTo[name])
+				expect(signals.totalDirtyCount.value).toBe(1)
+
+				page = rendered(name === 'a new URL' ? linked('/b') : 'Spade', 'C')
+				updatePage()
+				await settle()
+				expect(signals.totalDirtyCount.value).toBe(0)
+			})
+
+			test(`${name} made while a save runs stays unsaved`, async () => {
+				page = rendered(linked('/a'))
+				await open()
+				el('cms-0').focus()
+				link()!.textContent = 'Fork'
+				el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+				beforeSaveAnswer = () => edit(name)
+				expect(await saveAllChanges(config)).toMatchObject({ success: true })
+				beforeSaveAnswer = () => {}
+				expect(signals.totalDirtyCount.value).toBe(1)
+				expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-0'])
+
+				expect(await saveAllChanges(config)).toMatchObject({ success: true })
+				const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+				expect(sent!.listItems).toEqual([name === 'a new URL' ? `<a data-cms-list-link="${mark('/b')}">Fork</a>` : 'Fork'])
+				expect(signals.totalDirtyCount.value).toBe(0)
+			})
+		}
+
+		test("another person's router attribute on it is not taken over in silence", async () => {
+			page = rendered(linked('/a'))
+			await open()
+			edit('a new URL')
+			signals.toasts.value = []
+			_resetToastThrottles()
+			page = rendered(linked('/a', ' data-astro-reload'))
+			updatePage()
+			await settle()
+			expect(signals.toasts.value).toHaveLength(1)
+		})
 	})
 
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {
