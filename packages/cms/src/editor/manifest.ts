@@ -53,7 +53,8 @@ export function getMarkedFieldType(manifest: CmsManifest, entry: ManifestEntry |
 	const fields = manifest.collectionDefinitions?.[entry.collectionName]?.fields
 	const list = entry.fieldAddress.slice(0, entry.fieldAddress.indexOf('#') + 1)
 	// Which type a section is stands on the element the page renders it in.
-	const sectionType = (itemPath: string) => document.querySelector(`[data-nua-item="${CSS.escape(list + itemPath)}"]`)?.getAttribute('data-nua-section')
+	const sectionType = (itemPath: string) =>
+		document.querySelector(`[data-nua-item="${CSS.escape(list + itemPath)}"]`)?.getAttribute('data-nua-section')
 	const declared = fields ? declaredField(fields, entry.fieldPath, sectionType) : null
 	if (!declared) return undefined
 	return declared.item ? declared.field.itemType : declared.field.type

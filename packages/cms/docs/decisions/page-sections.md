@@ -28,7 +28,12 @@ const quote = n.section(
 		background: n.enum(['plain', 'tint', 'dark'], { group: 'Look' }),
 		text: n.textarea(),
 	}),
-	{ label: 'Quote', description: 'What a customer said.', preview: '/sections/quote.svg', presets: [{ values: { background: 'tint', text: '…' } }] },
+	{
+		label: 'Quote',
+		description: 'What a customer said.',
+		preview: '/sections/quote.svg',
+		presets: [{ values: { background: 'tint', text: '…' } }],
+	},
 )
 // in the collection's schema
 sections: n.sections({ hero, quote })
@@ -38,14 +43,14 @@ The page renders `<Sections field={page.sections} components={{ hero: Hero, quot
 
 **Operations.** They use the existing field routes and the address `home/home#sections.2`:
 
-| Editor does | Written to the file |
-| --- | --- |
-| Add | preset values inserted at a position |
-| Duplicate | a copy inserted after the original |
-| Move | the item moved to another position |
+| Editor does | Written to the file                  |
+| ----------- | ------------------------------------ |
+| Add         | preset values inserted at a position |
+| Duplicate   | a copy inserted after the original   |
+| Move        | the item moved to another position   |
 | Hide / show | `hidden: true` set / the key deleted |
-| Remove | the item deleted |
-| Settings | the fields that were changed |
+| Remove      | the item deleted                     |
+| Settings    | the fields that were changed         |
 
 Every write carries the hash of the file the editor saw. If the file has changed since, the write is refused, which is what makes a position safe as an address: sections need no stable id. The YAML writer keeps the nodes of unchanged items, so a diff holds only the section concerned, and comments travel with it. Only lists declared with `n.sections` are written this way; every other list is written as before.
 
@@ -55,7 +60,7 @@ An operation is written to the file at once, like the operations on the items of
 
 1. The operation is done on the live page at the click: sections are moved, hidden or taken out, a copy is a clone, a new one a blank box.
 2. It is written. Operations done meanwhile wait in a queue, each written against the hash the one before it returned. A refused write puts the page back and says why.
-3. The page is asked for again. The new render is compared with the *previous render*, not with the live page, which the editor, unsaved edits and the page's own scripts have changed. Only sections that differ are replaced; the others stay as they are and take over the new CMS IDs.
+3. The page is asked for again. The new render is compared with the previous render, not with the live page, which the editor, unsaved edits and the page's own scripts have changed. Only sections that differ are replaced; the others stay as they are and take over the new CMS IDs.
 
 The dev server reports the changed file too and would reload the page. Both its report and a host's (`reloadClientScript`) announce themselves with the cancelable `nua:external-change`, which the editor cancels for its own changes.
 
@@ -81,10 +86,8 @@ A host ([embedding the editor](../host-integration.md)) has a design of its own,
 
 **Next step, not built: the `host-sections` capability.** Who draws what:
 
-| Part | Drawn by |
-| --- | --- |
-| The outline and the small bar at a section | Always the editor, in the page, in the host's theme. A host drawing over the frame would lag behind scrolling and could not know what lies under it. |
-| The picker of section types and the settings panel | The host, when it asks for them. Otherwise the editor. |
+- The outline and the small bar at a section: always the editor, in the page, in the host's theme. A host drawing over the frame would lag behind scrolling and could not know what lies under it.
+- The picker of section types and the settings panel: the host, when it asks for them. Otherwise the editor.
 
 Messages, in the form the other capabilities use:
 

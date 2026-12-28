@@ -288,7 +288,7 @@ function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onH
 			>
 				<span class="mr-1 max-w-[7rem] truncate text-xs font-medium text-white pointer-coarse:max-w-[4rem]">
 					{label}
-					{hidden && <span class="text-white/60"> {TEXTS.hidden}</span>}
+					{hidden && <span class="ml-1 text-white/60">{TEXTS.hidden}</span>}
 				</span>
 				<ToolButton label={TEXTS.settings} icon={ICONS.settings} disabled={!definition} onClick={onSettings} />
 				<ToolButton label={TEXTS.moveUp} icon={ICONS.up} disabled={index === 0} onClick={() => onMove(-1)} />

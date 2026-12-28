@@ -139,14 +139,19 @@ sections and changes their look in a form, without a developer. The way it is de
 // src/content.config.ts
 const quote = n.section(
 	n.object({
-		background: n.enum(['plain', 'tint', 'dark'], { label: 'Background', group: 'Look' }),
+		background: n.enum(['plain', 'tint', 'dark'], {
+			label: 'Background',
+			group: 'Look',
+		}),
 		text: n.textarea(),
 	}),
 	{
 		label: 'Quote',
 		description: 'What a customer said.',
 		preview: '/sections/quote.svg',
-		presets: [{ values: { background: 'tint', text: 'Something kind a customer said.' } }],
+		presets: [{
+			values: { background: 'tint', text: 'Something kind a customer said.' },
+		}],
 	},
 )
 
