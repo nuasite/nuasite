@@ -5,7 +5,10 @@
 
 const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto', 'tel'])
 
-export const ADDRESS_REFUSED = "This address can't be used. Use a web address (https://...), a page of the site (/page), an #anchor, mailto: or tel:"
+const ADDRESSES_TO_USE = 'Use a web address (https://...), a page of the site (/page), an #anchor, mailto: or tel:'
+
+/** What an editor says next to the field the address is typed in. */
+export const ADDRESS_REFUSED = `This address can't be used. ${ADDRESSES_TO_USE}`
 
 /** Attributes whose value a browser opens or loads. */
 const ADDRESS_ATTRIBUTES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction'])
@@ -31,16 +34,31 @@ export function isAllowedAddress(address: string): boolean {
 	return scheme === undefined || ALLOWED_SCHEMES.has(scheme.toLowerCase())
 }
 
+/** An address and, when it is the value of a content field, the names that lead to the field. */
+export interface FieldAddress {
+	address: string
+	field: string
+}
+
 /**
- * Whether an edit adds an address that cannot be used. One the source has already stays, whatever it is: refusing it
- * would block every other edit there.
+ * Why an edit cannot be written: it adds an address that cannot be used. `null` when it does not. One the source has
+ * already stays, whatever it is: refusing it would block every other edit there.
  */
-export function addsRefusedAddress(written: readonly string[], known: () => readonly string[]): boolean {
-	const refused = written.filter(address => !isAllowedAddress(address))
-	if (refused.length === 0) return false
-	const spelled = (address: string) => decodeReferences(address).replaceAll('&amp;', '&')
+export function refusalOfAddresses(written: ReadonlyArray<string | FieldAddress>, known: () => ReadonlyArray<string | FieldAddress>): string | null {
+	const addressOf = (found: string | FieldAddress) => typeof found === 'string' ? found : found.address
+	const refused = written.filter(found => !isAllowedAddress(addressOf(found)))
+	if (refused.length === 0) return null
+	const spelled = (found: string | FieldAddress) => decodeReferences(addressOf(found)).replaceAll('&amp;', '&')
 	const present = new Set(known().map(spelled))
-	return refused.some(address => !present.has(spelled(address)))
+	const added = refused.find(found => !present.has(spelled(found)))
+	if (added === undefined) return null
+	const place = typeof added === 'string' ? '' : ` in the field "${added.field}"`
+	return `This address can't be used: "${shortened(addressOf(added))}"${place}. ${ADDRESSES_TO_USE}`
+}
+
+/** Enough of an address to find it by. One with an image in it can be megabytes long. */
+function shortened(address: string): string {
+	return address.length > 60 ? `${address.slice(0, 60)}...` : address
 }
 
 /** Whether a content field or a prop of a component holds an address, going by its name: `href`, `buttonUrl`, `page_link`, `links`. */

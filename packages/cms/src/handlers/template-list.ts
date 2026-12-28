@@ -11,7 +11,7 @@
  * (see `LIST_ITEM_ATTRIBUTE`): its text would not tell, and the browser spells attributes its own way.
  */
 
-import { ADDRESS_REFUSED, addressesInMarkup, addsRefusedAddress } from '@nuasite/cms-types'
+import { addressesInMarkup, refusalOfAddresses } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
 import { copiedTag, isPlainTag, isRenderedAttribute, LIST_LINK_ATTRIBUTE, markedTag, scriptsOf, type SplitListReason } from '../list-item.ts'
 import { type ElementSpan, findElements, lineEnd, lineOf, lineStart, locateSnippet } from './element-span.ts'
@@ -271,7 +271,6 @@ export function applyListChange(
 	// A mark comes with the request: an `on…` attribute is taken only from the file.
 	const scripts = new Set([...list.items.map(item => item.open), ...list.links].flatMap(scriptsOf))
 	const isScripted = (open: string) => scriptsOf(open).some(script => !scripts.has(script))
-	const isRefused = (open: string) => addsRefusedAddress(addressesInMarkup(open), () => list.links.flatMap(addressesInMarkup))
 	const written: string[] = []
 	for (const { html, mark } of wanted) {
 		const own = mark ? markedTag('li', mark) : shared
@@ -280,7 +279,8 @@ export function applyListChange(
 		const open = claimItem(own)
 		const links = [...marked.matchAll(MARKED_LINK)].map(([, link]) => decodeURIComponent(link!))
 		if ([open, ...links].some(isScripted)) return { success: false, error: LIST_CHANGED }
-		if (links.some(isRefused)) return { success: false, error: ADDRESS_REFUSED }
+		const refusal = refusalOfAddresses(links.flatMap(addressesInMarkup), () => list.links.flatMap(addressesInMarkup))
+		if (refusal) return { success: false, error: refusal }
 		const key = itemKey(writeLinks(marked))
 		const from = [...unused].find(item => item.open === open && itemKey(item.inner) === key)
 		if (from) unused.delete(from)

@@ -1,10 +1,17 @@
-import { addressesInMarkup, addsRefusedAddress, isAddressName, isAllowedAddress } from '@nuasite/cms-types'
+import { addressesInMarkup, isAddressName, isAllowedAddress, refusalOfAddresses } from '@nuasite/cms-types'
 import { describe, expect, test } from 'bun:test'
 
 test('an address is refused only when it is new, however it is spelled', () => {
-	expect(addsRefusedAddress(['/page', 'data:a?b&c'], () => ['data:a?b&amp;c'])).toBe(false)
-	expect(addsRefusedAddress(['/page', 'data:b'], () => ['data:a'])).toBe(true)
-	expect(addsRefusedAddress(['/page'], () => [])).toBe(false)
+	expect(refusalOfAddresses(['/page', 'data:a?b&c'], () => ['data:a?b&amp;c'])).toBeNull()
+	expect(refusalOfAddresses(['/page', 'data:b'], () => ['data:a'])).toStartWith(`This address can't be used: "data:b". Use`)
+	expect(refusalOfAddresses(['/page'], () => [])).toBeNull()
+})
+
+test('a refusal names the address, shortened, and its field', () => {
+	const refusal = refusalOfAddresses([{ address: `data:image/png;base64,${'A'.repeat(5000)}`, field: 'menu > target' }], () => [])
+	expect(refusal).toContain('"data:image/png;base64,AAAA')
+	expect(refusal).toContain('..." in the field "menu > target". Use')
+	expect(refusal!.length).toBeLessThan(300)
 })
 
 test('a name says that a field holds an address', () => {

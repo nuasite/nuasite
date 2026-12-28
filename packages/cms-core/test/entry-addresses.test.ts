@@ -85,7 +85,10 @@ describe('the addresses in an entry', () => {
 			'a string in braces': `See <a href={'${REFUSED}'}>this</a>.`,
 			'a prop of a component': `<Button url="${REFUSED}" />`,
 			'a prop with a list': `<Menu items={[{ label: 'This', href: '${REFUSED}' }]} />`,
-			'a tag in an expression': `{true && <a href="${REFUSED}">this</a>}`,
+			'a spread object': `<Button {...{ href: '${REFUSED}' }} />`,
+			'an exported object': `export const menu = [{ href: '${REFUSED}' }]\n\nText`,
+			'a prop with a list next to a mistake': `<Menu items={[{ href: '${REFUSED}' }]} />\n\nand {`,
+			'a tag in an expression':`{true && <a href="${REFUSED}">this</a>}`,
 			'a tag next to an unfinished expression': `<a href="${REFUSED}">this</a> and {`,
 		}))('%s in MDX is checked', async (_, body) => {
 			expect(await core().updateEntry({ collection: 'articles', slug: 'rich', body })).toMatchObject(refused)
@@ -101,6 +104,19 @@ describe('the addresses in an entry', () => {
 				'Peas[^1]\n\n[^1]: Source:peas',
 			].join('\n\n')
 			expect(await core().updateEntry({ collection: 'articles', slug, body })).toMatchObject({ success: true })
+		})
+
+		test('MDX with a mistake can be repaired whatever addresses it has, and saved with code in it', async () => {
+			const menu = `<Menu items={[{ href: '${OLD}' }]} />`
+			await write('src/content/articles/broken.mdx', `---\ntitle: Peas\n---\n${menu}\n\nand {\n`)
+			const save = (body: string) => core().updateEntry({ collection: 'articles', slug: 'broken', body })
+			expect(await save(`${menu}\n\nand more\n`)).toMatchObject({ success: true })
+			expect(await save(`${menu}\n\nand {\n\n\`<a href="${REFUSED}">\`\n\n~~~\n{ href: '${REFUSED}' }\n~~~\n`)).toMatchObject({ success: true })
+		})
+
+		test('the refusal names the address', async () => {
+			const { error } = await core().updateEntry({ collection: 'articles', slug: 'plain', body: `[a](/page) [b](${REFUSED})` })
+			expect(error).toContain(`"${REFUSED}"`)
 		})
 
 		test('an address the article has does not stand in the way of another edit', async () => {
@@ -147,7 +163,9 @@ describe('the addresses in an entry', () => {
 			for (const frontmatter of [{ link: REFUSED }, { hero: { imageSrc: REFUSED } }, { links: [REFUSED] }, { items: [{ page_url: REFUSED }] }]) {
 				expect(await update(frontmatter)).toMatchObject(refused)
 			}
-			expect(await update({ linkLabel: 'Note:peas', title: 'Note:peas', blink: 'Note:peas', link: '#part' })).toMatchObject({ success: true })
+			expect(await update({ links: { shop: '/shop', blog: REFUSED } })).toMatchObject({ error: expect.stringContaining('in the field "links > blog"') })
+			expect(await update({ link: { label: 'Note:peas', href: '/page' } })).toMatchObject({ success: true })
+			expect(await update({ linkLabel: 'Note:peas',title: 'Note:peas', blink: 'Note:peas', link: '#part' })).toMatchObject({ success: true })
 		})
 
 		test('usual addresses and ordinary text are saved', async () => {

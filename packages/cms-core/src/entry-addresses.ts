@@ -1,10 +1,9 @@
 /** The addresses an entry leads to: the links and images of its Markdown, and its fields that hold an address. */
 
-import { addressesInMarkup, type FieldType, isAddressAttribute, isAddressName } from '@nuasite/cms-types'
+import { addressesInMarkup, type FieldAddress, type FieldType, isAddressAttribute, isAddressName } from '@nuasite/cms-types'
 import remarkMdx from 'remark-mdx'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import type { ParsedField } from './content-config-ast.ts'
 import { isPlainRecord } from './shared.ts'
 
 const markdown = unified().use(remarkParse)
@@ -19,9 +18,10 @@ interface MarkdownNode {
 	/** Of a JSX tag a list; of a directive a record, which leads nowhere. */
 	attributes?: JsxAttribute[] | Record<string, string | null | undefined> | null
 	children?: MarkdownNode[]
+	position?: { start: { offset?: number }; end: { offset?: number } }
 }
 
-/** One without a name is a spread. */
+/** One without a name is a spread, with its source as the value. */
 interface JsxAttribute {
 	name?: string
 	value?: string | null | { value: string }
@@ -29,18 +29,27 @@ interface JsxAttribute {
 
 /** The addresses in Markdown, each as written: of links, images and definitions, and in the tags. What is in code is text. */
 export function addressesInMarkdown(source: string, isMdx = false): string[] {
-	return addressesOfNode(parse(source, isMdx))
+	if (!isMdx) return addressesOfNode(markdown.parse(source))
+	let tree: MarkdownNode
+	try {
+		tree = mdx.parse(source)
+	} catch {
+		// MDX with a mistake in it does not build, but can be saved and finished later. Plain Markdown knows no
+		// expressions: without them, an address would be a new one once the mistake is fixed.
+		const plain: MarkdownNode = markdown.parse(source)
+		return [...addressesOfNode(plain), ...addressesInCode(withoutCode(source, plain))]
+	}
+	return addressesOfNode(tree)
 }
 
-function parse(source: string, isMdx: boolean): MarkdownNode {
-	if (isMdx) {
-		try {
-			return mdx.parse(source)
-		} catch {
-			// MDX with a mistake in it does not build, but can be saved and finished later.
-		}
+/** The source without its code blocks and code in a line. An indented block stays: MDX has none. */
+function withoutCode(source: string, node: MarkdownNode): string {
+	const start = node.position?.start.offset
+	const end = node.position?.end.offset
+	if ((node.type === 'code' || node.type === 'inlineCode') && start !== undefined && end !== undefined && /[`~]/.test(source[start]!)) {
+		return source.slice(0, start) + ' '.repeat(end - start) + source.slice(end)
 	}
-	return markdown.parse(source)
+	return (node.children ?? []).reduce(withoutCode, source)
 }
 
 function addressesOfNode(node: MarkdownNode): string[] {
@@ -56,6 +65,7 @@ function addressesOfNode(node: MarkdownNode): string[] {
 			return addressesInMarkup(node.value ?? '')
 		case 'mdxFlowExpression':
 		case 'mdxTextExpression':
+		case 'mdxjsEsm':
 			return addressesInCode(node.value ?? '')
 		case 'mdxJsxFlowElement':
 		case 'mdxJsxTextElement':
@@ -66,7 +76,8 @@ function addressesOfNode(node: MarkdownNode): string[] {
 }
 
 function addressesOfAttribute({ name, value }: JsxAttribute): string[] {
-	if (!name || !value) return []
+	if (!value) return []
+	if (!name) return typeof value === 'string' ? addressesInCode(value) : []
 	const isAddress = isAddressAttribute(name) || isAddressName(name)
 	if (typeof value === 'string') return isAddress ? [value] : []
 	const literal = /^\s*(["'`])([\s\S]*)\1\s*$/.exec(value.value)?.[2]
@@ -82,21 +93,51 @@ function addressesInCode(code: string): string[] {
 }
 
 const ADDRESS_TYPES = new Set<FieldType>(['url', 'image', 'file', 'video'])
-/** Types whose value is text the author writes: a name can say that it is an address. */
-const TEXT_TYPES = new Set<FieldType | undefined>(['text', 'textarea', 'array', 'object', undefined])
 
-/** The addresses in the data of an entry. A field the config does not declare, or declares as text, is known by its name. */
-export function addressesInFields(data: Record<string, unknown>, fields: readonly ParsedField[]): string[] {
-	return Object.entries(data).flatMap(([name, value]) => {
-		const field = fields.find(candidate => candidate.name === name)
-		return addressesInValue(value, name, field?.type, field)
-	})
+/** What is known of a declared field: from the config, or from a scan of the collection. */
+interface AddressField {
+	name: string
+	type?: FieldType
+	itemType?: FieldType
+	fields?: readonly AddressField[]
 }
 
-function addressesInValue(value: unknown, name: string, type: FieldType | undefined, field: ParsedField | undefined): string[] {
-	if (Array.isArray(value)) return value.flatMap(item => addressesInValue(item, name, field?.itemType, field))
-	if (isPlainRecord(value)) return addressesInFields(value, field?.fields ?? [])
+/**
+ * The addresses in the data of an entry, or in any part of it. A field whose type does not say that it holds one is
+ * known by its name.
+ */
+export function addressesInFields(data: unknown, fields: readonly AddressField[]): FieldAddress[] {
+	return addressesInValue(data, { path: [], isNamed: false, fields })
+}
+
+interface ValuePlace {
+	path: readonly string[]
+	/** Whether a name says that the value is an address. */
+	isNamed: boolean
+	type?: FieldType
+	itemType?: FieldType
+	fields?: readonly AddressField[]
+}
+
+function addressesInValue(value: unknown, place: ValuePlace): FieldAddress[] {
+	const { path, isNamed, type, itemType, fields = [] } = place
+	if (Array.isArray(value)) return value.flatMap(item => addressesInValue(item, { ...place, type: itemType }))
+	if (isPlainRecord(value)) {
+		// `links: { shop: … }` holds addresses under names of its own, `link: { label: …, href: … }` says which one is.
+		const isInherited = isNamed && !Object.keys(value).some(isAddressName)
+		return Object.entries(value).flatMap(([name, inner]) => {
+			const field = fields.find(candidate => candidate.name === name)
+			return addressesInValue(inner, {
+				path: [...path, name],
+				isNamed: isInherited || isAddressName(name),
+				type: field?.type,
+				itemType: field?.itemType,
+				fields: field?.fields,
+			})
+		})
+	}
 	if (typeof value !== 'string') return []
-	if (type === 'markdown') return addressesInMarkdown(value)
-	return (type && ADDRESS_TYPES.has(type)) || (TEXT_TYPES.has(type) && isAddressName(name)) ? [value] : []
+	const field = path.join(' > ')
+	if (type === 'markdown') return addressesInMarkdown(value).map(address => ({ address, field }))
+	return isNamed || (type && ADDRESS_TYPES.has(type)) ? [{ address: value, field }] : []
 }

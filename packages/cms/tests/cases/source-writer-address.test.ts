@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ChangePayload } from '../../src/editor/types'
-import { applyTextChange } from '../../src/handlers/source-writer'
+import { applyChanges, applyImageChange, applyTextChange } from '../../src/handlers/source-writer'
 import type { CmsManifest } from '../../src/types'
 
 const NO_ENTRIES: CmsManifest = { entries: {}, components: {}, componentDefinitions: {} }
@@ -55,6 +55,82 @@ describe('the addresses in formatted text', () => {
 		const write = (newValue: string) => edit('Some peas', path, { originalValue: 'Some peas', newValue })
 		expect(write('Some [peas](javascript:alert)')).toMatchObject(REFUSED)
 		expect(write('Some [peas](/page)')).toEqual({ success: true, content: 'Some [peas](/page)' })
+	})
+
+	describe('of a field of an entry', () => {
+		const definition = (sourcePath: string): CmsManifest => ({
+			...NO_ENTRIES,
+			collectionDefinitions: {
+				articles: {
+					name: 'articles',
+					label: 'Articles',
+					path: 'src/content/articles',
+					entryCount: 1,
+					fileExtension: 'md',
+					entries: [{ slug: 'peas', sourcePath }],
+					fields: [
+						{ name: 'target', type: 'url', required: false },
+						{ name: 'intro', type: 'markdown', required: false },
+						{ name: 'title', type: 'text', required: false },
+					],
+				},
+			},
+		})
+		const write = (sourcePath: string, line: string, originalValue: string, newValue: string, manifest = definition(sourcePath)) => {
+			const isMarkdown = sourcePath.endsWith('.md')
+			const content = isMarkdown ? `---\n${line}\n---\nText\n` : `${line}\n`
+			const change = { cmsId: 'cms-0', sourcePath, sourceLine: isMarkdown ? 2 : 1, sourceSnippet: line, originalValue, newValue }
+			return applyTextChange(content, change, manifest)
+		}
+
+		test.each(['src/content/articles/peas.md', 'src/content/articles/peas.yaml'])('%s is checked by the types of the collection', path => {
+			expect(write(path, 'target: /page', '/page', 'javascript:x')).toMatchObject({ error: expect.stringContaining('in the field "target"') })
+			expect(write(path, 'intro: Some peas', 'Some peas', 'Some [peas](javascript:x)')).toMatchObject(REFUSED)
+			expect(write(path, 'target: /page', '/page', '/other')).toMatchObject({ success: true })
+			expect(write(path, 'title: Peas', 'Peas', 'Note:peas')).toMatchObject({ success: true })
+		})
+
+		test.each([
+			['src/content/articles/peas.md', 'link: /page'],
+			['src/data/menu.yaml', 'link: /page'],
+			['src/data/menu.json', '{ "link": "/page" }'],
+		])('%s without a collection is checked by name', (path, line) => {
+			expect(write(path, line, '/page', 'javascript:x', NO_ENTRIES)).toMatchObject(REFUSED)
+			expect(write(path, line, '/page', '/other', NO_ENTRIES)).toMatchObject({ success: true })
+		})
+	})
+
+	test('a prop of a component shown as text is checked', async () => {
+		const tag = '<Card url="/page" />'
+		const save = (newValue: string) =>
+			applyChanges(
+				tag,
+				[{ cmsId: 'cms-0', sourcePath: 'src/pages/index.astro', sourceLine: 1, sourceSnippet: tag, originalValue: '/page', newValue, propName: 'url' }],
+				NO_ENTRIES,
+				'/src/pages/index.astro',
+				'http://localhost/',
+			)
+		expect(await save('javascript:x')).toMatchObject({ appliedCount: 0, failedChanges: [{ error: REFUSED.error }] })
+		expect(await save('/other')).toMatchObject({ newContent: '<Card url="/other" />', failedChanges: [] })
+	})
+
+	test.each([
+		['src/pages/index.astro', '<img src="/old.jpg" alt="Peas" />'],
+		['src/data/peas.yaml', 'cover: /old.jpg'],
+		['src/data/peas.json', '{ "cover": "/old.jpg" }'],
+	])('a changed image in %s is checked', async (sourcePath, content) => {
+		const save = (newSrc: string) =>
+			applyImageChange(content, {
+				cmsId: 'cms-0',
+				sourcePath,
+				sourceLine: 1,
+				sourceSnippet: content,
+				originalValue: '/old.jpg',
+				newValue: '',
+				imageChange: { newSrc },
+			})
+		expect(await save('javascript:x')).toMatchObject(REFUSED)
+		expect(await save('/new.jpg')).toEqual({ success: true, content: content.replace('/old.jpg', '/new.jpg') })
 	})
 
 	test('a tag in a paragraph of Markdown is checked', () => {
