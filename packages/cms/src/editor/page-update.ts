@@ -1,3 +1,4 @@
+import { isRenderedAttribute } from '../list-item.ts'
 import type { Attribute } from '../types.ts'
 import { CSS } from './constants.ts'
 import { hasOwnText, ownTextOf } from './own-text.ts'
@@ -53,7 +54,7 @@ function formattingOf(html: string): string {
 function ownAttributes(el: Element): string[] {
 	const isStyled = el.hasAttribute('data-cms-styled')
 	return Array.from(el.attributes)
-		.filter(({ name }) => !name.startsWith('data-astro-') && !name.startsWith('data-cms-') && name !== 'contenteditable')
+		.filter(({ name }) => !isRenderedAttribute(name) && name !== 'contenteditable')
 		// A styled text has its class shown by a style of the editor's.
 		.filter(({ name }) => !isStyled || name !== 'style')
 		.map(({ name, value }) => `${name}=${value}`)

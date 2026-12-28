@@ -7,7 +7,15 @@
  * inline styles over when they merge two.
  */
 
-import { belongsToOneItem, LIST_ITEM_ATTRIBUTE, LIST_LINK_ATTRIBUTE, markWithUrl } from '../list-item.ts'
+import {
+	belongsToOneItem,
+	isRenderedAttribute,
+	LIST_ITEM_ATTRIBUTE,
+	LIST_LINK_ATTRIBUTE,
+	markedTag,
+	markWithUrl,
+	urlForTemplate,
+} from '../list-item.ts'
 import { getEditableHtmlFromElement, normalizeEditorSpaces } from './dom.ts'
 import { typeInText } from './own-text.ts'
 
@@ -200,12 +208,32 @@ function isAtStart(item: HTMLElement, caret: Range): boolean {
 	return !/[^ \t\r\n\f]/.test(before.toString()) && !before.cloneContents().querySelector('br')
 }
 
+/** The place of `caret`, taken out of the elements that have no text on one side of it: what they have there, such as an icon, stays with their text. */
+function outOfTextless(item: HTMLElement, caret: Range): Range {
+	const at = caret.cloneRange()
+	for (let el = at.startContainer instanceof Element ? at.startContainer : at.startContainer.parentElement; el && el !== item; el = el.parentElement) {
+		const beside = document.createRange()
+		beside.selectNodeContents(el)
+		beside.setStart(at.startContainer, at.startOffset)
+		if (!beside.toString().trim()) {
+			at.setStartAfter(el)
+			at.collapse(true)
+			continue
+		}
+		beside.selectNodeContents(el)
+		beside.setEnd(at.startContainer, at.startOffset)
+		if (beside.toString().trim()) return at
+		at.setStartBefore(el)
+		at.collapse(true)
+	}
+	return at
+}
+
 function contentAfter(item: HTMLElement, caret: Range): DocumentFragment {
-	const rest = document.createRange()
-	rest.setStart(caret.startContainer, caret.startOffset)
+	const rest = outOfTextless(item, caret)
+	const split = linkAround(item, rest.startContainer)
 	rest.setEnd(item, item.childNodes.length)
 	const icons = new Set(Array.from(item.querySelectorAll('*')).filter(el => !el.textContent && el.tagName !== 'A'))
-	const split = linkAround(item, caret.startContainer)
 	const content = rest.extractContents()
 	const moved = split && content.querySelector('a')
 	// Splitting inside a `<strong>` leaves an empty one on the side that got no text.
@@ -279,7 +307,13 @@ function emptyLinkAt(list: HTMLElement, range: AbstractRange): HTMLElement | nul
 function writeLinkText(link: HTMLElement, inserted: string): void {
 	const texts = document.createTreeWalker(link, NodeFilter.SHOW_TEXT)
 	const first = texts.nextNode() instanceof Text ? texts.currentNode as Text : link.appendChild(document.createTextNode(''))
-	while (texts.nextNode()) (texts.currentNode as Text).data = ''
+	const others: Node[] = []
+	while (texts.nextNode()) others.push(texts.currentNode)
+	for (let other of others) {
+		// The formatting of a text goes with it, unless there is an icon in it.
+		while (other.parentElement && other.parentElement !== link && other.parentElement.childNodes.length === 1) other = other.parentElement
+		if (!other.contains(first)) other.parentNode?.removeChild(other)
+	}
 	putCaret(first, typeInText(first, 0, first.length, inserted))
 	const item = link.closest('li')
 	if (item && isBlank(item) && !item.querySelector('br')) item.append(document.createElement('br'))
@@ -384,7 +418,7 @@ export function deleteAcrossItems(list: HTMLElement, direction: 'backward' | 'fo
 export function setLinkUrl(link: HTMLElement, url: string): void {
 	const mark = markWithUrl(linkMark(link), url)
 	if (mark === null || url === link.getAttribute('href')) return
-	link.setAttribute('href', url)
+	link.setAttribute('href', urlForTemplate(url))
 	link.setAttribute(LIST_LINK_ATTRIBUTE, mark)
 }
 
@@ -404,7 +438,7 @@ export function insertLines(list: HTMLElement, text: string, range: Range | null
 	if (!parts[0]) return false
 
 	const selected = range ?? window.getSelection()?.getRangeAt(0)
-	const link = parts.length === 1 && selected ? linkCovered(list, selected) : null
+	const link = parts.length === 1 && selected ? linkCovered(list, selected) ?? emptyLinkAt(list, selected) : null
 	if (link) {
 		writeLinkText(link, parts[0])
 		return true
@@ -475,7 +509,7 @@ export function getListItems(list: HTMLElement): string[] {
 				continue
 			}
 			for (const name of el.getAttributeNames()) {
-				if (name.startsWith('data-astro-') || name.startsWith('data-cms-')) el.removeAttribute(name)
+				if (isRenderedAttribute(name)) el.removeAttribute(name)
 			}
 			const classes = (el.getAttribute('class') ?? '').split(/\s+/).filter(token => token && !SCOPE_CLASS.test(token))
 			if (classes.length > 0) el.setAttribute('class', classes.join(' '))
@@ -506,6 +540,23 @@ export function listTextOfHtml(html: string): string {
 /** {@link getListItems} of the list `html` is the content of. */
 export function listItemsOfHtml(html: string): string[] {
 	return getListItems(listOfHtml(html))
+}
+
+/**
+ * What a save of the list `html` is the content of writes, to compare it with another: its items without the empty
+ * ones, each link with the tag it gets. A list can read the same and lead elsewhere.
+ */
+export function savedListItems(html: string): Array<{ content: string; tag: string }> {
+	const list = listOfHtml(html)
+	const marks = getListItemMarks(list)
+	return getListItems(list).flatMap((item, i) => {
+		const holder = listOfHtml(item)
+		if (!holder.textContent?.trim()) return []
+		for (const link of Array.from(holder.querySelectorAll(`a[${LIST_LINK_ATTRIBUTE}]`))) {
+			link.setAttribute(LIST_LINK_ATTRIBUTE, markedTag('a', linkMark(link)) ?? linkMark(link))
+		}
+		return [{ content: holder.innerHTML.replace(/\s+/g, ' '), tag: markedTag('li', marks[i]!) ?? marks[i]! }]
+	})
 }
 
 /** {@link getListItemMarks} of the list `html` is the content of. */

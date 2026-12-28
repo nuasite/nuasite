@@ -250,6 +250,34 @@ describe('typing in a list', () => {
 			expect(typed(listWith(`<ul><li>${link('Mi|ll')}</li></ul>`), null)).toBe(false)
 		})
 
+		test('an icon in a link, or in other formatting, stays with its text when the item is split beside it', () => {
+			const icon = '<i class="arrow"></i>'
+			const cases = [
+				[link(`More |${icon}`), [`${M}More ${icon}</a>`, '']],
+				[`See ${link(`${icon}|Mill`)}`, ['See', `${M}${icon}Mill</a>`]],
+				[`<strong>More|${icon}</strong> now`, [`<strong>More${icon}</strong>`, 'now']],
+				[`See ${link(`<b>Mill|${icon}</b>`)}: linen`, [`See ${M}<b>Mill${icon}</b></a>`, ': linen']],
+			] as const
+			for (const [markup, items] of cases) {
+				const list = listWith(`<ul><li>${markup}</li></ul>`)
+				splitItem(list)
+				expect(getListItems(list)).toEqual([...items])
+			}
+		})
+
+		test('what is pasted where its text was deleted is its new text', () => {
+			const list = listWith(`<ul><li>${link('|Mill|')}</li></ul>`)
+			typed(list, null)
+			insertLines(list, 'Loom', null)
+			expect(shown(list)).toEqual([`${M}Loom|</a>`])
+		})
+
+		test('typing over it leaves no empty formatting in it', () => {
+			const list = listWith(`<ul><li>${link('|Mi<b>l<i class="dot"></i></b><b>l</b>|')}</li></ul>`)
+			typed(list, 'Loom')
+			expect(getListItems(list)).toEqual([`${M}Loom<b><i class="dot"></i></b></a>`])
+		})
+
 		test('a phrase pasted over its text is its new text, and removing the link leaves the text', () => {
 			const list = listWith(`<ul><li>${link('|Mill|')}: linen</li></ul>`)
 			insertLines(list, 'Loom', null)

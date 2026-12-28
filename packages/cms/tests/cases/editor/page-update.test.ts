@@ -8,6 +8,7 @@ import {
 	stopEditMode,
 } from '../../../src/editor/editor'
 import { canUndo, clearHistory, performRedo, performUndo, recordChange } from '../../../src/editor/history'
+import { removeLink, setLinkUrl } from '../../../src/editor/list-editing'
 import {
 	listPageElements,
 	matchPageElements,
@@ -769,6 +770,76 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(await saveAllChanges(config)).toMatchObject({ success: true })
 		const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
 		expect(sent).toMatchObject({ listItems: items('Fork'), originalListItems: items('Spade'), listItemMarks: [li, li] })
+	})
+
+	describe('a link in a list whose text stays the same', () => {
+		const mark = (url: string) => encodeURIComponent(`<a href="${url}">`)
+		const rendered = (item: string, other = 'A') => {
+			const list = withList([item], other)
+			Object.assign(list.entries['cms-0'], { text: 'Spade' })
+			return list
+		}
+		const linked = (url: string, more = '') => `<a href="${url}"${more} data-cms-list-link="${mark(url)}">Spade</a>`
+		const link = () => el('cms-0').querySelector('a')
+		const edits = {
+			'a new URL': () => setLinkUrl(link()!, '/b'),
+			'a removed link': () => removeLink(link()!),
+		}
+		const edit = (name: keyof typeof edits) => {
+			signals.setCurrentEditingId('cms-0')
+			edits[name]()
+			el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		}
+		const leadsTo = { 'a new URL': '/b', 'a removed link': undefined }
+		const names = ['a new URL', 'a removed link'] as const
+
+		for (const name of names) {
+			test(`${name} survives an update of the page, and is done once the page has it`, async () => {
+				page = rendered(linked('/a'))
+				await open()
+				edit(name)
+				page = rendered(linked('/a'), 'B')
+				updatePage()
+				await settle()
+				expect(link()?.getAttribute('href')).toBe(leadsTo[name])
+				expect(signals.totalDirtyCount.value).toBe(1)
+
+				page = rendered(name === 'a new URL' ? linked('/b') : 'Spade', 'C')
+				updatePage()
+				await settle()
+				expect(signals.totalDirtyCount.value).toBe(0)
+			})
+
+			test(`${name} made while a save runs stays unsaved`, async () => {
+				page = rendered(linked('/a'))
+				await open()
+				el('cms-0').focus()
+				link()!.textContent = 'Fork'
+				el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+				beforeSaveAnswer = () => edit(name)
+				expect(await saveAllChanges(config)).toMatchObject({ success: true })
+				beforeSaveAnswer = () => {}
+				expect(signals.totalDirtyCount.value).toBe(1)
+				expect(Object.keys(loadEditsFromStorage())).toEqual(['cms-0'])
+
+				expect(await saveAllChanges(config)).toMatchObject({ success: true })
+				const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+				expect(sent!.listItems).toEqual([name === 'a new URL' ? `<a data-cms-list-link="${mark('/b')}">Fork</a>` : 'Fork'])
+				expect(signals.totalDirtyCount.value).toBe(0)
+			})
+		}
+
+		test("another person's router attribute on it is not taken over in silence", async () => {
+			page = rendered(linked('/a'))
+			await open()
+			edit('a new URL')
+			signals.toasts.value = []
+			_resetToastThrottles()
+			page = rendered(linked('/a', ' data-astro-reload'))
+			updatePage()
+			await settle()
+			expect(signals.toasts.value).toHaveLength(1)
+		})
 	})
 
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {

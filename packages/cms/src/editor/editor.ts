@@ -33,6 +33,7 @@ import {
 	listItemMarksOfHtml,
 	listItemsOfHtml,
 	listTextOfHtml,
+	savedListItems,
 	setupListEditing,
 } from './list-editing.ts'
 import { getManifestEntryCount, getMarkedFieldType, hasManifestEntry } from './manifest.ts'
@@ -748,8 +749,12 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
-			// With formatting still there it does not: the edit took that off.
-			if (!intact && !change.hasStyledContent && base.text === newText && !hasStyledContent(el)) continue
+			// With formatting still there it does not: the edit took that off. A list can read the same and lead elsewhere.
+			const isWritten = () =>
+				manifest.entries[id]?.isList
+					? isSameEdit(savedListItems(base.html).map(item => item.content), savedListItems(change.currentHTML).map(item => item.content))
+					: !change.hasStyledContent && base.text === newText && !hasStyledContent(el)
+			if (!intact && isWritten()) continue
 			if (!intact && !showsTheSame(base.html, change.originalHTML, el)) noteOther(id)
 			rendered.set(id, base)
 			savedEdits[id] = {
@@ -1968,6 +1973,7 @@ async function saveDirtyChanges(
 				if (cmsId === undefined) return
 				signals.updatePendingChange(cmsId, (c) => {
 					const isSaved = isSameEdit(sent.newText, c.newText)
+						&& (!signals.manifest.value.entries[cmsId]?.isList ||isSameEdit(savedListItems(sent.currentHTML), savedListItems(c.element.innerHTML)))
 					return {
 						...c,
 						originalText: sent.newText,
