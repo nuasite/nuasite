@@ -3,6 +3,7 @@ import type { CollectionDefinition } from '@nuasite/cms-types'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { editYamlSource } from '../../../cms-core/src/handlers/edit-in-place'
 import { n } from '../../src/fields'
 import { type FieldWriteOperation, readField, writeField } from '../../src/handlers/field-ops'
 
@@ -95,6 +96,13 @@ describe('sections of a page', () => {
 		expect(await source()).toBe(page(HERO, CARDS, RETIRED))
 	})
 
+	test('so does the first one, there and back', async () => {
+		expect((await write('move-item', 'sections.0', { index: 1 })).status).toBe(200)
+		expect(await source()).toBe(page(CARDS, HERO, RETIRED))
+		await write('move-item', 'sections.1', { index: 0 })
+		expect(await source()).toBe(page(HERO, CARDS, RETIRED))
+	})
+
 	test('removing a section takes out its lines only', async () => {
 		expect((await write('remove-item', 'sections.1')).status).toBe(200)
 		expect(await source()).toBe(page(HERO, RETIRED))
@@ -153,6 +161,13 @@ describe('sections of a page', () => {
 		expect((await write('add-item', 'sections', { value: { type: 'hero', background: 'dark', title: 'Hello' } })).status).toBe(200)
 		expect(await source()).toContain('sections:\n  - type: hero\n')
 	})
+})
+
+test('only a list written with keepItems takes comments along: any other one is written as it was before sections', () => {
+	const list = 'tags:\n  # The first one.\n  - a\n  - b\n'
+	expect(editYamlSource(list, { tags: ['b', 'a'] })).toBe('tags:\n  # The first one.\n  - b\n  - a\n')
+	expect(editYamlSource(list, { tags: ['b', 'a'] }, true)).toBe('tags:\n  - b\n  # The first one.\n  - a\n')
+	expect(editYamlSource(list, { tags: ['a', 'b', 'c'] })).toBe('tags:\n  - a\n  - b\n  - c\n')
 })
 
 describe('n.sections: the schema of a page', () => {

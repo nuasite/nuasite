@@ -211,10 +211,16 @@ export function serializeFrontmatter(frontmatter: Record<string, unknown>, conte
  * place so keys the save left alone keep their comments and layout. A file whose block does not
  * parse (or has none) is serialized afresh, as before.
  */
-function withFrontmatterEdited(raw: string, frontmatter: Record<string, unknown>, content: string, bodyChanged: boolean): string {
+function withFrontmatterEdited(
+	raw: string,
+	frontmatter: Record<string, unknown>,
+	content: string,
+	bodyChanged: boolean,
+	keepListItems = false,
+): string {
 	const lines = raw.trimStart().split('\n')
 	const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
-	const edited = end === -1 ? null : editYamlSource(lines.slice(1, end).join('\n'), frontmatter)
+	const edited = end === -1 ? null : editYamlSource(lines.slice(1, end).join('\n'), frontmatter, keepListItems)
 	if (edited === null) return serializeFrontmatter(frontmatter, content)
 	// A body the save did not change is kept byte for byte, with the blank line `parseFrontmatter`
 	// takes off it; a new body goes right after the block, as `serializeFrontmatter` writes it.
@@ -553,6 +559,8 @@ export interface UpdateEntryInput {
 	slug: string
 	frontmatter?: Record<string, unknown>
 	body?: string
+	/** Find the items of a changed list again and leave the text of those that stayed, for a list of sections of a page. */
+	keepListItems?: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -687,7 +695,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 			// Only what changed is rewritten: the file keeps its comments, quoting and indentation.
 			const output = sourcePath.endsWith('.json')
 				? stringifyJsonLike(raw, resolved)
-				: editYamlSource(raw, resolved) ?? yaml.stringify(resolved)
+				: editYamlSource(raw, resolved, input.keepListItems) ?? yaml.stringify(resolved)
 			await deps.fs.writeFile(sourcePath, output)
 		} else {
 			const raw = await deps.fs.readFile(sourcePath)
@@ -722,7 +730,8 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				finalContent = ensureMdxImports(finalContent, sourcePath, componentDefinitions)
 			}
 
-			await deps.fs.writeFile(sourcePath, withFrontmatterEdited(raw, resolvedFrontmatter, finalContent, finalContent !== existing.content))
+			const bodyChanged = finalContent !== existing.content
+			await deps.fs.writeFile(sourcePath, withFrontmatterEdited(raw, resolvedFrontmatter, finalContent, bodyChanged, input.keepListItems))
 		}
 
 		return { success: true, sourcePath }

@@ -240,7 +240,9 @@ export async function writeField(
 		}
 	}
 
-	const result = await core.updateEntry({ collection: target.collection, slug: target.id, frontmatter: { [top]: data[top] } })
+	// Sections take their comments along when they move; any other list is written as it always was.
+	const keepListItems = target.fields.some(declaredAtTop => declaredAtTop.name === top && declaredAtTop.sections !== undefined)
+	const result = await core.updateEntry({ collection: target.collection, slug: target.id, frontmatter: { [top]: data[top] }, keepListItems })
 	if (!result.success) return fail(400, result.error ?? 'The entry was not written')
 	const written = await core.getEntry(target.collection, target.id)
 	return { status: 200, body: { success: true, sourceHash: written?.sourceHash } }
