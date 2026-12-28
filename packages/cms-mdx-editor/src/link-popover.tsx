@@ -4,6 +4,7 @@
  * autocomplete is intentionally dropped — the headless editor has no page manifest;
  * a plain URL covers link parity.)
  */
+import { ADDRESS_REFUSED, isAllowedAddress } from '@nuasite/cms-types'
 import { useState } from 'react'
 
 export interface LinkPopoverProps {
@@ -53,19 +54,28 @@ const btn = popoverBtn
 export function LinkPopover({ initialUrl, isEdit, onApply, onRemove, onClose }: LinkPopoverProps) {
 	const [url, setUrl] = useState(initialUrl)
 
+	const [isRefused, setIsRefused] = useState(false)
+
 	const apply = () => {
 		const trimmed = url.trim()
-		if (trimmed !== '') onApply(trimmed)
+		if (trimmed === '') return
+		// The server refuses it too, but only with the whole save.
+		const refused = trimmed !== initialUrl && !isAllowedAddress(trimmed)
+		setIsRefused(refused)
+		if (!refused) onApply(trimmed)
 	}
 
 	return (
-		<div style={wrap} data-mdx-action="link" onMouseDown={e => e.stopPropagation()}>
+		<div style={{ ...wrap, flexWrap: 'wrap' }} data-mdx-action="link" onMouseDown={e => e.stopPropagation()}>
 			<input
-				style={input}
+				style={{ ...input, minWidth: 120 }}
 				autoFocus
 				placeholder="https://…"
 				value={url}
-				onChange={e => setUrl(e.target.value)}
+				onChange={e => {
+					setIsRefused(false)
+					setUrl(e.target.value)
+				}}
 				onKeyDown={e => {
 					if (e.key === 'Enter') {
 						e.preventDefault()
@@ -86,6 +96,7 @@ export function LinkPopover({ initialUrl, isEdit, onApply, onRemove, onClose }: 
 				? <button type="button" style={{ ...btn, color: '#dc2626' }} onMouseDown={e => e.preventDefault()} onClick={onRemove}>Remove</button>
 				: null}
 			<button type="button" style={btn} onMouseDown={e => e.preventDefault()} onClick={onClose}>Cancel</button>
+			{isRefused ? <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: 12, color: '#dc2626' }}>{ADDRESS_REFUSED}</p> : null}
 		</div>
 	)
 }
