@@ -5,6 +5,7 @@ import { pickSiblingTarget } from '../astro-image-paths.ts'
 import { getProjectRoot } from '../config.ts'
 import type { AttributeChangePayload, ChangePayload, SaveBatchRequest } from '../editor/types.ts'
 import { isInlineFormatting } from '../html-processor.ts'
+import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '../link-address.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
@@ -839,15 +840,26 @@ function replaceLiteralInSnippet(
 	const at = locateSnippet(content, snippet, line)
 	if (at < 0) return undefined
 
-	const safeNewValue = escapeReplacement(newValue)
 	const escapedOld = escapeRegex(oldValue)
 	for (const quote of QUOTED_LITERAL_DELIMITERS) {
 		const pattern = new RegExp(`${quote}(${escapedOld})${quote}`)
-		if (!pattern.test(snippet)) continue
-		const updated = snippet.replace(pattern, `${quote}${safeNewValue}${quote}`)
+		if (oldValue.includes(quote) || !pattern.test(snippet)) continue
+		// The value stays a value: a quote in it would end the string there.
+		const updated = snippet.replace(pattern, `${quote}${escapeReplacement(escapeJsString(newValue, quote, false))}${quote}`)
 		if (updated !== snippet) return content.slice(0, at) + updated + content.slice(at + snippet.length)
 	}
 	return undefined
+}
+
+/** An attribute with this value between these quotes. A value with such a quote in it would reach into the next attribute. */
+function attributePattern(name: string, value: string, quote: '"' | "'"): RegExp {
+	if (value.includes(quote)) return /(?!)/
+	return new RegExp(`(?<![\\w:-])(${escapeRegex(name)}\\s*=\\s*)${quote}(${escapeRegex(value)})${quote}`)
+}
+
+/** What to replace it with. A quote in the new value would end the attribute there. */
+function attributeReplacement(value: string, quote: '"' | "'"): string {
+	return `$1${quote}${escapeReplacement(value.replaceAll(quote, quote === '"' ? '&quot;' : '&#39;'))}${quote}`
 }
 
 export function applyAttributeChanges(
@@ -873,6 +885,12 @@ export function applyAttributeChanges(
 			continue
 		}
 
+		// Only a new address is checked: the one the source has does not stand in the way of other edits.
+		if (isAddressAttribute(attributeName) && attrNewValue !== attrOldValue && !isAllowedAddress(attrNewValue)) {
+			failedChanges.push({ cmsId: change.cmsId, error: ADDRESS_REFUSED })
+			continue
+		}
+
 		const targetLine = attrChange.sourceLine ?? change.sourceLine
 		if (targetLine) {
 			const lines = newContent.split('\n')
@@ -881,14 +899,9 @@ export function applyAttributeChanges(
 			if (lineIndex >= 0 && lineIndex < lines.length) {
 				const line = lines[lineIndex]!
 				// The attribute name must not be the tail of another one (`href` in `data-href`).
-				const doubleQuotePattern = new RegExp(
-					`(?<![\\w:-])(${escapeRegex(attributeName)}\\s*=\\s*)"(${escapeRegex(attrOldValue)})"`,
-				)
-				const singleQuotePattern = new RegExp(
-					`(?<![\\w:-])(${escapeRegex(attributeName)}\\s*=\\s*)'(${escapeRegex(attrOldValue)})'`,
-				)
+				const doubleQuotePattern = attributePattern(attributeName, attrOldValue, '"')
+				const singleQuotePattern = attributePattern(attributeName, attrOldValue, "'")
 
-				const safeNewValue = escapeReplacement(attrNewValue)
 				// A line can hold several elements carrying the same attribute and value
 				// (two `<a href="#">`, two `<img alt="">`). Once the edited element is
 				// known, only its own opening tag is written; without it, the line as a
@@ -903,15 +916,15 @@ export function applyAttributeChanges(
 				if (element && ownPattern) {
 					const quote = ownPattern === doubleQuotePattern ? '"' : "'"
 					newContent = newContent.slice(0, element.start)
-						+ openingTag.replace(ownPattern, `$1${quote}${safeNewValue}${quote}`)
+						+ openingTag.replace(ownPattern, attributeReplacement(attrNewValue, quote))
 						+ newContent.slice(element.openEnd)
 					attrApplied++
 				} else if (!element && doubleQuotePattern.test(line)) {
-					lines[lineIndex] = line.replace(doubleQuotePattern, `$1"${safeNewValue}"`)
+					lines[lineIndex] = line.replace(doubleQuotePattern, attributeReplacement(attrNewValue, '"'))
 					newContent = lines.join('\n')
 					attrApplied++
 				} else if (!element && singleQuotePattern.test(line)) {
-					lines[lineIndex] = line.replace(singleQuotePattern, `$1'${safeNewValue}'`)
+					lines[lineIndex] = line.replace(singleQuotePattern, attributeReplacement(attrNewValue, "'"))
 					newContent = lines.join('\n')
 					attrApplied++
 				} else {
@@ -952,19 +965,14 @@ export function applyAttributeChanges(
 			}
 		} else {
 			// Fallback: replace first occurrence in the whole file
-			const doubleQuotePattern = new RegExp(
-				`(?<![\\w:-])(${escapeRegex(attributeName)}\\s*=\\s*)"(${escapeRegex(attrOldValue)})"`,
-			)
-			const singleQuotePattern = new RegExp(
-				`(?<![\\w:-])(${escapeRegex(attributeName)}\\s*=\\s*)'(${escapeRegex(attrOldValue)})'`,
-			)
+			const doubleQuotePattern = attributePattern(attributeName, attrOldValue, '"')
+			const singleQuotePattern = attributePattern(attributeName, attrOldValue, "'")
 
-			const safeNewValue = escapeReplacement(attrNewValue)
 			if (doubleQuotePattern.test(newContent)) {
-				newContent = newContent.replace(doubleQuotePattern, `$1"${safeNewValue}"`)
+				newContent = newContent.replace(doubleQuotePattern, attributeReplacement(attrNewValue, '"'))
 				attrApplied++
 			} else if (singleQuotePattern.test(newContent)) {
-				newContent = newContent.replace(singleQuotePattern, `$1'${safeNewValue}'`)
+				newContent = newContent.replace(singleQuotePattern, attributeReplacement(attrNewValue, "'"))
 				attrApplied++
 			} else {
 				failedChanges.push({

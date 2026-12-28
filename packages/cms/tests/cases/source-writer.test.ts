@@ -1301,6 +1301,45 @@ date: 2026-03-10
 })
 
 describe('applyAttributeChanges', () => {
+	const changeOf = (attributeName: string, oldValue: string, newValue: string, sourceSnippet = '') =>
+		makeChange({ sourceSnippet, attributeChanges: [{ attributeName, oldValue, newValue, sourceLine: 1, sourceSnippet }] })
+
+	test('a new address has to be a web, mail or phone one or lead somewhere on the site', () => {
+		const link = '<a href="/old" target="_self">Link</a>'
+		for (const address of ['javascript:x()', ' JavaScript:x()', 'java\tscript:x()', 'javascript&#58;x()', 'data:text/html,x']) {
+			const { content, failedChanges } = applyAttributeChanges(link, changeOf('href', '/old', address))
+			expect(content).toBe(link)
+			expect(failedChanges).toMatchObject([{ error: expect.stringContaining("can't be used") }])
+		}
+		for (const address of ['https://example.com', 'mailto:a@example.com', 'tel:123', '#a', 'page', '']) {
+			expect(applyAttributeChanges(link, changeOf('href', '/old', address)).content).toBe(link.replace('/old', address))
+		}
+		for (const [tag, name] of [['form', 'action'], ['button', 'formaction'], ['iframe', 'src']] as const) {
+			const element = `<${tag} ${name}="/old"></${tag}>`
+			expect(applyAttributeChanges(element, changeOf(name, '/old', 'javascript:x()')).content).toBe(element)
+		}
+		const code = `const url = '/old'`
+		expect(applyAttributeChanges(code, changeOf('href', '/old', 'javascript\\x3ax()', code)).appliedCount).toBe(0)
+	})
+
+	test('an address the source has already does not stand in the way of another edit', () => {
+		const link = '<a href="javascript:void(0)" target="_self">Link</a>'
+		const change = changeOf('target', '_self', '_blank')
+		change.attributeChanges!.push({ attributeName: 'href', oldValue: 'javascript:void(0)', newValue: 'javascript:void(0)', sourceLine: 1 })
+		const result = applyAttributeChanges(link, change)
+		expect(result).toMatchObject({ content: link.replace('_self', '_blank'), failedChanges: [] })
+	})
+
+	test('a quote in a value stays in the value', () => {
+		expect(applyAttributeChanges('<a title="Old" href="/a">x</a>', changeOf('title', 'Old', `5" 'wide'`)).content)
+			.toBe(`<a title="5&quot; 'wide'" href="/a">x</a>`)
+		expect(applyAttributeChanges(`<a title='Old' href="/a">x</a>`, changeOf('title', 'Old', `5" 'wide'`)).content)
+			.toBe(`<a title='5" &#39;wide&#39;' href="/a">x</a>`)
+		expect(applyAttributeChanges('<a title="Old" href="/a">x</a>', changeOf('title', 'Old" href="/a', 'x')).appliedCount).toBe(0)
+		const code = `const url = '/old'`
+		expect(applyAttributeChanges(code, changeOf('href', '/old', `/a' && 'b`, code)).content).toBe(`const url = '/a\\' && \\'b'`)
+	})
+
 	test('rewrites href via standard attribute syntax', () => {
 		const content = [
 			'<section>',

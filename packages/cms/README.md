@@ -537,6 +537,8 @@ A `<ul>` or `<ol>` that a template spells out is edited as a whole: <kbd>Enter</
 
 A link in an item keeps its opening tag as written too. Its text is edited in place, and typing over all of it keeps the link. A new item is plain text; <kbd>Enter</kbd> inside a link makes two links to the same place. Hovering a link shows a button to change its URL or to take the link off its text. Its other attributes and its colour are edited in the source.
 
+A new address, of a link in a list or in the attribute editor, has to be `http(s):`, `mailto:`, `tel:`, a path or an anchor; the server refuses any other. An address the source has already stays as it is and does not block other edits.
+
 Any other list keeps its items as separate elements, each edited on its own, and <kbd>Enter</kbd> says why: a nested list, an image or a component in an item, an item without a text, an expression or a directive (`class:list`) in the list, other text in the same block, or no certain place in the source.
 
 ## Component Operations

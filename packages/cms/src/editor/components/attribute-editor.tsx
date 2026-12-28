@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'preact/hooks'
+import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '../../link-address.ts'
 import { Z_INDEX } from '../constants.ts'
 import * as signals from '../signals.ts'
 import { saveAttributeEditsToStorage } from '../storage.ts'
@@ -258,6 +259,11 @@ function isValueDirty(newVal: any, origVal: any): boolean {
 		return v
 	}
 	return normalizeValue(newVal) !== normalizeValue(origVal)
+}
+
+/** Whether the server will refuse a new value, as it is an address that cannot be used. */
+function isRefused(attrName: string, value: string | undefined, original: string | undefined): boolean {
+	return isAddressAttribute(attrName) && value !== undefined && value !== original && !isAllowedAddress(value)
 }
 
 // ============================================================================
@@ -576,6 +582,9 @@ export function AttributeEditor({ onClose }: AttributeEditorProps) {
 											onReset={() => handleAttrUpdate(attrName, originalAttributes[attrName]?.value ?? '')}
 											onOpenMediaLibrary={handleOpenMediaLibrary}
 										/>
+										{isRefused(attrName, newAttributes[attrName]?.value, originalAttributes[attrName]?.value) && (
+											<p role="alert" class="mt-1.5 text-xs text-red-300">{ADDRESS_REFUSED}</p>
+										)}
 									</div>
 								))}
 							</div>
