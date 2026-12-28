@@ -1056,6 +1056,19 @@ export { type CollectionNavItem, type CollectionNavOptions, type CollectionNavSe
 export { nextFreeSlug, slugify } from './slug.ts'
 
 // ============================================================================
+// Addresses of links: see `link-address.ts` for the one check of every write and every editor
+// ============================================================================
+
+export {
+	ADDRESS_REFUSED,
+	addressesInMarkup,
+	addsRefusedAddress,
+	isAddressAttribute,
+	isAddressName,
+	isAllowedAddress,
+} from './link-address.ts'
+
+// ============================================================================
 // Media type tabs: see `media-type-filter.ts` for why the server and the galleries share them
 // ============================================================================
 

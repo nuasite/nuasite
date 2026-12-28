@@ -1,5 +1,5 @@
+import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '@nuasite/cms-types'
 import { useCallback, useEffect, useMemo } from 'preact/hooks'
-import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '../../link-address.ts'
 import { Z_INDEX } from '../constants.ts'
 import * as signals from '../signals.ts'
 import { saveAttributeEditsToStorage } from '../storage.ts'

@@ -1,11 +1,11 @@
 /** @jsxImportSource preact */
+import { ADDRESS_REFUSED } from '@nuasite/cms-types'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { ListLinkEditor } from '../../../src/editor/components/list-link-editor'
 import * as signals from '../../../src/editor/signals'
 import { STRINGS } from '../../../src/editor/strings'
-import { ADDRESS_REFUSED } from '../../../src/link-address'
 
 const mark = (url: string) => encodeURIComponent(`<a href="${url}">`)
 let host: HTMLElement

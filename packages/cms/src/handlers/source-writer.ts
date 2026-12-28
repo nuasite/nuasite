@@ -1,3 +1,5 @@
+import { addressesInMarkdown, parseFrontmatter } from '@nuasite/cms-core'
+import { ADDRESS_REFUSED, addressesInMarkup, addsRefusedAddress, isAddressAttribute } from '@nuasite/cms-types'
 import { NodeType, parse as parseHtml } from 'node-html-parser'
 import path from 'node:path'
 import { parse as parseYaml, parseDocument, stringify as stringifyYaml, visit as visitYaml } from 'yaml'
@@ -5,7 +7,6 @@ import { pickSiblingTarget } from '../astro-image-paths.ts'
 import { getProjectRoot } from '../config.ts'
 import type { AttributeChangePayload, ChangePayload, SaveBatchRequest } from '../editor/types.ts'
 import { isInlineFormatting } from '../html-processor.ts'
-import { ADDRESS_REFUSED, isAddressAttribute, isAllowedAddress } from '../link-address.ts'
 import type { ManifestWriter } from '../manifest-writer.ts'
 import { currentProjectContext, projectFiles } from '../project/context.ts'
 import { extractAstroImageOriginalUrl } from '../source-finder/snippet-utils.ts'
@@ -890,8 +891,7 @@ export function applyAttributeChanges(
 			continue
 		}
 
-		// Only a new address is checked: the one the source has does not stand in the way of other edits.
-		if (isAddressAttribute(attributeName) && attrNewValue !== attrOldValue && !isAllowedAddress(attrNewValue)) {
+		if (isAddressAttribute(attributeName) && addsRefusedAddress([attrNewValue], () => [attrOldValue])) {
 			failedChanges.push({ cmsId: change.cmsId, error: ADDRESS_REFUSED })
 			continue
 		}
@@ -1027,7 +1027,31 @@ function spellLiteral(tag: string, { start, end, quote, isJs }: NonNullable<TagA
 	return fitting && !/\\|&[#\w]/.test(value) ? fitting + value + fitting : `{${string}}`
 }
 
+/** The addresses in a source file: of a Markdown one those in its body. */
+function addressesInSource(content: string, sourcePath: string | undefined): string[] {
+	return sourcePath && /\.mdx?$/i.test(sourcePath)
+		? addressesInMarkdown(parseFrontmatter(content).content, /x$/i.test(sourcePath))
+		: addressesInMarkup(content)
+}
+
+/**
+ * Write an edited text. The addresses are read from the file the edit gives, not from the edit: that is what will be
+ * on the page, whichever way the text got there.
+ */
 export function applyTextChange(
+	content: string,
+	change: ChangePayload,
+	manifest: CmsManifest,
+): { success: true; content: string } | { success: false; error: string } {
+	const result = writeTextChange(content, change, manifest)
+	if (!result.success || result.content === content) return result
+	const { sourcePath } = change
+	return addsRefusedAddress(addressesInSource(result.content, sourcePath), () => addressesInSource(content, sourcePath))
+		? { success: false, error: ADDRESS_REFUSED }
+		: result
+}
+
+function writeTextChange(
 	content: string,
 	change: ChangePayload,
 	manifest: CmsManifest,

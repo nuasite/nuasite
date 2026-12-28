@@ -11,10 +11,9 @@
  * (see `LIST_ITEM_ATTRIBUTE`): its text would not tell, and the browser spells attributes its own way.
  */
 
+import { ADDRESS_REFUSED, addressesInMarkup, addsRefusedAddress } from '@nuasite/cms-types'
 import { type HTMLElement as ParsedElement, parse } from 'node-html-parser'
-import { ADDRESS_REFUSED, isAllowedAddress } from '../link-address.ts'
 import {
-	addressesOf,
 	copiedTag,
 	isPlainTag,
 	isRenderedAttribute,
@@ -280,9 +279,7 @@ export function applyListChange(
 	// A mark comes with the request: an `on…` attribute is taken only from the file.
 	const scripts = new Set([...list.items.map(item => item.open), ...list.links].flatMap(scriptsOf))
 	const isScripted = (open: string) => scriptsOf(open).some(script => !scripts.has(script))
-	// An address of the file stays, whatever it is: refusing it would block every other edit of the list.
-	const addresses = new Set(list.links.flatMap(addressesOf))
-	const isRefused = (open: string) => addressesOf(open).some(address => !addresses.has(address) && !isAllowedAddress(address))
+	const isRefused = (open: string) => addsRefusedAddress(addressesInMarkup(open), () => list.links.flatMap(addressesInMarkup))
 	const written: string[] = []
 	for (const { html, mark } of wanted) {
 		const own = mark ? markedTag('li', mark) : shared

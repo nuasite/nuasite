@@ -1,5 +1,5 @@
+import { ADDRESS_REFUSED, isAllowedAddress } from '@nuasite/cms-types'
 import { useCallback, useMemo } from 'preact/hooks'
-import { ADDRESS_REFUSED, isAllowedAddress } from '../../link-address.ts'
 import { CSS, Z_INDEX } from '../constants.ts'
 import { removeLink, setLinkUrl } from '../list-editing.ts'
 import * as signals from '../signals.ts'

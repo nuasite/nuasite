@@ -1,4 +1,4 @@
-import type { CollectionEntryInfo, ComponentDefinition, MutationResult } from '@nuasite/cms-types'
+import { ADDRESS_REFUSED, addsRefusedAddress, type CollectionEntryInfo, type ComponentDefinition, type MutationResult } from '@nuasite/cms-types'
 import path from 'node:path'
 import yaml from 'yaml'
 import { assetBaseDir, resolveAssetCandidates } from '../asset-paths.ts'
@@ -16,6 +16,7 @@ import {
 	withoutBlankArrayItems,
 	withRenamedEntrySlug,
 } from '../editor-write-model.ts'
+import { addressesInFields, addressesInMarkdown } from '../entry-addresses.ts'
 import { globToRegExp } from '../fs/glob.ts'
 import { digestBytes } from '../fs/staged.ts'
 import type { CmsFileSystem } from '../fs/types.ts'
@@ -509,6 +510,32 @@ function missingRequiredMessage(missing: string[]): string {
 }
 
 // ============================================================================
+// Address check
+// ============================================================================
+
+/** The parts of an entry that can hold an address. A body is given only when it is written. */
+interface EntryAddressSource {
+	frontmatter: Record<string, unknown>
+	body?: string
+}
+
+/** Whether a write brings the entry an address that cannot be used, which it does not have yet. */
+async function writesRefusedAddress(
+	deps: EntryOpsDeps,
+	collection: string,
+	sourcePath: string,
+	written: EntryAddressSource,
+	existing?: EntryAddressSource,
+): Promise<boolean> {
+	const fields = (await parseContentConfig(deps.fs, deps.parseCache)).get(collection)?.fields ?? []
+	const addressesOf = ({ frontmatter, body = '' }: EntryAddressSource) => [
+		...addressesInFields(frontmatter, fields),
+		...addressesInMarkdown(body, sourcePath.endsWith('.mdx')),
+	]
+	return addsRefusedAddress(addressesOf(written), () => existing ? addressesOf(existing) : [])
+}
+
+// ============================================================================
 // Entry CRUD
 // ============================================================================
 
@@ -600,6 +627,10 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 		? path.posix.join(collectionDir, normalizedSlug, `index.${ext}`)
 		: path.posix.join(collectionDir, `${normalizedSlug}.${ext}`)
 
+	if (await writesRefusedAddress(deps, collection, sourcePath, { frontmatter: resolved, body: isData ? '' : body })) {
+		return { success: false, error: ADDRESS_REFUSED }
+	}
+
 	let fileContent: string
 	if (isData) {
 		fileContent = ext === 'json'
@@ -651,6 +682,10 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				return { success: false, error: missingRequiredMessage(missing) }
 			}
 
+			if (await writesRefusedAddress(deps, input.collection, sourcePath, { frontmatter: resolved }, { frontmatter: existing ?? {} })) {
+				return { success: false, error: ADDRESS_REFUSED }
+			}
+
 			// Only what changed is rewritten: the file keeps its comments, quoting and indentation.
 			const output = sourcePath.endsWith('.json')
 				? stringifyJsonLike(raw, resolved)
@@ -673,6 +708,12 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 			const missing = await missingRequiredFields(deps, input.collection, resolvedFrontmatter)
 			if (missing.length > 0) {
 				return { success: false, error: missingRequiredMessage(missing) }
+			}
+
+			const written = { frontmatter: resolvedFrontmatter, body: input.body }
+			const present = { frontmatter: existing.frontmatter, body: existing.content }
+			if (await writesRefusedAddress(deps, input.collection, sourcePath, written, present)) {
+				return { success: false, error: ADDRESS_REFUSED }
 			}
 
 			let finalContent = input.body ?? existing.content
@@ -1038,7 +1079,11 @@ export async function addArrayItem(deps: EntryOpsDeps, input: AddArrayItemInput)
 	const index = input.index ?? array.length
 	const clamped = Math.max(0, Math.min(index, array.length))
 	array.splice(clamped, 0, seedItem(input.value, await repeaterItemFields(deps, input.collection, input.field)))
-	loaded.frontmatter[input.field] = array
+	const written = { ...loaded.frontmatter, [input.field]: array }
+	if (await writesRefusedAddress(deps, input.collection, loaded.sourcePath, { frontmatter: written }, { frontmatter: loaded.frontmatter })) {
+		return { success: false, error: ADDRESS_REFUSED }
+	}
+	loaded.frontmatter = written
 
 	try {
 		await writeEntryFrontmatter(deps, loaded)

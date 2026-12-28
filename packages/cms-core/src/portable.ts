@@ -84,6 +84,7 @@ export {
 	withoutBlankArrayItems,
 	type WriteModelField,
 } from './editor-write-model.ts'
+export { addressesInMarkdown } from './entry-addresses.ts'
 export { globMayMatchUnder, globToRegExp, UnreadableDirectoryError } from './fs/glob.ts'
 export {
 	type CmsChangeset,
