@@ -119,6 +119,13 @@ describe('checkEditorWrites', () => {
 		}])
 	})
 
+	test('a list of page sections has no "+ Add", so an empty item in it is not predicted', async () => {
+		const sections = { ...repeaterField('sections'), sections: [{ type: 'hero', fields: [fieldOf('title')] }] }
+		const entries = [entryOf('src/content/home/home.md', { name: 'Home', sections: [{ type: 'hero' }] })]
+		const input = inputOf({ home: { fields: [fieldOf('name'), sections], entries } }, { home: requiresInItems('sections', 'type') })
+		expect(await checkEditorWrites(input)).toEqual([])
+	})
+
 	/**
 	 * A list of scalars was invisible to this rule until it broke a production site.
 	 *

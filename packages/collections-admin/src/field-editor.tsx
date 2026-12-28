@@ -751,6 +751,11 @@ export function FieldEditor({ field, value, onChange, ctx }: FieldEditorProps) {
 		case 'reference':
 			return <ReferenceWidget field={field} value={value} onChange={onChange} ctx={ctx} />
 		case 'array':
+			// Each section has the fields of its own type, which this repeater does not know: an item it adds fails the schema.
+			if (field.sections) {
+				const count = valueToArray(value).length
+				return <div className="nua-cadmin-field-empty">{count} sections, edited on the page itself.</div>
+			}
 			return <ArrayWidget field={field} value={value} onChange={onChange} ctx={ctx} />
 		case 'object':
 			return <ObjectWidget field={field} value={value} onChange={onChange} ctx={ctx} />
