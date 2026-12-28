@@ -211,7 +211,8 @@ function isAtStart(item: HTMLElement, caret: Range): boolean {
 /** The place of `caret`, taken out of the elements that have no text on one side of it: what they have there, such as an icon, stays with their text. */
 function outOfTextless(item: HTMLElement, caret: Range): Range {
 	const at = caret.cloneRange()
-	for (let el = at.startContainer instanceof Element ? at.startContainer : at.startContainer.parentElement; el && el !== item; el = el.parentElement) {
+	const { startContainer } = at
+	for (let el = startContainer instanceof Element ? startContainer : startContainer.parentElement; el && el !== item; el = el.parentElement) {
 		const beside = document.createRange()
 		beside.selectNodeContents(el)
 		beside.setStart(at.startContainer, at.startOffset)

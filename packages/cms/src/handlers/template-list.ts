@@ -208,7 +208,9 @@ function markLinks(html: string, links: string[], claim: (open: string) => strin
 		const attributes = parse(tag).querySelector('a')?.attributes ?? {}
 		const mark = attributes[LIST_LINK_ATTRIBUTE]
 		// Those editors leave out every attribute of Astro's.
-		const keyOf = (of: Record<string, string>) => attributesKey(Object.fromEntries(Object.entries(of).filter(([name]) => !name.startsWith('data-astro-'))))
+		const keyOf = (all: Record<string, string>) => {
+			return attributesKey(Object.fromEntries(Object.entries(all).filter(([name]) => !name.startsWith('data-astro-'))))
+		}
 		const open = mark
 			? markedTag('a', mark)
 			: links.find(link => keyOf(parse(link).querySelector('a')?.attributes ?? {}) === keyOf(attributes))
