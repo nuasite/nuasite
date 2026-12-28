@@ -61,6 +61,21 @@ describe('resolveTheme', () => {
 		expect(theme.darkHover).toBe('#2f3f4f')
 	})
 
+	test('controls on a dark color a host made light are dark on it, and get darker on hover', () => {
+		const vars = generateCSSVariables(resolveTheme({ ...baseConfig, theme: sanitizeThemeConfig({ dark: '#FFF7ED' }) }))
+		expect(vars).toContain('--color-cms-on-dark: #1A1A1A;')
+		expect(vars).toContain('--cms-dark-scheme: light;')
+		expect(vars).toContain('--color-cms-dark-hover: #f0e8de;')
+		expect(generateCSSVariables(resolveTheme(baseConfig))).toContain('--color-cms-on-dark: #FFFFFF;')
+	})
+
+	test('a host sets the size of the controls and the weight of their icons by name', () => {
+		const vars = generateCSSVariables(resolveTheme({ ...baseConfig, theme: sanitizeThemeConfig({ controlSize: 'large', iconWeight: 'light' }) }))
+		expect(vars).toContain('--cms-control-size: 36px;')
+		expect(vars).toContain('--cms-icon-weight: 1.5;')
+		expect(sanitizeThemeConfig({ controlSize: '99px', iconWeight: 3 })).toEqual({})
+	})
+
 	test('only built-in preset names are presets', () => {
 		expect(isThemePreset('neutral')).toBe(true)
 		expect(isThemePreset('partner')).toBe(false)
