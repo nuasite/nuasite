@@ -7,21 +7,28 @@ type Props = Pick<SectionsProps, 'field' | 'components'>
 const { field, components } = Astro.props
 
 // A visitor never gets a hidden section, nor one whose type the site has no component for. Where the
-// editor runs, both are rendered with `hidden`, and edit mode brings them to view. A build says `false`;
-// a hosted preview that only renders pages may leave `DEV` out.
-const editable = import.meta.env.DEV !== false
+// editor runs, both are rendered with `hidden`, and edit mode brings them to view. That has to be said:
+// a renderer other than Vite leaves `DEV` out in its builds too. The CMS integration sets the other
+// flag in a dev server only.
+const editable = import.meta.env.DEV === true || (globalThis as Record<string, unknown>).__NUASITE_EDITABLE__ === true
 const sections = field.items
   .map((section, index) => {
     const type = String(section.type.value ?? '')
     const Section = Object.hasOwn(components, type) ? components[type] as any : undefined
-    return { section, index, type, Section, hidden: section.hidden.value === true || !Section }
+    return { section, index, type, Section, isHidden: section.hidden.value === true }
   })
-  .filter(({ hidden }) => editable || !hidden)
+  .filter(({ isHidden, Section }) => editable || (!isHidden && Section))
 ---
 
 {
-  sections.map(({ section, index, type, Section, hidden }) => (
-    <div data-nua-item={itemAddress(field, index)} data-nua-section={type} data-nua-section-missing={Section ? undefined : 'true'} hidden={hidden}>
+  sections.map(({ section, index, type, Section, isHidden }) => (
+    <div
+      data-nua-item={itemAddress(field, index)}
+      data-nua-section={type}
+      data-nua-section-missing={Section ? undefined : 'true'}
+      data-nua-section-hidden={isHidden ? 'true' : undefined}
+      hidden={isHidden || !Section}
+    >
       {Section ? <Section section={section} /> : <p style="margin:0;padding:3rem 1.5rem;text-align:center;font:14px system-ui">The site no longer has the section type “{type}”. Its content is still in the file.</p>}
     </div>
   ))
