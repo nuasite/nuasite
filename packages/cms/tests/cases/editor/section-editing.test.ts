@@ -98,7 +98,7 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
 	}
 	if (url.includes('/field?address=')) {
 		const [, at] = decodeURIComponent(url.split('address=')[1]!).slice('home/home#'.length).split('.')
-		return Response.json({ value: structuredClone(at === undefined ? file : file[Number(at)]), sourceHash: hash() })
+		return Response.json({ value: at === undefined ? file : file[Number(at)], sourceHash: hash() })
 	}
 	if (url.endsWith('.json') || url.includes('.json?')) return Response.json(manifest())
 	beforeRender?.()
