@@ -134,12 +134,14 @@ export function createCmsCore(fs: CmsFileSystem, opts: CmsCoreOptions = {}): Cms
 	const parseCache: ParseCache = new Map()
 	// Each entry's parsed frontmatter, so a rescan after one save parses only that entry.
 	const frontmatterCache: FrontmatterCache = new Map()
+	const removedAddresses = new Map<string, Set<string>>()
 
 	function entryDeps(over: CmsFileSystem): EntryOpsDeps {
 		return {
 			fs: over,
 			contentDir,
 			parseCache,
+			removedAddresses,
 			componentDirs,
 			resolveComponentDefinitions: () => scanComponentDefinitions(over, componentDirs),
 		}

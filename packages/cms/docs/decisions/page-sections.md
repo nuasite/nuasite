@@ -70,6 +70,8 @@ The page still reloads when that is the only way to a correct page: something ar
 
 **Undo.** Each operation is kept with its opposite: a move back, the removed section put in again, the old values of the changed fields. Undo is thus an ordinary operation with its own hash check, not an old copy of the list written over newer work. The last 30 steps are kept for the browser tab, with the hash of the file they left. Once the file has another one, somebody else changed it and the steps are dropped. Undo and Redo of the editor (buttons of a host, Cmd+Z) take back unsaved text first, then these steps. Comments inside a section that was removed do not come back with it.
 
+**Addresses.** What a section type declares (`n.url`, `n.image`, a link in `n.markdown`) is checked like the same field elsewhere, and a refusal names the address and the field. An address that was in the file before the check stays: the section can be moved, copied, hidden and edited. The server also remembers the ones an operation took out, so an undo can bring them back. It does not take the browser's word for it. After a restart of the server they are forgotten, and such an undo is refused with the usual message.
+
 **Hidden sections** never reach a built page. `Sections` leaves them out unless it is told that the page is for editing (`import.meta.env.DEV`, or `globalThis.__NUASITE_EDITABLE__` where the renderer is not Vite, [how a host sets it](../host-integration.md#changes-of-the-sites-files)). There they are rendered with `hidden`, and edit mode shows them faded.
 
 **Keyboard.** Alt+F10 goes from a text to the bar of its section, arrows move along it, Escape goes back. Every operation is a button, so nothing depends on dragging.

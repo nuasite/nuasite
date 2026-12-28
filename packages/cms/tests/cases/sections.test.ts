@@ -161,6 +161,116 @@ describe('sections of a page', () => {
 		expect((await write('add-item', 'sections', { value: { type: 'hero', background: 'dark', title: 'Hello' } })).status).toBe(200)
 		expect(await source()).toContain('sections:\n  - type: hero\n')
 	})
+
+	describe('the addresses in them', () => {
+		const REFUSED = 'javascript:alert(1)'
+		const OLD = 'javascript:old()'
+		const PROMO = `  - type: promo
+    label: Shop
+    cover: /cup.jpg
+    page: /shop
+    intro: "See [the shop](/shop)."
+    buttonHref: /shop
+    offers:
+      - label: Cups
+        page: /cups
+`
+		const OLD_PROMO = PROMO.replace('page: /shop', `page: ${OLD}`)
+
+		/** The page with these sections, in a site that has read nothing of it yet. */
+		async function load(...sections: string[]): Promise<void> {
+			const promo = `promo: n.section(n.object({
+				label: n.text(), cover: n.image(), page: n.url(), intro: n.markdown(), buttonHref: n.text(),
+				offers: n.array(n.object({ label: n.text(), page: n.url() })),
+			})),`
+			await fs.writeFile(path.join(root, 'src/content.config.ts'), CONFIG.replace('			hero,\n', `			hero,\n${promo}\n`))
+			await fs.writeFile(file, page(...sections))
+			const nodeFs = createNodeFs(root)
+			definitions = await scanCollections(nodeFs)
+			core = createCmsCore(nodeFs)
+		}
+
+		const valueOf = async (at: string) => (await readField(`home/home#${at}`, core, definitions)).body.value
+
+		test.each([
+			['an address', 'page', REFUSED, 'sections > page'],
+			['an image', 'cover', REFUSED, 'sections > cover'],
+			['a link in Markdown', 'intro', `See [the shop](${REFUSED}).`, 'sections > intro'],
+			['a text named as an address', 'buttonHref', REFUSED, 'sections > buttonHref'],
+			['an address in a list item', 'offers.0.page', REFUSED, 'sections > offers > page'],
+		])('%s that cannot be used is refused and named', async (_, name, value, field) => {
+			await load(HERO, PROMO)
+			const { status, body } = await write('update', `sections.1.${name}`, { value })
+			expect(status).toBe(400)
+			expect(body.error).toContain(`"${REFUSED}" in the field "${field}"`)
+			expect(await source()).toBe(page(HERO, PROMO))
+		})
+
+		test('so it is in the settings form, a new list item and a new section', async () => {
+			await load(HERO, PROMO)
+			const section = await valueOf('sections.1') as Record<string, unknown>
+			const answers = [
+				await write('update', 'sections.1', { value: { ...section, page: REFUSED } }),
+				await write('add-item', 'sections.1.offers', { value: { label: 'Bowls', page: REFUSED } }),
+				await write('add-item', 'sections', { value: { ...section, cover: REFUSED } }),
+			]
+			for (const { status, body } of answers) {
+				expect(status).toBe(400)
+				expect(body.error).toContain(REFUSED)
+			}
+			expect(await source()).toBe(page(HERO, PROMO))
+		})
+
+		test('usual ones and ordinary text are written', async () => {
+			await load(HERO, PROMO)
+			const edits = { page: 'https://example.com', cover: '/bowl.jpg', intro: '[Write](mailto:shop@example.com)', label: 'Note: open' }
+			for (const [name, value] of Object.entries(edits)) expect((await write('update', `sections.1.${name}`, { value })).status).toBe(200)
+			expect(await valueOf('sections.1')).toMatchObject(edits)
+		})
+
+		test('one the section has does not stand in the way of moving, duplicating, hiding or editing it', async () => {
+			await load(HERO, OLD_PROMO)
+			expect((await write('move-item', 'sections.1', { index: 0 })).status).toBe(200)
+			expect((await write('add-item', 'sections', { index: 1, value: await valueOf('sections.0') })).status).toBe(200)
+			expect((await write('update', 'sections.0.hidden', { value: true })).status).toBe(200)
+			expect((await write('update', 'sections.0.label', { value: 'Store' })).status).toBe(200)
+			expect(await valueOf('sections.0')).toMatchObject({ label: 'Store', page: OLD, hidden: true })
+		})
+
+		test('a removed section that had one comes back, and can go and come back again', async () => {
+			await load(HERO, OLD_PROMO)
+			const value = await valueOf('sections.1')
+			for (let i = 0; i < 2; i++) {
+				expect((await write('remove-item', 'sections.1')).status).toBe(200)
+				expect(await source()).not.toContain(OLD)
+				expect((await write('add-item', 'sections', { index: 1, value })).status).toBe(200)
+				expect(await valueOf('sections.1')).toEqual(value)
+			}
+		})
+
+		test('settings that replaced one are taken back', async () => {
+			await load(HERO, OLD_PROMO)
+			const value = await valueOf('sections.1') as Record<string, unknown>
+			expect((await write('update', 'sections.1', { value: { ...value, page: '/shop' } })).status).toBe(200)
+			expect((await write('update', 'sections.1', { value })).status).toBe(200)
+			expect(await valueOf('sections.1.page')).toBe(OLD)
+		})
+
+		test('only one that was in the file comes back so, and only in this file', async () => {
+			await load(HERO, OLD_PROMO)
+			const value = await valueOf('sections.1') as Record<string, unknown>
+			await write('remove-item', 'sections.1')
+			expect((await write('add-item', 'sections', { value: { ...value, page: REFUSED } })).status).toBe(400)
+			// Refused, it is not remembered either.
+			expect((await write('add-item', 'sections', { value: { ...value, page: REFUSED } })).status).toBe(400)
+			const configFile = path.join(root, 'src/content.config.ts')
+			await fs.writeFile(configFile, (await fs.readFile(configFile, 'utf8')).replace("'home.yaml'", "'*.yaml'"))
+			await fs.writeFile(path.join(path.dirname(file), 'other.yaml'), page(HERO))
+			definitions = await scanCollections(createNodeFs(root))
+			const other = await writeField('add-item', { address: 'home/other#sections', value }, core, definitions)
+			expect(other.body.error).toContain(OLD)
+		})
+	})
 })
 
 test('only a list written with keepItems takes comments along: any other one is written as it was before sections', () => {

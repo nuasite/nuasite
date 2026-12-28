@@ -1,4 +1,4 @@
-import { type CollectionEntryInfo, type ComponentDefinition, type MutationResult, refusalOfAddresses } from '@nuasite/cms-types'
+import { type CollectionEntryInfo, type ComponentDefinition, isAllowedAddress, type MutationResult, refusalOfAddresses } from '@nuasite/cms-types'
 import path from 'node:path'
 import yaml from 'yaml'
 import { assetBaseDir, resolveAssetCandidates } from '../asset-paths.ts'
@@ -49,6 +49,8 @@ export interface EntryOpsDeps {
 	componentDirs: string[]
 	/** Resolve component definitions internally (MDX import injection). */
 	resolveComponentDefinitions: () => Promise<Record<string, ComponentDefinition>>
+	/** Addresses that cannot be used and that edits of sections took out of an entry, by its file: an undo may bring them back. */
+	removedAddresses?: Map<string, Set<string>>
 }
 
 // ============================================================================
@@ -525,20 +527,34 @@ interface EntryAddressSource {
 	body?: string
 }
 
-/** Why a write is refused: it brings the entry an address that cannot be used, which it does not have yet. */
+/**
+ * Why a write is refused: it brings the entry an address that cannot be used, which it does not have yet. A write to
+ * a list of sections can take one out and bring it back: that is how a removed section comes back with an undo.
+ */
 async function refusalOfWrite(
 	deps: EntryOpsDeps,
 	collection: string,
 	sourcePath: string,
 	written: EntryAddressSource,
 	existing?: EntryAddressSource,
+	isOfSections = false,
 ): Promise<string | null> {
 	const fields = (await parseContentConfig(deps.fs, deps.parseCache)).get(collection)?.fields ?? []
 	const addressesOf = ({ frontmatter, body = '' }: EntryAddressSource) => [
 		...addressesInFields(frontmatter, fields),
 		...addressesInMarkdown(body, sourcePath.endsWith('.mdx')),
 	]
-	return refusalOfAddresses(addressesOf(written), () => existing ? addressesOf(existing) : [])
+	const removed = (isOfSections && deps.removedAddresses?.get(sourcePath)) || new Set<string>()
+	const refusal = refusalOfAddresses(addressesOf(written), () => existing ? [...addressesOf(existing), ...removed] : [])
+	if (refusal || !isOfSections || !existing) return refusal
+
+	const kept = new Set(addressesInFields(written.frontmatter, fields).map(({ address }) => address))
+	// Only what was in the file gets here, so an edit cannot name an address and have it let through.
+	for (const { address } of addressesInFields(existing.frontmatter, fields)) {
+		if (!kept.has(address) && !isAllowedAddress(address)) removed.add(address)
+	}
+	if (removed.size > 0) deps.removedAddresses?.set(sourcePath, removed)
+	return null
 }
 
 // ============================================================================
@@ -689,7 +705,8 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 				return { success: false, error: missingRequiredMessage(missing) }
 			}
 
-			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, { frontmatter: resolved }, { frontmatter: existing ?? {} })
+			const present = { frontmatter: existing ?? {} }
+			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, { frontmatter: resolved }, present, input.keepListItems)
 			if (refusal) return { success: false, error: refusal }
 
 			// Only what changed is rewritten: the file keeps its comments, quoting and indentation.
@@ -718,7 +735,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 
 			const written = { frontmatter: resolvedFrontmatter, body: input.body }
 			const present = { frontmatter: existing.frontmatter, body: existing.content }
-			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, written, present)
+			const refusal = await refusalOfWrite(deps, input.collection, sourcePath, written, present, input.keepListItems)
 			if (refusal) return { success: false, error: refusal }
 
 			let finalContent = input.body ?? existing.content
