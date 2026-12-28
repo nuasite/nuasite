@@ -195,11 +195,15 @@ export const n = {
 	 * ```ts
 	 * n.section(n.object({ title: n.text() }), { label: 'Hero', presets: [{ values: { title: 'Hello' } }] })
 	 * ```
+	 *
+	 * @experimental
 	 */
 	section: <S extends z.ZodRawShape>(schema: z.ZodObject<S>, _options?: SectionOptions<z.input<z.ZodObject<S>>>): SectionType<S> => ({ schema }),
 	/**
 	 * A page as an ordered list of sections of the given types. Each item carries its `type`, and
 	 * `hidden: true` when an editor has hidden it. Render it with `Sections` of `@nuasite/components`.
+	 *
+	 * @experimental
 	 */
 	sections: <T extends Record<string, SectionType>>(types: T) => z.array(sectionItem(types)),
 
