@@ -19,7 +19,10 @@ const posts = { name: 'posts', label: 'Posts', fields: [title], entries: [{ slug
 
 let host: HTMLElement
 
-async function open(collectionDefinitions: Record<string, unknown>, options: { locale?: string; page?: string; visible?: boolean } = {}): Promise<void> {
+async function open(
+	collectionDefinitions: Record<string, unknown>,
+	options: { locale?: string; page?: string; visible?: boolean } = {},
+): Promise<void> {
 	const { locale = 'en', page = '<p>Text</p>', visible = true } = options
 	await act(() => render(null, host))
 	document.body.innerHTML = `${page}<div id="host"></div>`
