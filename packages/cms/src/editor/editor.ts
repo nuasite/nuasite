@@ -1463,6 +1463,7 @@ export function stopEditMode(onStateChange?: () => void): void {
 
 	// Close all open dialogs
 	signals.closeAttributeEditor()
+	signals.listLinkEditor.value = null
 	signals.closeSeoEditor()
 	signals.closeColorEditor()
 	signals.resetMediaLibraryState()

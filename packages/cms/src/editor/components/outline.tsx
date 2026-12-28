@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks'
+import { LIST_LINK_ATTRIBUTE } from '../../list-item.ts'
 import type { Attribute } from '../../types.ts'
 import { getColorPreview, parseColorClass } from '../color-utils.ts'
 import { Z_INDEX } from '../constants.ts'
@@ -21,6 +22,8 @@ export interface OutlineProps {
 	onColorClick?: (cmsId: string, rect: DOMRect) => void
 	/** Callback when an attribute indicator is clicked */
 	onAttributeClick?: (cmsId: string, rect: DOMRect) => void
+	/** Callback when the button of a link in a list edited as a whole is clicked */
+	onLinkClick?: (link: HTMLElement, rect: DOMRect) => void
 	/** Callback when a text style toggle is clicked */
 	onTextStyleChange?: (cmsId: string, styleType: string, oldClass: string, newClass: string) => void
 }
@@ -46,8 +49,20 @@ function placeLabel(label: HTMLElement, { top, bottom, left }: DOMRect): void {
  * Uses a custom element with Shadow DOM to avoid style conflicts.
  */
 export function Outline(
-	{ visible, rect, isComponent = false, componentName, tagName, element, cmsId, textStyleClasses, onColorClick, onAttributeClick, onTextStyleChange }:
-		OutlineProps,
+	{
+		visible,
+		rect,
+		isComponent = false,
+		componentName,
+		tagName,
+		element,
+		cmsId,
+		textStyleClasses,
+		onColorClick,
+		onAttributeClick,
+		onLinkClick,
+		onTextStyleChange,
+	}: OutlineProps,
 ) {
 	const containerRef = useRef<HTMLDivElement>(null)
 	const shadowRootRef = useRef<ShadowRoot | null>(null)
@@ -355,8 +370,10 @@ export function Outline(
 
 			// Check for color swatches and attribute button
 			const manifest = signals.manifest.value
-			const entry = cmsId ? manifest.entries[cmsId] : null
-			const colorClasses = textStyleClasses ?? entry?.colorClasses
+			// The entry is the list's, not the link's: of the link only its URL is edited here.
+			const listLink = onLinkClick && element?.hasAttribute(LIST_LINK_ATTRIBUTE) ? element : null
+			const entry = cmsId && !listLink ? manifest.entries[cmsId] : null
+			const colorClasses = listLink ? undefined : textStyleClasses ?? entry?.colorClasses
 
 			const hasColorSwatches = colorClasses && (colorClasses.bg?.value || colorClasses.text?.value) && onColorClick
 			const hasEditableAttributes = entry?.attributes && Object.keys(entry.attributes).length > 0
@@ -364,7 +381,10 @@ export function Outline(
 			const needsElementLevelStyling = entry?.allowStyling === false && !entry.fieldAddress && !entry.propAddress && onTextStyleChange
 
 			// Show unified toolbar if there are swatches, attribute button, or element-level text styling
-			if ((hasColorSwatches || hasEditableAttributes || needsElementLevelStyling) && (onColorClick || onAttributeClick || onTextStyleChange)) {
+			if (
+				(hasColorSwatches || hasEditableAttributes || needsElementLevelStyling || listLink)
+				&& (onColorClick || onAttributeClick || onLinkClick || onTextStyleChange)
+			) {
 				toolbarRef.current.className = 'element-toolbar'
 				toolbarRef.current.innerHTML = ''
 
@@ -440,6 +460,19 @@ export function Outline(
 						if (cmsId) onAttributeClick(cmsId, rect)
 					}
 					toolbarRef.current.appendChild(attrButton)
+				}
+
+				if (listLink) {
+					const linkButton = document.createElement('button')
+					linkButton.className = 'attr-button'
+					linkButton.innerHTML =
+						`<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>`
+					linkButton.title = 'Edit link'
+					linkButton.onclick = (e) => {
+						e.stopPropagation()
+						onLinkClick?.(listLink, rect)
+					}
+					toolbarRef.current.appendChild(linkButton)
 				}
 
 				// Add text style buttons for elements where inline styling is unavailable
@@ -545,7 +578,20 @@ export function Outline(
 				toolbarRef.current.className = 'element-toolbar hidden'
 			}
 		}
-	}, [visible, rect, isComponent, componentName, tagName, cmsId, textStyleClasses, onColorClick, onAttributeClick, onTextStyleChange])
+	}, [
+		visible,
+		rect,
+		isComponent,
+		componentName,
+		tagName,
+		element,
+		cmsId,
+		textStyleClasses,
+		onColorClick,
+		onAttributeClick,
+		onLinkClick,
+		onTextStyleChange,
+	])
 
 	return (
 		<div

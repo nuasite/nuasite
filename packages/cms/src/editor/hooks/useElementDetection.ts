@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { LIST_LINK_ATTRIBUTE } from '../../list-item.ts'
 import { getComponentAtPosition, getComponentRect, measureComponentOf } from '../component-elements.ts'
 import { CSS, TIMING } from '../constants.ts'
 import { getCmsElementAtPosition } from '../dom.ts'
+import { linkAround } from '../list-editing.ts'
 import { getComponentInstance, offersBlockEditor } from '../manifest.ts'
 import * as signals from '../signals.ts'
 import type { SelectedElement } from '../signals.ts'
@@ -269,15 +271,17 @@ export function useElementDetection(): OutlineState {
 					clearTimeout(hideTimeoutRef.current)
 					hideTimeoutRef.current = null
 				}
-				const rect = cmsEl.getBoundingClientRect()
 				const cmsId = cmsEl.getAttribute(CSS.ID_ATTRIBUTE)
+				// A link in a list edited as a whole has no entry of its own, but it leads somewhere of its own.
+				const under = document.elementsFromPoint(ev.clientX, ev.clientY).find(el => cmsEl.contains(el))
+				const outlined = (under && linkAround(cmsEl, under)) ?? cmsEl
 				setOutlineState({
 					visible: true,
-					rect,
+					rect: outlined.getBoundingClientRect(),
 					isComponent: false,
 					componentName: undefined,
-					tagName: cmsEl.tagName.toLowerCase(),
-					element: cmsEl,
+					tagName: outlined.tagName.toLowerCase(),
+					element: outlined,
 					cmsId,
 				})
 				return
@@ -316,7 +320,9 @@ export function useElementDetection(): OutlineState {
 					const hasColorClasses = entry?.colorClasses?.bg?.value || entry?.colorClasses?.text?.value
 					const hasEditableAttributes = entry?.attributes && Object.keys(entry.attributes).length > 0
 
-					if ((hasColorClasses || hasEditableAttributes) && !hideTimeoutRef.current) {
+					const isListLink = prev.element?.hasAttribute(LIST_LINK_ATTRIBUTE)
+
+					if ((hasColorClasses || hasEditableAttributes || isListLink) && !hideTimeoutRef.current) {
 						// Schedule delayed hide to allow reaching swatches/attribute button
 						hideTimeoutRef.current = window.setTimeout(() => {
 							hideTimeoutRef.current = null

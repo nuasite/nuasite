@@ -574,6 +574,9 @@ export const pendingAttributeChanges = signal<Map<string, PendingAttributeChange
 export const isAttributeEditorOpen = computed(() => attributeEditorState.value.isOpen)
 export const attributeEditorTargetId = computed(() => attributeEditorState.value.targetElementId)
 
+/** The link of a list edited as a whole whose URL is being edited: it has no entry of its own. */
+export const listLinkEditor = signal<{ link: HTMLElement; rect: DOMRect } | null>(null)
+
 // Create helpers for pending attribute changes
 const _pendingAttributeChangesHelpers = createMapHelpers(pendingAttributeChanges)
 
@@ -1807,6 +1810,7 @@ export function resetAllState(): void {
 		confirmDialogState.value = createInitialConfirmDialogState()
 		seoEditorState.value = createInitialSeoEditorState()
 		attributeEditorState.value = createInitialAttributeEditorState()
+		listLinkEditor.value = null
 		toasts.value = []
 	})
 }

@@ -13,6 +13,7 @@ import { EditableHighlights } from './components/editable-highlights.tsx'
 import { ErrorBoundary } from './components/error-boundary.tsx'
 import { ImageOverlay } from './components/image-overlay.tsx'
 import { ListItemToolbar } from './components/list-item-toolbar.tsx'
+import { ListLinkEditor } from './components/list-link-editor.tsx'
 import { MarkdownEditorOverlay } from './components/markdown-editor-overlay.tsx'
 import { MediaLibrary } from './components/media-library.tsx'
 import { Outline } from './components/outline.tsx'
@@ -520,6 +521,10 @@ const CmsUI = () => {
 		signals.openAttributeEditor(cmsId, rect)
 	}, [])
 
+	const handleOutlineLinkClick = useCallback((link: HTMLElement, rect: DOMRect) => {
+		signals.listLinkEditor.value = { link, rect }
+	}, [])
+
 	// Handle text style change from outline (element-level styling via class toggle)
 	const handleOutlineTextStyleChange = useCallback((cmsId: string, styleType: string, oldClass: string, newClass: string) => {
 		let change = signals.pendingColorChanges.value.get(cmsId)
@@ -621,7 +626,7 @@ const CmsUI = () => {
 
 			<ErrorBoundary componentName="Outline">
 				<Outline
-					visible={outlineState.visible}
+					visible={outlineState.visible && !signals.listLinkEditor.value}
 					rect={outlineState.rect}
 					isComponent={outlineState.isComponent}
 					componentName={outlineState.componentName}
@@ -631,8 +636,13 @@ const CmsUI = () => {
 					textStyleClasses={outlineTextStyleClasses}
 					onColorClick={inlineEditingEnabled ? handleOutlineColorClick : undefined}
 					onAttributeClick={inlineEditingEnabled ? handleOutlineAttributeClick : undefined}
+					onLinkClick={inlineEditingEnabled ? handleOutlineLinkClick : undefined}
 					onTextStyleChange={inlineEditingEnabled ? handleOutlineTextStyleChange : undefined}
 				/>
+			</ErrorBoundary>
+
+			<ErrorBoundary componentName="List Link Editor">
+				<ListLinkEditor />
 			</ErrorBoundary>
 
 			<ErrorBoundary componentName="Selection Highlight">
