@@ -1340,6 +1340,16 @@ describe('applyAttributeChanges', () => {
 		expect(applyAttributeChanges(code, changeOf('href', '/old', `/a' && 'b`, code)).content).toBe(`const url = '/a\\' && \\'b'`)
 	})
 
+	test('a value with a quote can be edited again', () => {
+		const value = `5" 'wide'`
+		for (const link of ['<a title="Old" href="/a">x</a>', `<a title='Old' href="/a">x</a>`]) {
+			const once = applyAttributeChanges(link, changeOf('title', 'Old', value)).content
+			expect(applyAttributeChanges(once, changeOf('title', value, 'Old'))).toMatchObject({ content: link, failedChanges: [] })
+		}
+		const spelled = '<a title="5&#34; &apos;wide&#39;">x</a>'
+		expect(applyAttributeChanges(spelled, changeOf('title', value, 'New')).content).toBe('<a title="New">x</a>')
+	})
+
 	test('rewrites href via standard attribute syntax', () => {
 		const content = [
 			'<section>',

@@ -851,10 +851,15 @@ function replaceLiteralInSnippet(
 	return undefined
 }
 
-/** An attribute with this value between these quotes. A value with such a quote in it would reach into the next attribute. */
+/**
+ * An attribute with this value between these quotes. The source can spell a quote in the value as an entity,
+ * and has to for the one around it: taken as it is, that one would reach into the next attribute.
+ */
 function attributePattern(name: string, value: string, quote: '"' | "'"): RegExp {
-	if (value.includes(quote)) return /(?!)/
-	return new RegExp(`(?<![\\w:-])(${escapeRegex(name)}\\s*=\\s*)${quote}(${escapeRegex(value)})${quote}`)
+	const spelled = escapeRegex(value)
+		.replaceAll('"', quote === '"' ? '(?:&quot;|&#34;)' : '(?:"|&quot;|&#34;)')
+		.replaceAll("'", quote === "'" ? '(?:&#39;|&apos;)' : "(?:'|&#39;|&apos;)")
+	return new RegExp(`(?<![\\w:-])(${escapeRegex(name)}\\s*=\\s*)${quote}(${spelled})${quote}`)
 }
 
 /** What to replace it with. A quote in the new value would end the attribute there. */
