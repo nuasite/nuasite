@@ -88,7 +88,7 @@ describe('the addresses in an entry', () => {
 			'a spread object': `<Button {...{ href: '${REFUSED}' }} />`,
 			'an exported object': `export const menu = [{ href: '${REFUSED}' }]\n\nText`,
 			'a prop with a list next to a mistake': `<Menu items={[{ href: '${REFUSED}' }]} />\n\nand {`,
-			'a tag in an expression':`{true && <a href="${REFUSED}">this</a>}`,
+			'a tag in an expression': `{true && <a href="${REFUSED}">this</a>}`,
 			'a tag next to an unfinished expression': `<a href="${REFUSED}">this</a> and {`,
 		}))('%s in MDX is checked', async (_, body) => {
 			expect(await core().updateEntry({ collection: 'articles', slug: 'rich', body })).toMatchObject(refused)
@@ -165,7 +165,7 @@ describe('the addresses in an entry', () => {
 			}
 			expect(await update({ links: { shop: '/shop', blog: REFUSED } })).toMatchObject({ error: expect.stringContaining('in the field "links > blog"') })
 			expect(await update({ link: { label: 'Note:peas', href: '/page' } })).toMatchObject({ success: true })
-			expect(await update({ linkLabel: 'Note:peas',title: 'Note:peas', blink: 'Note:peas', link: '#part' })).toMatchObject({ success: true })
+			expect(await update({ linkLabel: 'Note:peas', title: 'Note:peas', blink: 'Note:peas', link: '#part' })).toMatchObject({ success: true })
 		})
 
 		test('usual addresses and ordinary text are saved', async () => {
