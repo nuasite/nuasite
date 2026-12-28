@@ -1,4 +1,4 @@
-import { parsePropAddress } from '@nuasite/cms-types'
+import { parseFieldAddress, parsePropAddress } from '@nuasite/cms-types'
 import { SPLIT_LIST_ATTRIBUTE } from '../list-item.ts'
 import type { CmsOpenEntryMessage } from '../types.ts'
 import { fetchManifest, fetchPageManifest, type FieldEdit, fieldEntryKey, readFieldHash, saveBatchChanges, saveFieldEdits } from './api.ts'
@@ -332,7 +332,10 @@ export async function startEditMode(
 	const preEagerPaintDomState = contentUnderEdits(
 		rendered,
 		new Set(Object.keys(stored.savedEdits)),
-		(el, id) => signals.getPendingChange(id)?.element === el,
+		(el, id) => {
+			const change = signals.getPendingChange(id)
+			return change?.element === el ? change : undefined
+		},
 	)
 	for (const [cmsId, edit] of Object.entries(stored.savedEdits)) {
 		const el = document.querySelector(`[${CSS.ID_ATTRIBUTE}="${cmsId}"]`) as HTMLElement | null
@@ -508,12 +511,12 @@ function isTracked(id: string): boolean {
 function contentUnderEdits(
 	page: readonly PageElement[],
 	edited: ReadonlySet<string>,
-	isSetUp: (el: HTMLElement, id: string) => boolean,
+	trackedChange: (el: HTMLElement, id: string) => PendingChange | undefined,
 ): EditSession['preEagerPaintDomState'] {
 	const inner = page.filter(({ id }) => edited.has(id)).map(({ el }) => el)
 	return new Map(
 		page.filter(({ el }) => inner.some(other => el.contains(other))).map(({ id, el }) => {
-			const tracked = isSetUp(el, id) ? signals.getPendingChange(id) : undefined
+			const tracked = trackedChange(el, id)
 			return [id, tracked ? { html: tracked.originalHTML, text: tracked.originalText } : { html: el.innerHTML, text: getEditableTextFromElement(el) }]
 		}),
 	)
@@ -630,10 +633,18 @@ function trackCaret(): void {
  * lines and texts the next save sends are the new ones.
  */
 function handlePageUpdate(): void {
+	followPageUpdate()
+}
+
+/**
+ * The same for a page the editor itself put a new render in. `known` are the IDs the elements that stayed
+ * have now, by the ones they had: unsaved edits go with them however far they moved.
+ */
+export function followPageUpdate(known?: ReadonlyMap<string, string>): void {
 	const session = editSession
 	if (!session) return
 	signals.setShowingOriginal(false)
-	restorePage(session, null)
+	restorePage(session, null, known)
 	if (editSession) loadUpdatedManifest(editSession)
 }
 
@@ -676,14 +687,18 @@ function isSameSource(before: ManifestEntry | undefined, after: ManifestEntry | 
  * Start the session over on the page as it is now, carrying unsaved edits, the undo history, open panels
  * and the caret to the elements they belong to. Without a manifest the old one is used, under the new IDs.
  */
-function restorePage(session: EditSession, freshManifest: CmsManifest | null): void {
+function restorePage(session: EditSession, freshManifest: CmsManifest | null, known?: ReadonlyMap<string, string>): void {
 	// Elements still set up (when only the manifest is new) show the edits, not what the server sent.
-	const isIntact = (el: HTMLElement, id: string) => session.wired.get(el) === id && el.hasAttribute('contenteditable')
-	const after = listPageElements((el, id) => isIntact(el, id) ? renderedState(el, id) : {})
+	const isSetUp = (el: HTMLElement, id: string) => session.wired.get(el) === id && el.hasAttribute('contenteditable')
+	// So do those that stayed in a page the editor put a new render in, under the ID they had.
+	const idBefore = new Map([...known ?? []].map(([before, now]) => [now, before]))
+	const oldId = (id: string) => known ? idBefore.get(id) ?? '' : id
+	const isIntact = (el: HTMLElement, id: string) => isSetUp(el, oldId(id))
+	const after = listPageElements((el, id) => isIntact(el, id) ? renderedState(el, oldId(id)) : {})
 	const savedContent = new Map([...sentEdits?.values() ?? []].map(({ id, content }) => [id, content]))
-	const { matched, guessed } = matchPageElements(withSavedContent(session.page, after, savedContent), after)
+	const { matched, guessed } = matchPageElements(withSavedContent(session.page, after, savedContent), after, known)
 	const renumbered = [...matched].some(([id, next]) => next.id !== id)
-	const manifest = freshManifest ?? renumberManifest(session.manifest, matched)
+	const manifest = freshManifest ?? renumberManifest(session.manifest, matched, known)
 	if (sentEdits) {
 		sentEdits = new Map([...sentEdits].flatMap(([sentId, sent]): Array<[string, SentEdit]> => {
 			const next = matched.get(sent.id)
@@ -725,12 +740,13 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			}
 			lost++
 			onLost?.(change)
-			if (isIntact(change.element, id)) showOriginal(change)
+			if (isSetUp(change.element, id)) showOriginal(change)
 		}
 		return carried
 	}
 
 	signals.batch(() => {
+		const before = signals.pendingChanges.value
 		// The first element is read, and painted, before those inside it.
 		const texts = carry(signals.pendingChanges.value, showOriginalText, keepText).sort(([, a], [, b]) => after.indexOf(a) - after.indexOf(b))
 		const images = carry(signals.pendingImageChanges.value, showOriginalImage)
@@ -745,7 +761,9 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			// An element that still shows its edit holds the newest content: what is nested in it may have been edited since.
 			const intact = change.element === el && isIntact(el, id)
 			const shownText = () => manifest.entries[id]?.isList ? getListText(el) : getEditableTextFromElement(el)
-			const base = intact ? { html: change.originalHTML, text: change.originalText } : { html: el.innerHTML, text: shownText() }
+			const base = intact
+				? { html: renumbered ? renameNestedIds(change.originalHTML, matched) : change.originalHTML, text: change.originalText }
+				: { html: el.innerHTML, text: shownText() }
 			const newText = renumbered ? renameNestedIds(change.newText, matched) : change.newText
 			baseChanged ||= base.text !== change.originalText
 			// The page has the edit by now: the server wrote it, and reported another change of the element as refused.
@@ -770,7 +788,8 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null): v
 			return element.el
 		}
 		const painted = texts.filter(([id]) => savedEdits[id])
-		for (const [id, content] of contentUnderEdits(after, new Set(Object.keys(savedEdits)), isIntact)) {
+		const trackedChange = (el: HTMLElement, id: string) => isIntact(el, id) ? before.get(oldId(id)) : undefined
+		for (const [id, content] of contentUnderEdits(after, new Set(Object.keys(savedEdits)), trackedChange)) {
 			if (!rendered.has(id)) rendered.set(id, content)
 		}
 		for (const [id, element] of painted) {
@@ -918,12 +937,24 @@ function restoreCaret(before: EditSession, matched: ReadonlyMap<string, PageElem
 	caret = { el, selection }
 }
 
-/** The old render's manifest under the new render's IDs, until the new one loads. An element new to the page is not in it. */
-function renumberManifest(manifest: CmsManifest, matched: ReadonlyMap<string, PageElement>): CmsManifest {
+/**
+ * The old render's manifest under the new render's IDs, until the new one loads. An element new to the page is not in it.
+ * A field of an element in `known` is where its mark says now: the editor moved it in the file and on the page.
+ */
+function renumberManifest(
+	manifest: CmsManifest,
+	matched: ReadonlyMap<string, PageElement>,
+	known?: ReadonlyMap<string, string>,
+): CmsManifest {
 	const entries: CmsManifest['entries'] = {}
 	for (const [id, next] of matched) {
 		const entry = manifest.entries[id]
-		if (entry) entries[next.id] = next.id === id ? entry : { ...entry, id: next.id }
+		if (!entry) continue
+		const address = known?.has(id) && entry.fieldAddress ? next.el.getAttribute('data-nua-field') : null
+		const fieldPath = address ? parseFieldAddress(address)?.path : undefined
+		if (address && fieldPath !== undefined && address !== entry.fieldAddress) {
+			entries[next.id] = { ...entry, id: next.id, fieldAddress: address, fieldPath }
+		} else entries[next.id] = next.id === id ? entry : { ...entry, id: next.id }
 	}
 	return { ...manifest, entries }
 }
@@ -1001,16 +1032,18 @@ export function listItemPosition(
  * hash nothing is written. After a write the page's indices are stale until it reloads, so every
  * later write for the entry is refused until then (the caller reloads the page).
  */
-export async function runListItemAction(
-	apiBase: string,
-	item: HTMLElement,
-	action: ListItemAction,
-): Promise<{ success: boolean; error?: string; sourceHash?: string }> {
+export async function runListItemAction(apiBase: string, item: HTMLElement, action: ListItemAction): Promise<{ success: boolean; error?: string }> {
 	const position = listItemPosition(item)
 	if (!position) return { success: false, error: 'Not an item of a marked list' }
 	const { address, list, listAddress, index, count } = position
+	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
+	await fieldBaseHashesLoading
+	const key = fieldEntryKey(listAddress)
+	if (restructuredEntries.has(key)) return { success: false, error: 'The list changed; reload the page first' }
+	const baseHash = fieldBaseHashes.get(key)
+	if (baseHash === undefined) return { success: false, error: `Could not read ${key} when the page loaded; reload and try again` }
 
-	let route: StructuralRoute
+	let route: string
 	let body: Record<string, unknown>
 	if (action === 'up' || action === 'down') {
 		const to = action === 'up' ? index - 1 : index + 1
@@ -1027,27 +1060,6 @@ export async function runListItemAction(
 		route = 'add-item'
 		body = { address: listAddress, index: index + 1, value: read.value }
 	}
-	return writeStructure(apiBase, list, route, body)
-}
-
-export type StructuralRoute = 'update' | 'add-item' | 'remove-item' | 'move-item'
-
-/**
- * One write that changes which items a marked list holds, under the hash the page was loaded against.
- * Every later write for the entry is refused until the page reloads, which is the caller's to do.
- */
-export async function writeStructure(
-	apiBase: string,
-	list: HTMLElement,
-	route: StructuralRoute,
-	body: Record<string, unknown>,
-): Promise<{ success: boolean; error?: string; sourceHash?: string }> {
-	const fallbackFrom = list.closest('[data-nua-fallback]')?.getAttribute('data-nua-fallback') ?? undefined
-	await fieldBaseHashesLoading
-	const key = fieldEntryKey(list.getAttribute('data-nua-list') ?? '')
-	if (restructuredEntries.has(key)) return { success: false, error: 'The list changed; reload the page first' }
-	const baseHash = fieldBaseHashes.get(key)
-	if (baseHash === undefined) return { success: false, error: `Could not read ${key} when the page loaded; reload and try again` }
 
 	const res = await fetchWithTimeout(`${apiBase}/field/${route}`, {
 		method: 'POST',
@@ -1061,7 +1073,33 @@ export async function writeStructure(
 	// entry finds no hash either and is refused (`saveFieldEdits`).
 	fieldBaseHashes.delete(key)
 	restructuredEntries.add(key)
-	return { success: true, sourceHash: result.sourceHash }
+	return { success: true }
+}
+
+/** The operations on the page's sections that are not written, or not shown by the page, yet; `null` when there are none. */
+let sectionUpdate: Promise<void> | null = null
+
+/** Let a save wait for these operations: until then the page's elements have the places in the file they had before them. */
+export function holdSavesFor(update: Promise<void>): void {
+	const held = update.finally(() => {
+		if (sectionUpdate === held) sectionUpdate = null
+	})
+	sectionUpdate = held
+}
+
+/** The hash an operation on the entry's sections is written under, once nothing else is writing or reading it. */
+export async function readyEntryHash(key: string): Promise<string | undefined> {
+	if (runningSave) await runningSave
+	// oxlint-disable-next-line no-unmodified-loop-condition -- another update sets it while this one is awaited
+	while (pageUpdate) await pageUpdate
+	await fieldBaseHashesLoading
+	return fieldBaseHashes.get(key)
+}
+
+/** What an operation on the entry's sections left in the file, for the next one. */
+export function setEntryHash(key: string, hash: string | undefined): void {
+	if (hash) fieldBaseHashes.set(key, hash)
+	else fieldBaseHashes.delete(key)
 }
 
 /** One edit mode session, as wiring an element for editing reads it. */
@@ -1711,6 +1749,12 @@ export async function saveAllChanges(
 	config: CmsConfig,
 	onStateChange?: () => void,
 ): Promise<{ success: boolean; updated: number; errors?: Array<{ cmsId: string; error: string }> }> {
+	if (sectionUpdate) {
+		signals.isSaving.value = true
+		// oxlint-disable-next-line no-unmodified-loop-condition -- another operation sets it while this one is awaited
+		while (sectionUpdate) await sectionUpdate
+		signals.isSaving.value = false
+	}
 	// The old manifest names lines and texts the source no longer has. An update can come while another one loads.
 	if (editSession?.isManifestOld && !pageUpdate) loadUpdatedManifest(editSession)
 	if (pageUpdate) {

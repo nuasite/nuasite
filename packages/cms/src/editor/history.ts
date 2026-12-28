@@ -1,4 +1,4 @@
-import { computed, signal } from '@preact/signals'
+import { computed, type ReadonlySignal, signal } from '@preact/signals'
 import { findSeoField, seoFieldValue } from './seo-fields.ts'
 import * as signals from './signals.ts'
 import {
@@ -20,8 +20,29 @@ const TEXT_DEBOUNCE_MS = 500
 export const undoStack = signal<UndoAction[]>([])
 export const redoStack = signal<UndoAction[]>([])
 
-export const canUndo = computed(() => undoStack.value.length > 0 || pendingTextAction !== null)
-export const canRedo = computed(() => redoStack.value.length > 0)
+/**
+ * Steps written to the file as they were done, not waiting for a save: the operations on a page's sections.
+ * Each clears the steps above, so they are always older than those: undo comes to them last.
+ */
+export interface WrittenSteps {
+	canUndo: ReadonlySignal<boolean>
+	canRedo: ReadonlySignal<boolean>
+	undo: () => void
+	redo: () => void
+}
+
+const writtenSteps = signal<WrittenSteps | null>(null)
+
+/** Take steps written at once into undo and redo; the result takes them out again. */
+export function addWrittenSteps(steps: WrittenSteps): () => void {
+	writtenSteps.value = steps
+	return () => {
+		if (writtenSteps.value === steps) writtenSteps.value = null
+	}
+}
+
+export const canUndo = computed(() => undoStack.value.length > 0 || pendingTextAction !== null || writtenSteps.value?.canUndo.value === true)
+export const canRedo = computed(() => redoStack.value.length > 0 || writtenSteps.value?.canRedo.value === true)
 
 /** Guard flag to prevent re-recording during undo/redo application */
 export let isApplyingUndoRedo = false
@@ -122,7 +143,7 @@ export function performUndo(): void {
 	flushPendingText()
 
 	const stack = undoStack.value
-	if (stack.length === 0) return
+	if (stack.length === 0) return writtenSteps.value?.undo()
 
 	const action = stack[stack.length - 1]!
 	undoStack.value = stack.slice(0, -1)
@@ -138,7 +159,7 @@ export function performUndo(): void {
 
 export function performRedo(): void {
 	const stack = redoStack.value
-	if (stack.length === 0) return
+	if (stack.length === 0) return writtenSteps.value?.redo()
 
 	const action = stack[stack.length - 1]!
 	redoStack.value = stack.slice(0, -1)
