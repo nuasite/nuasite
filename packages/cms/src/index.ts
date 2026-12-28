@@ -374,6 +374,13 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 								s.dataset.nuasiteCms = '';
 								document.head.appendChild(s);
 							}
+							// Vite's reload announces itself like a host's (\`reloadClientScript\`), so the editor can show
+							// the change in place. Vite cannot be told to leave a reload out, but it leaves out one for the
+							// .html of another page.
+							import.meta.hot?.on('vite:beforeFullReload', (payload) => {
+								const event = new CustomEvent('nua:external-change', { cancelable: true, detail: {} });
+								if (!window.dispatchEvent(event)) payload.path = '/_nua/shown-in-place.html';
+							});
 						}
 					`,
 					)
