@@ -739,6 +739,38 @@ describe('the dev server patches the page in edit mode', () => {
 		}
 	})
 
+	test('a list with a link is saved and undone with its links as the source has them, and an update of the page keeps the edit', async () => {
+		const li = encodeURIComponent('<li>')
+		const link = encodeURIComponent(`<a href='/a' target=_blank>`)
+		const rendered = (other: string) => {
+			const list = withList([`<a href="/a" target="_blank" data-cms-list-link="${link}">Spade</a>: old`, 'Hose'], other)
+			list.html = list.html.replaceAll('<li>', `<li data-cms-list-item="${li}">`)
+			Object.assign(list.entries['cms-0'], { text: 'Spade: old\nHose' })
+			return list
+		}
+		const items = (text: string) => [`<a data-cms-list-link="${link}">${text}</a>: old`, 'Hose']
+		page = rendered('A')
+		await open()
+		el('cms-0').focus()
+		el('cms-0').querySelector('a')!.textContent = 'Fork'
+		el('cms-0').dispatchEvent(new Event('input', { bubbles: true }))
+		performUndo()
+		expect(el('cms-0').querySelector('a')!.textContent).toBe('Spade')
+		expect(signals.totalDirtyCount.value).toBe(0)
+		performRedo()
+		expect(el('cms-0').querySelector('a')!.outerHTML).toContain(link)
+
+		page = rendered('B')
+		updatePage()
+		await settle()
+		expect(el('cms-1').textContent).toBe('B')
+		expect(el('cms-0').querySelector('a')!.textContent).toBe('Fork')
+
+		expect(await saveAllChanges(config)).toMatchObject({ success: true })
+		const [sent] = sentUpdates.at(-1) as unknown as ChangePayload[]
+		expect(sent).toMatchObject({ listItems: items('Fork'), originalListItems: items('Spade'), listItemMarks: [li, li] })
+	})
+
 	test('a saved list is not taken for another element, and its next edit is kept', async () => {
 		page = withList(['Spade', 'Rake'], 'A')
 		await open()

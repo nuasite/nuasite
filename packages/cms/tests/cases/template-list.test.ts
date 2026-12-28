@@ -1,5 +1,9 @@
+import { transform as transformBefore } from '@astrojs/compiler'
+import { transform } from '@astrojs/compiler-rs'
+import { parse as parseModule } from '@babel/parser'
+import { isTemplateLiteral, traverseFast } from '@babel/types'
 import { describe, expect, test } from 'bun:test'
-import { deleteAcrossItems, getListItemMarks, getListItems, listItemsOfHtml, moveItem, splitItem } from '../../src/editor/list-editing'
+import { deleteAcrossItems, getListItemMarks, getListItems, listItemsOfHtml, moveItem, setLinkUrl, splitItem } from '../../src/editor/list-editing'
 import type { ChangePayload } from '../../src/editor/types'
 import { applyChanges } from '../../src/handlers/source-writer'
 import { processHtml, type ProcessHtmlOptions } from '../../src/html-processor'
@@ -41,8 +45,16 @@ const title = 'Garden'
 const RENDERED = '<ul class="tools"><li>Spade</li><li><strong>Sharp</strong> shears</li><li>Hose &amp; reel</li></ul>'
 
 withTempDir('A list its template spells out', getCtx => {
-	/** `original` are the marks of the page the edit began on, when that is not this render. */
-	async function save(template: string, rendered: string, line: number, items: string[], marks?: string[], original?: string[]): Promise<string> {
+	/** `original` are the marks of the page the edit began on, when that is not this render, `originalItems` its items. */
+	async function save(
+		template: string,
+		rendered: string,
+		line: number,
+		items: string[],
+		marks?: string[],
+		original?: string[],
+		originalItems = itemsOf(rendered),
+	): Promise<string> {
 		const { entries, html } = await render(getCtx(), template, rendered, line)
 		const page = document.createElement('div')
 		page.innerHTML = html
@@ -57,7 +69,7 @@ withTempDir('A list its template spells out', getCtx => {
 			sourceFileHash: generateSourceHash(template),
 			listItems: items,
 			listItemMarks: marks,
-			originalListItems: itemsOf(rendered),
+			originalListItems: originalItems,
 			originalListItemMarks: original ?? getListItemMarks(page.querySelector('ul, ol')!),
 		}
 		const manifest = { entries, components: {}, componentDefinitions: {} }
@@ -85,7 +97,13 @@ withTempDir('A list its template spells out', getCtx => {
 		['the address of a field', 'code', '<ul>\n\t<li data-nua-field="a/b#c">Spade</li>\n</ul>', '<ul><li data-nua-field="a/b#c">Spade</li></ul>'],
 		['a component', 'content', '<ul>\n\t<li><Icon /> Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
 		['an image', 'content', '<ul>\n\t<li><img src="/a.png" alt=""> Spade</li>\n</ul>', '<ul><li><img src="/a.png" alt=""> Spade</li></ul>'],
-		['a link', 'link', '<ul>\n\t<li class="a"><a href="/a">Spade</a></li>\n</ul>', '<ul><li class="a"><a href="/a">Spade</a></li></ul>'],
+		['an expression in a link', 'code', '<ul>\n\t<li><a href={url}>Spade</a></li>\n</ul>', '<ul><li><a href="/a">Spade</a></li></ul>'],
+		['a directive on a link', 'code', '<ul>\n\t<li><a class:list="b">Spade</a></li>\n</ul>', '<ul><li><a class="b">Spade</a></li></ul>'],
+		['a link component', 'content', '<ul>\n\t<li><Link href="/a">Spade</Link></li>\n</ul>', '<ul><li><a href="/a">Spade</a></li></ul>'],
+		['an image in a link', 'content', '<ul>\n\t<li><a href="/a"><img src="/a"> Mill</a></li>\n</ul>', '<ul><li><a href="/a"><img src="/a"> Mill</a></li></ul>'],
+		['a link without a text', 'content', '<ul>\n\t<li><a id="a"></a>Spade</li>\n</ul>', '<ul><li><a id="a"></a>Spade</li></ul>'],
+		['an item without a text', 'content', '<ul>\n\t<li><i class="a"></i></li>\n\t<li>Mill</li>\n</ul>', '<ul><li><i class="a"></i></li><li>Mill</li></ul>'],
+		['another URL than the page shows', 'uncertain', '<ul>\n\t<li><a href="/b">Spade</a></li>\n</ul>', '<ul><li><a href="/a">Spade</a></li></ul>'],
 		['an icon span', 'content', '<ul>\n\t<li><span class="icon"></span>Spade</li>\n</ul>', '<ul><li><span class="icon"></span>Spade</li></ul>'],
 		['a nested list', 'nested', '<ul>\n\t<li>Tools<ul><li>Spade</li></ul></li>\n</ul>', '<ul><li>Tools<ul><li>Spade</li></ul></li></ul>'],
 		['a comment', 'code', '<ul>\n\t<!-- tools -->\n\t<li>Spade</li>\n</ul>', '<ul><li>Spade</li></ul>'],
@@ -125,10 +143,20 @@ withTempDir('A list its template spells out', getCtx => {
 
 		test('is found with attributes on its items, and says why another one is not', async () => {
 			const classed = '<ul><li class="mb-2">Spade</li><li class="mb-2 last">Hose</li></ul>'
-			await getCtx().writeFile(FILE, `${classed}\n<ul><li><a href="/a">Rake</a></li></ul>\n`)
-			const { entries, html } = await process(`${classed}<ul><li><a href="/a">Rake</a></li></ul><ul><li>Elsewhere</li></ul>`)
+			const image = '<ul><li><img src="/a.png" alt="">Rake</li></ul>'
+			await getCtx().writeFile(FILE, `${classed}\n${image}\n`)
+			const { entries, html } = await process(`${classed}${image}<ul><li>Elsewhere</li></ul>`)
 			expect(listOf(entries)).toMatchObject({ sourcePath: FILE, sourceLine: 1, sourceSnippet: classed })
-			expect([...html.matchAll(/data-cms-split-list="(\w+)"/g)].map(match => match[1])).toEqual(['link', 'uncertain'])
+			expect([...html.matchAll(/data-cms-split-list="(\w+)"/g)].map(match => match[1])).toEqual(['content', 'uncertain'])
+		})
+
+		test('is found with links in its items', async () => {
+			const links = `<ul><li><a href='/a?x=1&amp;y=2'>Rake</a>: old</li><li><a href="/b">Hose</a></li></ul>`
+			await getCtx().writeFile(FILE, `<p>Tools</p>\n${links}\n`)
+			const { entries, html } = await process(links)
+			expect(listOf(entries)).toMatchObject({ sourcePath: FILE, sourceLine: 2, text: 'Rake: old\nHose' })
+			expect([...html.matchAll(/data-cms-list-link="([^"]+)"/g)].map(match => decodeURIComponent(match[1]!)))
+				.toEqual(["<a href='/a?x=1&amp;y=2'>", '<a href="/b">'])
 		})
 	})
 
@@ -289,6 +317,206 @@ withTempDir('A list its template spells out', getCtx => {
 		})
 	})
 
+	describe('with links in its items', () => {
+		const A = `<a id="n" class='link'\n\t\thref="https://example.com/a?x=1&amp;y=2" target=_blank rel="noopener" title="a > b" download>`
+		const B = '<a href="/b" title="More">'
+		const ITEMS = [`${A}North</a>: undyed <b>wool</b>`, `See ${B}Mill</a>`, 'Market']
+		const LINKS = `<ul>\n\t${ITEMS.map(item => `<li class="i">${item}</li>`).join('\n\t')}\n</ul>\n`
+		const body = (saved: string) => saved.slice('<ul>\n\t<li class="i">'.length, -'</li>\n</ul>\n'.length).split('</li>\n\t<li class="i">')
+
+		async function open(template: string): Promise<HTMLElement> {
+			const { html } = await render(getCtx(), template, template.trim(), 1)
+			document.body.innerHTML = html
+			return document.querySelector('ul')!
+		}
+		const caret = (node: Node, offset: number) => getSelection()!.collapse(node, offset)
+		const saveList = (template: string, list: HTMLElement, original = listItemsOfHtml(list.innerHTML)) =>
+			save(template, template.trim(), 1, getListItems(list), getListItemMarks(list), undefined, original)
+		const textOf = (list: HTMLElement, link: number) => list.querySelectorAll('a')[link]!.firstChild as Text
+
+		test('is one entry, and a link keeps its tag as written when its text or the text around it changes', async () => {
+			const { entries } = await render(getCtx(), LINKS, LINKS.trim(), 1)
+			expect(Object.values(entries)).toHaveLength(1)
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			// What a script of the page does to its links is not the source's.
+			for (const link of list.querySelectorAll('a')) link.setAttribute('rel', 'noopener external')
+			textOf(list, 0).data = 'Northlight {1}'
+			list.children[1]!.firstChild!.nodeValue = 'Visit '
+			list.children[2]!.textContent = 'Fair'
+			expect(await saveList(LINKS, list, original)).toBe(
+				LINKS.replace('North<', 'Northlight &#123;1&#125;<').replace('See ', 'Visit ').replace('Market', 'Fair'),
+			)
+		})
+
+		test('an attribute a script put on a link before the edit began does not refuse the save', async () => {
+			const list = await open(LINKS)
+			for (const link of list.querySelectorAll('a')) link.setAttribute('data-seen', '')
+			const original = listItemsOfHtml(list.innerHTML)
+			list.children[2]!.textContent = 'Fair'
+			expect(await saveList(LINKS, list, original)).toBe(LINKS.replace('Market', 'Fair'))
+		})
+
+		test('a new item is plain text, and a link split in two leads to the same place without what is unique', async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			caret(textOf(list, 1), 4)
+			splitItem(list)
+			list.children[2]!.textContent = 'Fair'
+			caret(textOf(list, 0), 2)
+			splitItem(list)
+			const copy = A.replace(' id="n"', '').replace(' title="a > b"', '')
+			expect(body(await saveList(LINKS, list, original))).toEqual([
+				`${A}No</a>`,
+				`${copy}rth</a>: undyed <b>wool</b>`,
+				`See ${B}Mill</a>`,
+				'Fair',
+				'Market',
+			])
+
+			caret(textOf(list, 1), 0)
+			deleteAcrossItems(list, 'backward')
+			list.children[2]!.remove()
+			expect([list.children.length, getListItems(list)[0], getListItems(list)[1]]).toEqual([3, original[0], original[1]])
+		})
+
+		test('moves and goes with its item, and is joined to another one whole', async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			caret(textOf(list, 1), 0)
+			moveItem(list, 'up')
+			expect(body(await saveList(LINKS, list, original))).toEqual([`See ${B}Mill</a>`, `${A}North</a>: undyed <b>wool</b>`, 'Market'])
+			caret(textOf(list, 1), 0)
+			deleteAcrossItems(list, 'backward')
+			expect(body(await saveList(LINKS, list, original))).toEqual([`See ${B}Mill</a>${A}North</a>: undyed <b>wool</b>`, 'Market'])
+			list.children[0]!.remove()
+			expect(body(await saveList(LINKS, list, original))).toEqual(['Market'])
+		})
+
+		test('a link leads elsewhere with the rest of its tag as written, also one that was removed and saved', async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			setLinkUrl(list.querySelector('a')!, `/c?q="1"&r='2'`)
+			const saved = await saveList(LINKS, list, original)
+			expect(saved).toBe(LINKS.replace('https://example.com/a?x=1&amp;y=2', `/c?q=&quot;1&quot;&amp;r='2'`))
+
+			const without = LINKS.replace(`${B}Mill</a>`, 'Mill')
+			const removed = await open(without)
+			const back = (await open(LINKS)).children[1]!
+			const before = listItemsOfHtml(removed.innerHTML)
+			removed.children[1]!.replaceWith(back)
+			expect(await saveList(without, removed, before)).toBe(LINKS)
+		})
+
+		test('tags the source has more than once keep all of their attributes', async () => {
+			const template = '<ul>\n\t<li title="t"><a href="#" title="More">One</a></li>\n\t<li title="t"><a href="#" title="More">Two</a></li>\n</ul>\n'
+			const list = await open(template)
+			const original = listItemsOfHtml(list.innerHTML)
+			textOf(list, 1).data = 'Three'
+			expect(await saveList(template, list, original)).toBe(template.replace('Two', 'Three'))
+		})
+
+		test('is refused when somebody changed a link meanwhile, or a link is not a plain one', async () => {
+			const list = await open(LINKS)
+			const original = listItemsOfHtml(list.innerHTML)
+			textOf(list, 0).data = 'Northlight'
+			await expect(saveList(LINKS.replace('"/b"', '"/c"'), list, original)).rejects.toThrow('no longer in the file')
+			const marks = getListItemMarks(list).slice(0, 1)
+			const others = ['<a href="/a" onclick="go()">', '<a href={url}>', '<a href="/a"><img>', '<b>']
+			for (const tag of ['<a href="/other">', ...others.map(open => `<a data-cms-list-link="${encodeURIComponent(open)}">`)]) {
+				const saved = save(LINKS, LINKS.trim(), 1, [`${tag}Mill</a>`], marks, undefined, original)
+				await expect(saved).rejects.toThrow('no longer in the file')
+			}
+		})
+
+		test('links from an editor that does not know their marks keep their tags', async () => {
+			const plain = LINKS.replaceAll('\n\t\t', ' ')
+			const list = await open(plain)
+			const marks = getListItemMarks(list)
+			const sent = itemsOf(plain.trim()).map(item => item.replace(': undyed', ': grey'))
+			expect(sent[0]).not.toContain('data-cms')
+			expect(await save(plain, plain.trim(), 1, sent, marks)).toBe(plain.replace(': undyed', ': grey'))
+		})
+	})
+
+	describe('with links in its items, on a page a compiler of Astro made', () => {
+		const SOURCE = `---
+import '../site.css'
+---
+<ul class="shops">
+	<li class="i"><a href='https://example.com/a?x=1&amp;y=2' class="link" target=_blank rel="noopener" download>North &amp; Co</a>: undyed <b>wool</b></li>
+	<li class="i">See <a
+		href="/b">Mill</a></li>
+</ul>
+`
+		/** What the template of a compiled page holds: with no expression in it, the page's HTML. */
+		const htmlOf = (code: string) => {
+			let html = ''
+			traverseFast(parseModule(code, { sourceType: 'module', plugins: ['typescript'] }), node => {
+				if (isTemplateLiteral(node)) html += node.quasis.map(quasi => quasi.value.cooked).join('')
+			})
+			return html.slice(html.indexOf('<ul'), html.indexOf('</ul>') + 5)
+		}
+		const compilers = {
+			'Astro 7': async (source: string) =>
+				htmlOf(transform(source, { filename: FILE, internalURL: 'astro/compiler-runtime', resolvePath: specifier => specifier }).code),
+			'Astro before 7': async (source: string) => htmlOf((await transformBefore(source, { filename: FILE, annotateSourceFile: true })).code),
+		}
+
+		test.each(Object.entries(compilers))('%s: is edited as a whole, and the saved page has the same links', async (_name, compile) => {
+			await getCtx().writeFile(FILE, SOURCE)
+			const options = createOptions({ generateManifest: true, plainLists: true, pageFiles: [FILE] })
+			const { html, entries } = await processHtml(await compile(SOURCE), '/', options, sharedGenerator.getNextId)
+			document.body.innerHTML = html
+			const list = document.querySelector('ul')!
+			const entry = listOf(entries)!
+			const original = { originalListItems: listItemsOfHtml(list.innerHTML), originalListItemMarks: getListItemMarks(list) }
+			list.querySelector('a')!.firstChild!.nodeValue = 'North'
+			getSelection()!.collapse(list.querySelectorAll('a')[1]!.firstChild!, 4)
+			splitItem(list)
+			list.lastElementChild!.textContent = 'Market'
+			const change: ChangePayload = {
+				cmsId: entry.id,
+				newValue: '',
+				originalValue: entry.text,
+				sourcePath: entry.sourcePath!,
+				sourceLine: entry.sourceLine!,
+				sourceSnippet: entry.sourceSnippet!,
+				listItems: getListItems(list),
+				listItemMarks: getListItemMarks(list),
+				...original,
+			}
+			const saved = await applyChanges(SOURCE, [change], { entries, components: {}, componentDefinitions: {} }, FILE, 'http://localhost/')
+			expect(saved.newContent).toBe(
+				SOURCE.replace('North &amp; Co', 'North').replace('Mill</a></li>', 'Mill</a></li>\n\t<li class="i">Market</li>'),
+			)
+
+			const linksOf = (rendered: string) => {
+				const page = document.createElement('div')
+				page.innerHTML = rendered
+				return [...page.querySelectorAll('a')].map(link =>
+					[...link.attributes].filter(({ name }) => !name.startsWith('data-')).map(({ name, value }) => [name, value])
+				)
+			}
+			const links = linksOf(await compile(saved.newContent))
+			expect(links).toEqual(linksOf(await compile(SOURCE)))
+			expect(links).toHaveLength(2)
+		})
+	})
+
+	test('an icon in an item stays through edits of its text', async () => {
+		const template = '<ul>\n\t<li><i class="dot"></i> Spade and rake</li>\n\t<li>Hose <i class="arrow"></i></li>\n</ul>\n'
+		const { html } = await render(getCtx(), template, template.trim(), 1)
+		document.body.innerHTML = html
+		const list = document.querySelector('ul')!
+		getSelection()!.collapse(list.children[0]!.lastChild!, 6)
+		splitItem(list)
+		list.children[2]!.firstChild!.nodeValue = 'Long hose '
+		expect(await save(template, template.trim(), 1, getListItems(list), getListItemMarks(list))).toBe(
+			'<ul>\n\t<li><i class="dot"></i> Spade</li>\n\t<li>and rake</li>\n\t<li>Long hose <i class="arrow"></i></li>\n</ul>\n',
+		)
+	})
+
 	test('stays as it was where matching is off or the caller does not ask for lists', async () => {
 		expect(listOf((await render(getCtx(), TEMPLATE, RENDERED, 5, { editing: 'explicit' })).entries)).toBeUndefined()
 		const items = Object.values((await render(getCtx(), TEMPLATE, RENDERED, 5, { plainLists: false })).entries)
@@ -327,7 +555,7 @@ withTempDir('A list its template spells out', getCtx => {
 
 	test('a save with no item left, or with markup an item cannot hold, is refused', async () => {
 		expect(save(TEMPLATE, RENDERED, 5, ['', ' '])).rejects.toThrow('at least one item')
-		expect(save(TEMPLATE, RENDERED, 5, ['Spade', '<img src="x">Hose'])).rejects.toThrow('only text and inline formatting')
+		expect(save(TEMPLATE, RENDERED, 5, ['Spade', '<img src="x">Hose'])).rejects.toThrow('only text, inline formatting and links')
 	})
 
 	test('of two lists the one on its own line is written', async () => {

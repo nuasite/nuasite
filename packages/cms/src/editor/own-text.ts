@@ -39,6 +39,17 @@ function offsetIn(text: Text, node: Node, offset: number): number {
 	return isBefore ? data.length - data.trimStart().length : data.trimEnd().length || data.length
 }
 
+/** Write `inserted` over a part of a text as if typed there, so that a space in it shows. Returns the offset after it. */
+export function typeInText(text: Text, start: number, end: number, inserted: string): number {
+	let before = text.data.slice(0, start)
+	// A space at the end of a line, or next to another, is shown only as a non-breaking one. Once a word follows, it is a plain one.
+	if (/^\S/.test(inserted) && /\S\u00A0$/.test(before) && end === text.data.length) before = `${before.slice(0, -1)} `
+	const after = text.data.slice(end)
+	const isShownSpace = inserted === ' ' && /\S$/.test(before) && /^\S/.test(after)
+	text.data = before + (inserted === ' ' && !isShownSpace ? NBSP : inserted) + after
+	return start + inserted.length
+}
+
 /** Write `inserted` over what `range` (the selection, when there is none) has of the element's text, and put the caret after it. */
 export function writeOwnText(el: HTMLElement, range: AbstractRange | null, inserted: string): boolean {
 	const selection = window.getSelection()
@@ -48,15 +59,7 @@ export function writeOwnText(el: HTMLElement, range: AbstractRange | null, inser
 	const start = offsetIn(text, at.startContainer, at.startOffset)
 	const end = Math.max(start, offsetIn(text, at.endContainer, at.endOffset))
 	const isChanged = inserted !== '' || end > start
-	if (isChanged) {
-		let before = text.data.slice(0, start)
-		// A space at the end of a line, or next to another, is shown only as a non-breaking one. Once a word follows, it is a plain one.
-		if (/^\S/.test(inserted) && /\S\u00A0$/.test(before) && end === text.data.length) before = `${before.slice(0, -1)} `
-		const after = text.data.slice(end)
-		const isShownSpace = inserted === ' ' && /\S$/.test(before) && /^\S/.test(after)
-		text.data = before + (inserted === ' ' && !isShownSpace ? NBSP : inserted) + after
-	}
-	const caret = isChanged ? start + inserted.length : start
+	const caret = isChanged ? typeInText(text, start, end, inserted) : start
 	selection?.collapse(text, Math.min(caret, text.data.length))
 	return isChanged
 }
