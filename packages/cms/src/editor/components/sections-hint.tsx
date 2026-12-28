@@ -2,6 +2,7 @@ import type { FieldDefinition } from '@nuasite/cms-types'
 import { useState } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import * as signals from '../signals.ts'
+import { isSitePath } from '../site-path.ts'
 import { STRINGS } from '../strings.ts'
 import type { CmsManifest } from '../types.ts'
 
@@ -16,12 +17,18 @@ const hasSectionList = (fields: readonly FieldDefinition[]): boolean =>
 
 const withoutSlash = (pathname: string) => pathname.replace(/(.)\/$/, '$1')
 
-/** The pages of entries that hold a list of sections, where the manifest knows their address. `null` on a site that declares no sections. */
+/**
+ * The pages of entries that hold a list of sections, where the manifest knows their address. `null` on a site that
+ * declares no sections. An address can come from the text of an entry, so one that leads off the site is left out.
+ */
 export function pagesWithSections(manifest: CmsManifest): Array<{ pathname: string; title: string }> | null {
 	const collections = Object.values(manifest.collectionDefinitions ?? {}).filter(({ fields }) => hasSectionList(fields))
 	if (collections.length === 0) return null
 	return collections.flatMap(({ entries = [], singleton, label }) =>
-		entries.flatMap(({ pathname, title, draft }) => pathname && !draft ? [{ pathname, title: (singleton ? label : title) || pathname }] : [])
+		entries.flatMap(({ pathname, title, draft }) => {
+			if (draft || !isSitePath(pathname)) return []
+			return [{ pathname, title: (singleton ? label : title) || pathname }]
+		})
 	)
 }
 

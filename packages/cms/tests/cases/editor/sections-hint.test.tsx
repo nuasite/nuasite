@@ -18,6 +18,7 @@ const home = { name: 'home', label: 'Home page', singleton: true, fields: [title
 const posts = { name: 'posts', label: 'Posts', fields: [title], entries: [{ slug: 'a', title: 'A', pathname: '/a' }] }
 
 let host: HTMLElement
+const realLocation = Object.getOwnPropertyDescriptor(window, 'location')!
 
 async function open(
 	collectionDefinitions: Record<string, unknown>,
@@ -38,6 +39,7 @@ const hint = () => host.querySelector('[role="note"]')
 const links = () => [...host.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.textContent])
 
 beforeEach(() => {
+	Object.defineProperty(window, 'location', { value: new URL('http://site.example/about'), writable: true, configurable: true })
 	sessionStorage.clear()
 	host = document.createElement('div')
 })
@@ -47,6 +49,7 @@ afterEach(async () => {
 	signals.resetAllState()
 	sessionStorage.clear()
 	document.body.innerHTML = ''
+	Object.defineProperty(window, 'location', realLocation)
 })
 
 test('it says so in the language of the project, and leads to the pages with sections', async () => {
@@ -79,6 +82,13 @@ test('pages whose address is not known, drafts and this page are left out', asyn
 	expect(hint()?.textContent).toContain(TEXTS.en.noSections)
 	expect(hint()?.textContent).not.toContain(TEXTS.en.pages)
 	expect(links()).toEqual([])
+})
+
+test('an address that leads off the site is no link', async () => {
+	const pathnames = ['//other.example/x', '/\\other.example', 'https://other.example', '/ours']
+	const entries = pathnames.map((pathname, at) => ({ slug: `${at}`, title: `Page ${at}`, pathname }))
+	await open({ pages: { name: 'pages', label: 'Pages', fields: [list], entries } })
+	expect(links()).toEqual([['/ours', 'Page 3']])
 })
 
 test('closed, it does not come back on the next page', async () => {
