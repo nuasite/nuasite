@@ -128,6 +128,12 @@ export const STRINGS = {
 		hashMissing: 'The page could not be read when it loaded. Reload it and try again',
 	},
 
+	/** By the project's language, or the browser's when the project names none. */
+	sectionsHint: {
+		en: { lang: 'en', noSections: 'This page is not made of sections.', pages: 'Pages that are:', close: 'Close' },
+		cs: { lang: 'cs', noSections: 'Tato stránka není složená ze sekcí.', pages: 'Stránky ze sekcí:', close: 'Zavřít' },
+	},
+
 	reference: {
 		updated: 'Reference updated',
 		updateFailed: 'Failed to update reference',
