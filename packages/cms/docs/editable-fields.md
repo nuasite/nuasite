@@ -130,6 +130,48 @@ const home = fieldsOf(entry, {
 A value missing in the locale is shown from the fallback, and an edit writes the locale's own value, never the
 fallback's.
 
+## 6. Pages put together from sections (experimental)
+
+A page can be a list of sections of given types. An editor then adds, moves, duplicates, hides and removes whole
+sections and changes their look in a form, without a developer. The way it is declared can still change.
+
+```ts
+// src/content.config.ts
+const quote = n.section(
+	n.object({
+		background: n.enum(['plain', 'tint', 'dark'], { label: 'Background', group: 'Look' }),
+		text: n.textarea(),
+	}),
+	{
+		label: 'Quote',
+		description: 'What a customer said.',
+		preview: '/sections/quote.svg',
+		presets: [{ values: { background: 'tint', text: 'Something kind a customer said.' } }],
+	},
+)
+
+const home = defineCmsSingleton({
+	loader: glob({ pattern: 'home.yaml', base: 'src/content/pages' }),
+	schema: n.object({ sections: n.sections({ quote }) }),
+})
+```
+
+```astro
+<Sections as="main" field={page.sections} components={{ quote: Quote }} />
+```
+
+`Quote.astro` takes its fields as `section` (typed by `SectionProps` of `@nuasite/cms/fields`) and marks its texts as in
+step 3. Each type needs a preset with believable content: it is what the picker puts in the page.
+
+- An operation is written to the file at once; texts typed into a section wait for Save.
+- The page does not reload after an operation. Write the script of a section as a
+  [custom element](https://docs.astro.build/en/guides/client-side-scripts/#web-components-with-custom-elements), so that
+  it also works in a section just added; with another script the page reloads after a change of that section.
+- A hidden section stays in the file and is left out of the built page.
+- `n.sections` is read from `content.config.ts` only, and texts of a section cannot be translated yet.
+
+Why it works this way: [Pages put together from sections](decisions/page-sections.md).
+
 ## Not covered yet
 
 - Links an editor chooses (label and address together), rich text fields, and references to other entries have no

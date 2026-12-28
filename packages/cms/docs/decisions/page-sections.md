@@ -1,6 +1,6 @@
 # Pages put together from sections
 
-Status: proposed, with a working prototype. Applies to the explicit editing mode ([editable fields](../editable-fields.md)).
+Status: experimental. The first two rollout steps are built. Applies to the explicit editing mode ([editable fields](../editable-fields.md)).
 
 ## Problem
 
@@ -45,17 +45,57 @@ The page renders `<Sections field={page.sections} components={{ hero: Hero, quot
 | Move | the item moved to another position |
 | Hide / show | `hidden: true` set / the key deleted |
 | Remove | the item deleted |
-| Settings | the item's value replaced |
+| Settings | the fields that were changed |
 
-Every write carries the hash of the file the editor saw. If the file has changed since, the write is refused, which is what makes a position safe as an address: sections need no stable id. The YAML writer keeps the nodes of unchanged items, so a diff holds only the section concerned, and comments travel with it. This applies to every YAML list, not only to sections.
+Every write carries the hash of the file the editor saw. If the file has changed since, the write is refused, which is what makes a position safe as an address: sections need no stable id. The YAML writer keeps the nodes of unchanged items, so a diff holds only the section concerned, and comments travel with it. Only lists declared with `n.sections` are written this way; every other list is written as before.
 
-**Translations.** The structure is shared and texts are translated inside each section, under `translations.<locale>`, the convention entries already use. Moving or removing a section then applies to every language at once, and a section without a translation falls back to the default language. `fieldsOf` has to learn to read this one level deeper; the prototype does not have it.
+An operation is written to the file at once, like the operations on the items of a list, and does not wait for Save. Texts typed into a section do.
 
-**Undo.** The editor keeps the list as it was before the operation and the file's hash after it. Undo writes the old list back under that hash, so it can never overwrite someone else's change. The prototype takes back one step; a history of several is the same record in a stack.
+**The page does not reload.** A reload after each operation would lose the scroll position, an open panel and text somebody is typing. Instead:
+
+1. The operation is done on the live page at the click: sections are moved, hidden or taken out, a copy is a clone, a new one a blank box.
+2. It is written. Operations done meanwhile wait in a queue, each written against the hash the one before it returned. A refused write puts the page back and says why.
+3. The page is asked for again. The new render is compared with the *previous render*, not with the live page, which the editor, unsaved edits and the page's own scripts have changed. Only sections that differ are replaced; the others stay as they are and take over the new CMS IDs.
+
+The dev server reports the changed file too and would reload the page. Both its report and a host's (`reloadClientScript`) announce themselves with the cancelable `nua:external-change`, which the editor cancels for its own changes.
+
+The page still reloads when that is the only way to a correct page: something around the sections changed as well, the server did not render the change within six seconds, or a changed section has a script that already ran and would miss the new element. A section whose script defines a custom element sets itself up wherever it is put, so that is the form to write section scripts in. Undo survives a reload.
+
+**Translations.** The structure is shared and texts are translated inside each section, under `translations.<locale>`, the convention entries already use. Moving or removing a section then applies to every language at once, and a section without a translation falls back to the default language. `fieldsOf` has to learn to read this one level deeper; this is not built yet.
+
+**Undo.** Each operation is kept with its opposite: a move back, the removed section put in again, the old values of the changed fields. Undo is thus an ordinary operation with its own hash check, not an old copy of the list written over newer work. The last 30 steps are kept for the browser tab, and are dropped once the list no longer holds the sections they left. Undo and Redo of the editor (buttons of a host, Cmd+Z) take back unsaved text first, then these steps. Comments inside a section that was removed do not come back with it.
+
+**Hidden sections** never reach a built page. The dev server and a hosted preview render them with `hidden`, and edit mode shows them faded.
+
+**Keyboard.** Alt+F10 goes from a text to the bar of its section, arrows move along it, Escape goes back. Every operation is a button, so nothing depends on dragging.
 
 **A type removed from code.** The page must not fail. The schema lets an unknown type through, visitors do not see it, and the editor shows a placeholder that can be moved, hidden or removed, but not edited or duplicated. The content stays in the file, so putting the type back restores the section. `nua check` should list such sections.
 
 **Compatibility.** Everything is additive: a site without `n.sections` behaves as before. A page is moved over by hand, one at a time. Other clients of the schema (collections admin, sidecar consumers) do not know section lists yet and must show them read-only before a release.
+
+## Inside a host
+
+A host ([embedding the editor](../host-integration.md)) has a design of its own, and the controls must not look foreign in it.
+
+**Built: the host's theme.** The bar, outline, picker, settings and undo notice use the theme variables only: colours (also a light `dark`), radius, shadow, font, and for the bar `controlSize` and `iconWeight`.
+
+**Next step, not built: the `host-sections` capability.** Who draws what:
+
+| Part | Drawn by |
+| --- | --- |
+| The outline and the small bar at a section | Always the editor, in the page, in the host's theme. A host drawing over the frame would lag behind scrolling and could not know what lies under it. |
+| The picker of section types and the settings panel | The host, when it asks for them. Otherwise the editor. |
+
+Messages, in the form the other capabilities use:
+
+- `cms-set-features { sectionPanels: 'host' }`: a click on the bar's settings or plus opens nothing in the page and tells the host to open its own panel. `sectionBar: false` hides the bar too, for a host that offers the same actions in its panel.
+- `cms-section-selected`, from the page: the list and index of the section, its type, label and `hidden`, the schema of its settings with their values, the types that can be added (label, description, preview, presets), and which operations are allowed now. It is sent again after each operation, also one refused. `cms-section-deselected` ends it.
+- `cms-section-panel { panel: 'settings' | 'add', index }`, from the page: the user asked for a panel.
+- `cms-section-move`, `-duplicate`, `-hide`, `-remove`, `-add`, `-set`, from the host, each with a request id and the revision of the selection it was made on, answered by `cms-section-result`. One made on an older selection is refused, as the same index may be another section by then. Undo is the existing `cms-undo`.
+
+The host gets values and schemas, never file names, and everything goes through the same operations as the editor's own controls: the hash check, undo and the page without a reload come with them.
+
+**Texts.** The words of the controls are in the editor's one English catalogue (`strings.ts`), and cannot be translated yet, as in the rest of the editor. Names of section types, their descriptions and field labels come from the site's config, so they are in the site's language. A host that draws the picker and the settings itself uses its own words there.
 
 ## Alternatives rejected
 
@@ -82,10 +122,11 @@ This should ship as a skill with the package. Nothing here generates types autom
 
 ## Rollout
 
-1. The declaration, the reader, the write rules and `Sections`, marked experimental.
-2. The editor: toolbar, picker, settings, undo, with keyboard access. Try it on one real page.
-3. Read-only section lists in the other clients, and the `nua check` rule. Then drop the experimental mark.
-4. Translations inside sections, before the first multilingual site uses this.
-5. Type declarations in files of their own (today the reader sees only `content.config.ts`), and the agent skill.
-6. Drag and drop, live preview of settings, several steps of undo.
-7. Site-wide theme, then the page tree.
+1. Built: the declaration, the reader, the write rules and `Sections`, marked experimental.
+2. Built: the editor's bar, picker, settings and undo of several steps, with keyboard and phone, without reloads. Try it on one real page.
+3. `host-sections`, so that a host can draw the picker and the settings.
+4. Read-only section lists in the other clients, and the `nua check` rule. Then drop the experimental mark.
+5. Translations inside sections, before the first multilingual site uses this.
+6. Type declarations in files of their own (today the reader sees only `content.config.ts`), and the agent skill.
+7. Drag and drop, live preview of settings.
+8. Site-wide theme, then the page tree.
