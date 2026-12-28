@@ -1,4 +1,8 @@
+import { refusalOfAddresses } from '@nuasite/cms-types'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { h, render } from 'preact'
+import { act } from 'preact/test-utils'
+import { SectionSettings } from '../../../src/editor/components/section-settings'
 import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { canRedo, canUndo, clearHistory, performRedo, performUndo } from '../../../src/editor/history'
 import {
@@ -7,6 +11,7 @@ import {
 	moveSection,
 	readSection,
 	removeSection,
+	type SectionChanges,
 	setSectionHidden,
 	watchSections,
 } from '../../../src/editor/section-editing'
@@ -22,7 +27,7 @@ const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', deb
 const ENTRY = 'composed/composed#'
 const LIST = `${ENTRY}sections`
 
-type Section = { type: string; title: string; background?: string; hidden?: boolean }
+type Section = { type: string; title: string; background?: string; page?: string; hidden?: boolean }
 
 let file: Section[] = []
 let revision = 0
@@ -65,7 +70,8 @@ function manifest(): CmsManifest {
 		const source = { sourcePath: 'src/content/composed.yaml', sourceLine: at + 1 }
 		entries[id] = { id, tag: 'p', text: title, ...source, fieldAddress: `${ENTRY}${fieldPath}`, fieldPath }
 	})
-	const fields = ['title', 'background'].map(name => ({ name, type: 'text' as const, required: false }))
+	const texts = ['title', 'background'].map(name => ({ name, type: 'text' as const, required: false }))
+	const fields = [...texts, { name: 'page', type: 'url' as const, required: false }]
 	const sections = ['hero', 'cards'].map(type => ({ type, fields }))
 	const composed = { name: 'composed', fields: [{ name: 'sections', type: 'array' as const, required: true, sections }] }
 	return { entries, components: {}, componentDefinitions: {}, collectionDefinitions: { composed } } as unknown as CmsManifest
@@ -93,6 +99,8 @@ async function respond(input: RequestInfo | URL, init?: RequestInit): Promise<Re
 		beforeAnswer = null
 		if (baseHash !== hash()) return Response.json({ error: 'The file changed' }, { status: 409 })
 		const route = url.split('/field/')[1]!
+		const refusal = body.value?.page ? refusalOfAddresses([{ address: body.value.page, field: 'sections > page' }], () => []) : null
+		if (refusal) return Response.json({ error: refusal }, { status: 400 })
 		writes.push(route)
 		write(route, body)
 		revision++
@@ -253,6 +261,36 @@ describe('an operation', () => {
 		changeFirst({ background: 'tint' })
 		expect(await changeSection(section(0), { values: { background: 'plain' }, without: [] })).toBe(false)
 		expect(file[0]!.background).toBe('tint')
+	})
+
+	test('a refused address is named, and stays in the settings form to be corrected', async () => {
+		const host = document.body.appendChild(document.createElement('div'))
+		const hero = section(0)
+		const onSave = (changes: SectionChanges) => changeSection(hero, changes)
+		await act(() => render(h(SectionSettings, { apiBase: config.apiBase, section: hero, onSave, onClose: () => {} }), host))
+		await act(async () => {
+			await idle()
+		})
+		const page = () => host.querySelector<HTMLInputElement>('input[placeholder^="https"]')!
+		const save = () => [...host.querySelectorAll('button')].find(button => button.textContent!.trim() === STRINGS.section.save)!
+		const submit = async (address: string) => {
+			await act(() => {
+				page().value = address
+				page().dispatchEvent(new Event('input', { bubbles: true }))
+			})
+			await act(() => save().click())
+		}
+
+		await submit('javascript:alert(1)')
+		await act(() => until(() => toasts().length > 0))
+		expect(toasts()).toEqual([expect.stringContaining('This address can\'t be used: "javascript:alert(1)" in the field "sections > page"')])
+		expect(file[0]!.page).toBeUndefined()
+		expect(page().value).toBe('javascript:alert(1)')
+		expect(save().disabled).toBe(false)
+
+		await submit('/contact')
+		await act(() => until(() => file[0]!.page === '/contact'))
+		await act(() => render(null, host))
 	})
 
 	test('hiding a section with no component is undone to what the file said', async () => {
