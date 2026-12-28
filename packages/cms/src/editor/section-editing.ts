@@ -29,9 +29,9 @@ import {
 	ReloadNeeded,
 	sectionsOf,
 	shapeOf,
-	showRender,
 	type ShownPage,
 	shownRevision,
+	showRender,
 	showsOperations,
 } from './section-page.ts'
 import * as signals from './signals.ts'
@@ -311,9 +311,11 @@ function bringIntoView(section: HTMLElement | null): void {
 function run(): void {
 	if (running) return
 	running = true
-	holdSavesFor(work().finally(() => {
-		running = false
-	}))
+	holdSavesFor(
+		work().finally(() => {
+			running = false
+		}),
+	)
 }
 
 async function work(): Promise<void> {

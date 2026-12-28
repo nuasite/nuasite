@@ -145,8 +145,7 @@ function checkedBody(operation: FieldWriteOperation, body: unknown): FieldWriteB
 /** Why a value may not be written as a section or as the whole list of them; `null` when it may, or when the field holds no sections. */
 function refusedSection(field: FieldDefinition, asItem: boolean, value: unknown, current: unknown): string | null {
 	if (!field.sections) return null
-	const named = (section: unknown): section is { type: string } =>
-		isContainer(section) && !Array.isArray(section) && typeof section.type === 'string'
+	const named = (section: unknown): section is { type: string } => isContainer(section) && !Array.isArray(section) && typeof section.type === 'string'
 	// The whole list is written to take an operation back, so it may bring back a section of a type since removed from the code.
 	if (!asItem) return Array.isArray(value) && value.every(named) ? null : `${field.name} is a list of sections, each with a type`
 	if (!named(value)) return 'A section needs a type'
