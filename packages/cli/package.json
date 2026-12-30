@@ -1,6 +1,6 @@
 {
 	"name": "@nuasite/cli",
-	"version": "0.73.0-beta.11",
+	"version": "0.73.0-beta.12",
 	"license": "Apache-2.0",
 	"type": "module",
 	"files": [
