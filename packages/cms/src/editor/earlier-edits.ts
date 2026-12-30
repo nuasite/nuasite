@@ -41,6 +41,18 @@ export interface EarlierEdits {
 type Kind = keyof StoredEdits
 type DamagedEdits = Partial<Record<Kind, Record<string, unknown>>>
 
+/** All of them were always stored, one the element does not have as an empty text. */
+const BACKGROUND_CLASSES: ReadonlyArray<keyof SavedBackgroundImageEdit> = [
+	'originalBgImageClass',
+	'newBgImageClass',
+	'originalBgSize',
+	'newBgSize',
+	'originalBgPosition',
+	'newBgPosition',
+	'originalBgRepeat',
+	'newBgRepeat',
+]
+
 function noEdits(): StoredEdits {
 	return { savedEdits: {}, savedImageEdits: {}, savedColorEdits: {}, savedAttributeEdits: {}, savedBgImageEdits: {} }
 }
@@ -48,10 +60,10 @@ function noEdits(): StoredEdits {
 /** Sort the edits an earlier editor left. `page` is the page as the server rendered it. Changes nothing in the storage. */
 export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | null {
 	const texts = readEarlierEdits<SavedEdits>(STORAGE_KEYS.PENDING_EDITS, ['originalText', 'newText', 'currentHTML'])
-	const images = readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS, ['originalSrc', 'newSrc'])
+	const images = readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS, ['originalSrc', 'newSrc', 'originalAlt', 'newAlt'])
 	const colors = readEarlierEdits<SavedColorEdits>(STORAGE_KEYS.PENDING_COLOR_EDITS, [], ['originalClasses', 'newClasses'])
 	const attributes = readEarlierEdits<SavedAttributeEdits>(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, [], ['originalAttributes', 'newAttributes'])
-	const backgrounds = readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, [])
+	const backgrounds = readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, BACKGROUND_CLASSES)
 	const all: StoredEdits = {
 		savedEdits: texts.whole,
 		savedImageEdits: images.whole,
@@ -160,10 +172,13 @@ export function keepEarlierEdits(edits: StoredEdits = noEdits(), damaged: Damage
 export function textsOfDamaged(damaged: DamagedEdits): string[] {
 	return Object.values(damaged).flatMap(ofKind => Object.values(ofKind)).map((edit) => {
 		if (typeof edit === 'string') return edit
-		const { currentHTML, newText } = Object(edit)
-		const typed = [currentHTML, newText].find(text => typeof text === 'string' && readableText(text))
-		return typed === undefined ? JSON.stringify(edit) : readableText(typed)
-	})
+		const { currentHTML, newText, hasStyledContent } = Object(edit)
+		const shown = typeof currentHTML === 'string' ? readableText(currentHTML) : ''
+		if (shown) return shown
+		if (typeof newText !== 'string' || !newText.trim()) return JSON.stringify(edit)
+		// HTML only where the element had formatting; else the text as it was typed, with its line breaks as tags.
+		return hasStyledContent === true ? readableText(newText) || newText : newText.replaceAll('<br>', '\n')
+	}).filter(text => text.trim())
 }
 
 /** What the edits put on the page or took from it, as a person can read and copy it. */

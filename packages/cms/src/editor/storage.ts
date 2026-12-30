@@ -246,7 +246,7 @@ export function readEarlierEdits<E extends object>(
 		isRecord(edit) && text.every(name => typeof edit[name] === 'string')
 		&& values.every(name => {
 			const set = edit[name]
-			return isRecord(set) && Object.values(set).every(isRecord)
+			return isRecord(set) && Object.values(set).every(value => isRecord(value) && typeof value.value === 'string')
 		})
 	const edits = Object.entries(readEarlierRecord(storageKey))
 	return {
