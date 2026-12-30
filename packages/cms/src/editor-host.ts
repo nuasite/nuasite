@@ -107,7 +107,8 @@ export interface EditorHost {
 	 * compiler's source annotations (`annotateSourceFile`). `revision` is what the reload client
 	 * compares the host's notifications with; the editor also sends it as `?revision=` with the
 	 * page's `.json` manifest request, so a host can refuse a manifest recorded for another render
-	 * of the same path (this host serves the latest one and does not compare it).
+	 * of the same path (this host serves the latest one and does not compare it). The latest is the one
+	 * of the last call, also when an earlier call for the same path ends after it.
 	 *
 	 * The page's source locations are resolved after the HTML is returned, over every collection
 	 * entry of a large project. A host passes `waitUntil` to keep that work alive past its response
@@ -341,10 +342,14 @@ export async function createEditorHost(options: EditorHostOptions): Promise<Edit
 
 	return {
 		processPage(pagePath, html, pageOptions) {
+			const render = service.startRender()
 			return runInRequestScope(async () => {
 				await currentDefinitions()
 				manifestWriter.setEditingMode((await currentSettings()).editing)
-				const marked = await service.processPage(pagePath, html, { waitUntil: pageOptions?.waitUntil, sourcesOnDemand: pageOptions?.sourcesOnDemand })
+				const marked = await service.processPage(pagePath, html, render, {
+					waitUntil: pageOptions?.waitUntil,
+					sourcesOnDemand: pageOptions?.sourcesOnDemand,
+				})
 				if (!injection) return marked
 				return injectIntoHead(marked, await injection(pageOptions?.revision))
 			})

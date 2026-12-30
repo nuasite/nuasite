@@ -243,6 +243,8 @@ export function createDevMiddleware(
 			return
 		}
 
+		// The site renders the page from here on.
+		const render = editor.startRender()
 		const originalWrite = res.write
 		const originalEnd = res.end
 		let chunks: Buffer[] | null = null
@@ -297,7 +299,7 @@ export function createDevMiddleware(
 			const pagePath = normalizePagePath(requestUrl)
 
 			// Mark the HTML and send it; source resolution continues after the response.
-			editor.processPage(pagePath, html)
+			editor.processPage(pagePath, html, render)
 				.then((transformed) => {
 					res.write = originalWrite
 					res.end = originalEnd

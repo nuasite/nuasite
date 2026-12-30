@@ -931,6 +931,64 @@ describe('createEditorHost after a request the runtime cut off', () => {
 	})
 })
 
+describe('createEditorHost with two renders of a page at once', () => {
+	/** Holds the next read of a path that includes `match`; `hit` resolves once that read has started. */
+	function holdNextRead(fs: MemoryFileSystem, match: string): { hit: Promise<void>; release: () => void } {
+		const readFile = fs.readFile
+		const started = Promise.withResolvers<void>()
+		const released = Promise.withResolvers<void>()
+		let armed = true
+		fs.readFile = path => {
+			if (!armed || !path.includes(match)) return readFile(path)
+			armed = false
+			const content = readFile(path)
+			started.resolve()
+			return released.promise.then(() => content)
+		}
+		return { hit: started.promise, release: released.resolve }
+	}
+
+	const textsOf = (manifest: PageManifest) => Object.values(manifest.entries).map(entry => entry.text)
+
+	for (const sourcesOnDemand of [false, true]) {
+		test(`one whose marking ends late leaves the manifest of the later one${sourcesOnDemand ? ', with sourcesOnDemand' : ''}`, async () => {
+			const fs = project()
+			const host = await hostOver(fs)
+			// Read while the page is marked, before its manifest is recorded.
+			const held = holdNextRead(fs, 'src/pages/index.astro')
+			const older = host.processPage('/', renderedPage('/project'), { sourcesOnDemand })
+			await held.hit
+			await fs.writeFile('src/pages/index.astro', PAGE.replace('Hello world', 'Hello again'))
+			host.invalidate(['src/pages/index.astro'])
+			await host.processPage('/', renderedPage('/project', 'Hello again'), { sourcesOnDemand })
+
+			held.release()
+			expect(await older).toContain('Hello world')
+			const { body } = await fetchJson<PageManifest>(host, '/index.json')
+			expect(textsOf(body)).toContain('Hello again')
+			expect(textsOf(body)).not.toContain('Hello world')
+			expect(entryWithText(body, 'Hello again').sourcePath).toBe('/project/src/pages/index.astro')
+		})
+	}
+
+	test('one held before its marking keeps the order of its call', async () => {
+		const fs = project()
+		const host = await hostOver(fs)
+		await fs.writeFile('src/components/Other.astro', CARD)
+		host.invalidate(['src/components/Other.astro'])
+		const held = holdNextRead(fs, 'src/components/Other.astro')
+		const older = host.processPage('/', renderedPage('/project'))
+		await held.hit
+		await host.processPage('/', renderedPage('/project', 'Hello again'))
+
+		held.release()
+		await older
+		const { body } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(textsOf(body)).toContain('Hello again')
+		expect(textsOf(body)).not.toContain('Hello world')
+	})
+})
+
 describe('createEditorHost editing mode', () => {
 	const configWith = (editing: string) =>
 		`import { defineConfig } from '@nuasite/nua/config'\nexport default defineConfig({ nua: { cms: { cmsConfig: { editing: '${editing}' } } } })\n`
