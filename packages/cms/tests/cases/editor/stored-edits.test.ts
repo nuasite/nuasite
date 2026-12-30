@@ -774,6 +774,49 @@ describe('an unsaved edit an editor before 0.73 left', () => {
 		await open(paragraphs('Welcome', 'More'))
 		expect(el('cms-1').textContent).toBe('Edited')
 	})
+
+	test('that is damaged is shown with what is left of it, and stays stored until the message is closed', async () => {
+		const damaged: Array<[string, string]> = [
+			['{"cms-0":{"originalText":"Welc', '{"cms-0":{"originalText":"Welc'],
+			['"Hello"', 'Hello'],
+			[JSON.stringify({ 'cms-0': { newText: 'Hello' }, 'cms-1': { currentHTML: '<b>Edited</b>' }, 'cms-2': null }), 'Hello\n\nEdited'],
+			[JSON.stringify({ 'cms-0': { other: 1 } }), '{"other":1}'],
+		]
+		for (const [stored, text] of damaged) {
+			let kept = stored
+			// The second time as after a reload that took the message away unread.
+			for (let i = 0; i < 2; i++) {
+				reload(paragraphs('Welcome', 'More'))
+				sessionStorage.setItem(KEY, kept)
+				await startEditMode(config)
+				expect(document.body.textContent).toBe('WelcomeMore')
+				expect(messages()).toEqual([earlierEditsLeft])
+				expect(copied()).toEqual([text])
+				kept = sessionStorage.getItem(KEY)!
+			}
+			close()
+			expect(isLeft()).toBe(false)
+		}
+	})
+
+	test('that is damaged is shown beside one that comes back', async () => {
+		leave({ 'cms-0': { newText: 'Hello' }, 'cms-1': edit('More', 'Edited') })
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-1').textContent).toBe('Edited')
+		expect(messages()).toEqual([earlierEditsBack, earlierEditsLeft])
+		expect(copied()).toEqual([undefined, 'Hello'])
+		expect(sessionStorage.getItem(KEY)).toBe(JSON.stringify({ 'cms-0': { newText: 'Hello' } }))
+	})
+
+	test('is not told of when there is none', async () => {
+		for (const stored of [null, '{}', 'null', '']) {
+			if (stored !== null) sessionStorage.setItem(KEY, stored)
+			await open(paragraphs('Welcome', 'More'))
+			expect(document.body.textContent).toBe('WelcomeMore')
+			expect(messages()).toEqual([])
+			expect(signals.totalDirtyCount.value).toBe(0)
+		}
+	})
 })
 
 describe('where a save writes', () => {

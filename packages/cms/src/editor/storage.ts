@@ -234,17 +234,37 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /**
  * The edits an editor before 0.73 stored: its keys do not say of which page (see `earlier-edits.ts`). One without
- * these texts and sets of values is damaged and left out: it would stop every start of the editor.
+ * these texts and sets of values is damaged and kept apart: it would stop every start of the editor. What cannot be
+ * read as edits at all is one damaged edit without an ID.
  */
-export function readEarlierEdits<E extends object>(storageKey: string, text: readonly string[], values: readonly string[] = []): E {
-	const edits = readJson<unknown>(sessionStorage, storageKey, null, 'Failed to load edits of an earlier editor')
+export function readEarlierEdits<E extends object>(
+	storageKey: string,
+	text: readonly string[],
+	values: readonly string[] = [],
+): { whole: E; damaged: Record<string, unknown> } {
 	const isWhole = (edit: unknown) =>
 		isRecord(edit) && text.every(name => typeof edit[name] === 'string')
 		&& values.every(name => {
 			const set = edit[name]
 			return isRecord(set) && Object.values(set).every(isRecord)
 		})
-	return Object.fromEntries(Object.entries(isRecord(edits) ? edits : {}).filter(([, edit]) => isWhole(edit))) as E
+	const edits = Object.entries(readEarlierRecord(storageKey))
+	return {
+		whole: Object.fromEntries(edits.filter(([, edit]) => isWhole(edit))) as E,
+		damaged: Object.fromEntries(edits.filter(([, edit]) => edit !== null && !isWhole(edit))),
+	}
+}
+
+function readEarlierRecord(storageKey: string): Record<string, unknown> {
+	let raw: string | null = null
+	try {
+		raw = sessionStorage.getItem(storageKey)
+		const edits: unknown = JSON.parse(raw ?? 'null')
+		return isRecord(edits) ? edits : edits === null ? {} : { '': edits }
+	} catch (e) {
+		console.warn('[CMS] Failed to load edits of an earlier editor:', e)
+		return raw ? { '': raw } : {}
+	}
 }
 
 /** Leave only these edits under the key of an earlier editor. Without any, the key is removed. */

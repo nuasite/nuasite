@@ -34,9 +34,12 @@ export interface EarlierEdits {
 	adopted: StoredEdits
 	/** The edits without a place here, by the ID they were stored under. `stored` are those the page took: one of `adopted` it did not take has none either. */
 	leftBeside: (stored: StoredEdits) => StoredEdits
+	/** What was stored and is not a whole edit. Nothing can be put back from it, only shown. */
+	damaged: DamagedEdits
 }
 
 type Kind = keyof StoredEdits
+type DamagedEdits = Partial<Record<Kind, Record<string, unknown>>>
 
 function noEdits(): StoredEdits {
 	return { savedEdits: {}, savedImageEdits: {}, savedColorEdits: {}, savedAttributeEdits: {}, savedBgImageEdits: {} }
@@ -44,14 +47,26 @@ function noEdits(): StoredEdits {
 
 /** Sort the edits an earlier editor left. `page` is the page as the server rendered it. Changes nothing in the storage. */
 export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | null {
+	const texts = readEarlierEdits<SavedEdits>(STORAGE_KEYS.PENDING_EDITS, ['originalText', 'newText', 'currentHTML'])
+	const images = readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS, ['originalSrc', 'newSrc'])
+	const colors = readEarlierEdits<SavedColorEdits>(STORAGE_KEYS.PENDING_COLOR_EDITS, [], ['originalClasses', 'newClasses'])
+	const attributes = readEarlierEdits<SavedAttributeEdits>(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, [], ['originalAttributes', 'newAttributes'])
+	const backgrounds = readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, [])
 	const all: StoredEdits = {
-		savedEdits: readEarlierEdits<SavedEdits>(STORAGE_KEYS.PENDING_EDITS, ['originalText', 'newText', 'currentHTML']),
-		savedImageEdits: readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS, ['originalSrc', 'newSrc']),
-		savedColorEdits: readEarlierEdits<SavedColorEdits>(STORAGE_KEYS.PENDING_COLOR_EDITS, [], ['originalClasses', 'newClasses']),
-		savedAttributeEdits: readEarlierEdits<SavedAttributeEdits>(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, [], ['originalAttributes', 'newAttributes']),
-		savedBgImageEdits: readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, []),
+		savedEdits: texts.whole,
+		savedImageEdits: images.whole,
+		savedColorEdits: colors.whole,
+		savedAttributeEdits: attributes.whole,
+		savedBgImageEdits: backgrounds.whole,
 	}
-	if (!hasEdits(all)) return null
+	const damaged: DamagedEdits = {
+		savedEdits: texts.damaged,
+		savedImageEdits: images.damaged,
+		savedColorEdits: colors.damaged,
+		savedAttributeEdits: attributes.damaged,
+		savedBgImageEdits: backgrounds.damaged,
+	}
+	if (!hasEdits(all) && !hasEdits(damaged)) return null
 
 	const adopted = noEdits()
 	// An element edited since then keeps that edit.
@@ -113,7 +128,7 @@ export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | n
 			// Whether the other kinds were saved along with the text of their element is not known, so those are told of.
 			return !(saved.has(id) && (kind === 'savedEdits' || kind === 'savedImageEdits'))
 		})
-	return { adopted, leftBeside }
+	return { adopted, leftBeside, damaged }
 }
 
 function pickEdits(edits: StoredEdits, has: (kind: Kind, id: string) => boolean): StoredEdits {
@@ -128,17 +143,27 @@ function pickEdits(edits: StoredEdits, has: (kind: Kind, id: string) => boolean)
 	}
 }
 
-export function hasEdits(edits: StoredEdits): boolean {
+export function hasEdits(edits: StoredEdits | DamagedEdits): boolean {
 	return Object.values(edits).some(ofKind => Object.keys(ofKind).length > 0)
 }
 
-/** Keep of the earlier editor's edits only these. Without any, its keys are removed. */
-export function keepEarlierEdits(edits: StoredEdits = noEdits()): void {
-	writeEarlierEdits(STORAGE_KEYS.PENDING_EDITS, edits.savedEdits)
-	writeEarlierEdits(STORAGE_KEYS.PENDING_IMAGE_EDITS, edits.savedImageEdits)
-	writeEarlierEdits(STORAGE_KEYS.PENDING_COLOR_EDITS, edits.savedColorEdits)
-	writeEarlierEdits(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, edits.savedAttributeEdits)
-	writeEarlierEdits(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, edits.savedBgImageEdits)
+/** Keep of what the earlier editor stored only this. Without any, its keys are removed. */
+export function keepEarlierEdits(edits: StoredEdits = noEdits(), damaged: DamagedEdits = {}): void {
+	writeEarlierEdits(STORAGE_KEYS.PENDING_EDITS, { ...edits.savedEdits, ...damaged.savedEdits })
+	writeEarlierEdits(STORAGE_KEYS.PENDING_IMAGE_EDITS, { ...edits.savedImageEdits, ...damaged.savedImageEdits })
+	writeEarlierEdits(STORAGE_KEYS.PENDING_COLOR_EDITS, { ...edits.savedColorEdits, ...damaged.savedColorEdits })
+	writeEarlierEdits(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, { ...edits.savedAttributeEdits, ...damaged.savedAttributeEdits })
+	writeEarlierEdits(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, { ...edits.savedBgImageEdits, ...damaged.savedBgImageEdits })
+}
+
+/** What damaged edits still hold: the text that was typed where that is left, else all there is. */
+export function textsOfDamaged(damaged: DamagedEdits): string[] {
+	return Object.values(damaged).flatMap(ofKind => Object.values(ofKind)).map((edit) => {
+		if (typeof edit === 'string') return edit
+		const { currentHTML, newText } = Object(edit)
+		const typed = [currentHTML, newText].find(text => typeof text === 'string' && readableText(text))
+		return typed === undefined ? JSON.stringify(edit) : readableText(typed)
+	})
 }
 
 /** What the edits put on the page or took from it, as a person can read and copy it. */
