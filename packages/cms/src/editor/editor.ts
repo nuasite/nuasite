@@ -21,7 +21,7 @@ import {
 	makeElementNonEditable,
 	stopEditorClick,
 } from './dom.ts'
-import { type EarlierEdits, hasEdits, keepEarlierEdits, sortEarlierEdits, textsOf } from './earlier-edits.ts'
+import { type EarlierEdits, keepEarlierEdits, sortEarlierEdits, textsOf, textsOfDamaged } from './earlier-edits.ts'
 import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
@@ -431,15 +431,17 @@ let withdrawEarlierEditsMessage: (() => void) | null = null
  * others stay under the earlier keys until the person closes the message with their texts: a reload may take the
  * message away unread, and the page they were made on may be opened next.
  */
-function settleEarlierEdits({ adopted, leftBeside }: EarlierEdits, stored: StoredEdits): void {
+function settleEarlierEdits({ adopted, leftBeside, damaged }: EarlierEdits, stored: StoredEdits): void {
 	withdrawEarlierEditsMessage?.()
 	const left = leftBeside(stored)
-	keepEarlierEdits(left)
+	keepEarlierEdits(left, damaged)
 	if ([...Object.keys(adopted.savedEdits), ...Object.keys(adopted.savedImageEdits)].some(id => stored.savedEdits[id] || stored.savedImageEdits[id])) {
 		signals.showToast(STRINGS.editor.earlierEditsBack, 'info')
 	}
-	if (!hasEdits(left)) return
-	const toast = signals.showToast(STRINGS.editor.earlierEditsLeft, 'info', textsOf(left).join('\n\n'))
+	const texts = [...textsOf(left), ...textsOfDamaged(damaged)]
+	// What says nothing changed nothing.
+	if (texts.length === 0) return keepEarlierEdits()
+	const toast = signals.showToast(STRINGS.editor.earlierEditsLeft, 'info', texts.join('\n\n'))
 	const stop = signals.toasts.subscribe((toasts) => {
 		if (toasts.some(({ id }) => id === toast)) return
 		withdrawEarlierEditsMessage = null

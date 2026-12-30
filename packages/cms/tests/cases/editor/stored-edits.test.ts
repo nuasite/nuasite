@@ -774,6 +774,111 @@ describe('an unsaved edit an editor before 0.73 left', () => {
 		await open(paragraphs('Welcome', 'More'))
 		expect(el('cms-1').textContent).toBe('Edited')
 	})
+
+	test('that is damaged is shown with what is left of it, and stays stored until the message is closed', async () => {
+		const damaged: Array<[string, string]> = [
+			['{"cms-0":{"originalText":"Welc', '{"cms-0":{"originalText":"Welc'],
+			['"Hello"', 'Hello'],
+			[JSON.stringify({ 'cms-0': { newText: 'Hello' }, 'cms-1': { currentHTML: '<b>Edited</b>' }, 'cms-2': null }), 'Hello\n\nEdited'],
+			[JSON.stringify({ 'cms-0': { other: 1 } }), '{"other":1}'],
+		]
+		for (const [stored, text] of damaged) {
+			let kept = stored
+			// The second time as after a reload that took the message away unread.
+			for (let i = 0; i < 2; i++) {
+				reload(paragraphs('Welcome', 'More'))
+				sessionStorage.setItem(KEY, kept)
+				await startEditMode(config)
+				expect(document.body.textContent).toBe('WelcomeMore')
+				expect(messages()).toEqual([earlierEditsLeft])
+				expect(copied()).toEqual([text])
+				kept = sessionStorage.getItem(KEY)!
+			}
+			close()
+			expect(isLeft()).toBe(false)
+		}
+	})
+
+	test('that is damaged is shown beside one that comes back', async () => {
+		leave({ 'cms-0': { newText: 'Hello' }, 'cms-1': edit('More', 'Edited') })
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-1').textContent).toBe('Edited')
+		expect(messages()).toEqual([earlierEditsBack, earlierEditsLeft])
+		expect(copied()).toEqual([undefined, 'Hello'])
+		expect(sessionStorage.getItem(KEY)).toBe(JSON.stringify({ 'cms-0': { newText: 'Hello' } }))
+	})
+
+	test('of any other kind that is damaged is shown as it is, and not put on the page beside a text of its element', async () => {
+		const background = {
+			originalBgImageClass: "bg-[url('/a.jpg')]",
+			newBgImageClass: "bg-[url('/b.jpg')]",
+			originalBgSize: '',
+			newBgSize: '',
+			originalBgPosition: '',
+			newBgPosition: '',
+			originalBgRepeat: '',
+			newBgRepeat: '',
+		}
+		const { originalBgImageClass, ...withoutOriginal } = background
+		const { newBgRepeat, ...withoutNew } = background
+		const damaged: Array<[string, object]> = [
+			['cms-pending-bg-image-edits', { other: 1 }],
+			['cms-pending-bg-image-edits', { newBgImageClass: background.newBgImageClass }],
+			['cms-pending-bg-image-edits', withoutOriginal],
+			['cms-pending-bg-image-edits', withoutNew],
+			['cms-pending-color-edits', { originalClasses: { text: {} }, newClasses: { text: {} } }],
+			['cms-pending-color-edits', { originalClasses: { text: { value: 'text-red-500' } }, newClasses: { text: {} } }],
+			['cms-pending-attribute-edits', { originalAttributes: { title: {} }, newAttributes: { title: {} } }],
+			['cms-pending-attribute-edits', { originalAttributes: { title: { value: 'Old' } }, newAttributes: { title: { value: 1 } } }],
+			['cms-pending-image-edits', { newSrc: '/new.jpg' }],
+			['cms-pending-image-edits', { originalSrc: '/a.jpg', newSrc: '/new.jpg' }],
+		]
+		for (const [key, change] of damaged) {
+			leave({ 'cms-0': edit('Welcome', 'Edited') })
+			leave({ 'cms-0': change }, key)
+			await open(paragraphs('Welcome', 'More'))
+			expect(el('cms-0').outerHTML).not.toMatch(/bg-|text-|title=|src=/)
+			expect(el('cms-0').textContent).toBe('Edited')
+			expect(copied()).toEqual([undefined, JSON.stringify(change)])
+			expect(sessionStorage.getItem(key)).toBe(JSON.stringify({ 'cms-0': change }))
+			close()
+			expect(isLeft()).toBe(false)
+			sessionStorage.clear()
+		}
+	})
+
+	test('of a background that is whole is told of with its classes', async () => {
+		const [garden, shed] = ["bg-[url('/garden.jpg')]", "bg-[url('/shed.jpg')]"]
+		const none = { originalBgSize: '', newBgSize: '', originalBgPosition: '', newBgPosition: '', originalBgRepeat: '', newBgRepeat: '' }
+		leave({ 'cms-0': { originalBgImageClass: garden, newBgImageClass: shed, ...none } }, 'cms-pending-bg-image-edits')
+		await open(paragraphs('Welcome', 'More'))
+		expect(copied()).toEqual([shed])
+	})
+
+	test('that is damaged keeps the text as it was typed', async () => {
+		const damaged: Array<[object, string]> = [
+			[{ newText: 'Write to <name>  today<br>or call' }, 'Write to <name>  today\nor call'],
+			[{ newText: 'Fish &amp; chips', hasStyledContent: false }, 'Fish &amp; chips'],
+			[{ newText: 'Fish &amp; <b>chips</b><br>daily', hasStyledContent: true }, 'Fish & chips\ndaily'],
+			[{ newText: 'Typed', currentHTML: 'Shown &lt;here&gt;' }, 'Shown <here>'],
+		]
+		for (const [change, text] of damaged) {
+			leave({ 'cms-0': change })
+			await open(paragraphs('Welcome', 'More'))
+			expect(copied()).toEqual([text])
+			close()
+		}
+	})
+
+	test('is not told of when there is none', async () => {
+		for (const stored of [null, '{}', 'null', '', '""', '{"cms-0":""}']) {
+			if (stored !== null) sessionStorage.setItem(KEY, stored)
+			await open(paragraphs('Welcome', 'More'))
+			expect(document.body.textContent).toBe('WelcomeMore')
+			expect(messages()).toEqual([])
+			expect(signals.totalDirtyCount.value).toBe(0)
+		}
+	})
 })
 
 describe('where a save writes', () => {
