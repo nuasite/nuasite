@@ -30,6 +30,9 @@ import { propLiteral, type TagAttribute } from './tag-attributes.ts'
 import { applyListChange } from './template-list.ts'
 import { escapeTemplateText } from './template-text.ts'
 
+const PAGE_OUTDATED = 'The page or its editor has changed since you opened it, so this edit was not saved. '
+	+ 'It is still in the page: copy it, reload the page and make it again'
+
 export interface SaveBatchResponse {
 	updated: number
 	errors?: Array<{ cmsId: string; error: string }>
@@ -1076,13 +1079,10 @@ function writeTextChange(
 		return applyListChange(content, change, { items, marks, originalItems, originalMarks }, isInlineFormatting)
 	}
 	// An editor older than the site does not know the list is one element: its plain text would merge the items.
-	if (manifest.entries[change.cmsId]?.isList) {
-		return { success: false, error: 'This editor cannot save a list as a whole. Reload the page to get the current one' }
-	}
-	// Nor which prop of the tag the text is.
-	if (manifest.entries[change.cmsId]?.propAddress) {
-		return { success: false, error: 'This editor cannot save a prop of a component. Reload the page to get the current one' }
-	}
+	// Nor does it know which prop of the tag the text is. Its ID can also be of another element by now, a heading
+	// say, so the message names no kind of element.
+	const current = manifest.entries[change.cmsId]
+	if (current?.isList || current?.propAddress) return { success: false, error: PAGE_OUTDATED }
 
 	if (!recordedSnippet || !originalValue) {
 		if (change.attributeChanges && change.attributeChanges.length > 0) {
