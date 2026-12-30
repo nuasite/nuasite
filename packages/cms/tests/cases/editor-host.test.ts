@@ -917,6 +917,34 @@ describe('createEditorHost after a request the runtime cut off', () => {
 		expect(Object.values(after.entries).map(entry => entry.text)).not.toContain('Hello world')
 	})
 
+	test('a resolution that ends late leaves the manifest of a render made after its source was changed', async () => {
+		const fs = project()
+		await fs.writeFile('src/i18n/en.json', '{ "cta": "Order a box" }\n')
+		const host = await hostOver(fs)
+		const readFile = fs.readFile
+		const { promise: released, resolve: release } = Promise.withResolvers<void>()
+		let held = false
+		fs.readFile = path => {
+			if (held || !path.includes('src/i18n/en.json')) return readFile(path)
+			held = true
+			const content = readFile(path)
+			return released.then(() => content)
+		}
+		const older: Promise<unknown>[] = []
+		await host.processPage('/', renderedPage('/project'), { waitUntil: work => older.push(work) })
+		await fs.writeFile('src/pages/index.astro', PAGE.replace('Hello world', 'Hello again'))
+		host.invalidate(['src/pages/index.astro'])
+		await host.processPage('/', renderedPage('/project', 'Hello again'))
+		await fetchJson<PageManifest>(host, '/index.json')
+		expect(held).toBe(true)
+
+		release()
+		await Promise.all(older)
+		const { body } = await fetchJson<PageManifest>(host, '/index.json')
+		expect(entryWithText(body, 'Hello again').sourceSnippet).toContain('Hello again')
+		expect(Object.values(body.entries).map(entry => entry.text)).not.toContain('Hello world')
+	})
+
 	test('a read of the editor locale the cut-off request started does not hold the next page', async () => {
 		const fs = project()
 		await fs.writeFile('astro.config.mjs', "export default { integrations: [nua({ cms: { locale: 'cs' } })] }\n")
