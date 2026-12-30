@@ -227,6 +227,18 @@ function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): v
 	writeJson(sessionStorage, pageKey(storageKey), kept, 'Failed to save edits to storage')
 }
 
+/** The edits an editor before 0.73 stored: its keys do not say of which page (see `earlier-edits.ts`). */
+export function readEarlierEdits<E extends object>(storageKey: string): E | Record<string, never> {
+	const edits = readJson<E | null>(sessionStorage, storageKey, null, 'Failed to load edits of an earlier editor')
+	return edits !== null && typeof edits === 'object' ? edits : {}
+}
+
+/** Leave only these edits under the key of an earlier editor. Without any, the key is removed. */
+export function writeEarlierEdits(storageKey: string, edits: object): void {
+	if (Object.keys(edits).length > 0) writeJson(sessionStorage, storageKey, edits, 'Failed to keep edits of an earlier editor')
+	else removeKey(sessionStorage, storageKey, 'Failed to clear edits of an earlier editor')
+}
+
 // ============================================================================
 // Settings
 // ============================================================================

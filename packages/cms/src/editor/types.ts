@@ -233,6 +233,15 @@ export interface SavedBackgroundImageEdits {
 	[cmsId: string]: SavedBackgroundImageEdit
 }
 
+/** The stored unsaved edits of a page, of every kind. */
+export interface StoredEdits {
+	savedEdits: SavedEdits
+	savedImageEdits: SavedImageEdits
+	savedColorEdits: SavedColorEdits
+	savedAttributeEdits: SavedAttributeEdits
+	savedBgImageEdits: SavedBackgroundImageEdits
+}
+
 /** Style change details for updating element classes (colors, text styles, bg images) */
 export interface StyleChangePayload {
 	/** The class to replace (e.g., 'bg-blue-500') */

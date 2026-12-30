@@ -20,21 +20,9 @@ import type {
 	Attribute,
 	CmsManifest,
 	EditPlace,
-	SavedAttributeEdits,
-	SavedBackgroundImageEdits,
-	SavedColorEdits,
-	SavedEdits,
-	SavedImageEdits,
+	StoredEdits,
 	StoredForSource,
 } from './types.ts'
-
-export interface StoredEdits {
-	savedEdits: SavedEdits
-	savedImageEdits: SavedImageEdits
-	savedColorEdits: SavedColorEdits
-	savedAttributeEdits: SavedAttributeEdits
-	savedBgImageEdits: SavedBackgroundImageEdits
-}
 
 type Kind = keyof StoredEdits
 
@@ -76,8 +64,12 @@ export interface TakenEdits {
 	lostTexts: string[]
 }
 
-/** Read the stored edits. `page` is the page as the server rendered it, so call this before any edit is painted. Nothing is removed from the storage yet. */
-export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
+/**
+ * Read the stored edits. `page` is the page as the server rendered it, so call this before any edit is painted.
+ * Nothing is removed from the storage yet. `adopted` are edits an earlier editor stored, already matched to this
+ * page (see `earlier-edits.ts`): they join the page's own, and are stored with them once the manifest is known.
+ */
+export function takeStoredEdits(page: readonly PageElement[], adopted?: StoredEdits): TakenEdits {
 	const stored: StoredEdits = {
 		savedEdits: loadEditsFromStorage(),
 		savedImageEdits: loadImageEditsFromStorage(),
@@ -87,6 +79,13 @@ export function takeStoredEdits(page: readonly PageElement[]): TakenEdits {
 	}
 	const taken: TakenEdits = { stored, changed: new Set(), isLost: false, lostTexts: [] }
 	const places = placesOf(page)
+	for (const kind of adopted ? KIND_NAMES : []) {
+		const edits: Record<string, StoredForSource> = stored[kind]
+		for (const [id, edit] of Object.entries<StoredForSource>(adopted![kind])) {
+			edits[id] = { ...edit, place: places.get(id) }
+			taken.changed.add(kind)
+		}
+	}
 	const elements = new Map(page.map(({ id, el }) => [id, el]))
 	// Every edit is judged by all that were stored, also by those taken out before it.
 	const all: StoredEdits = {
@@ -226,9 +225,11 @@ export function dropUntrackedEdits(taken: TakenEdits, handedOver: ReadonlySet<st
 	return textsBefore.filter(id => !stored.savedEdits[id])
 }
 
-/** The elements with a stored edit whose source was known when it was made, and is not in this manifest. */
-export function editsToLocate({ stored }: TakenEdits, manifest: CmsManifest): string[] {
-	const ids = KIND_NAMES.flatMap(kind => Object.entries<StoredForSource>(stored[kind]).filter(([, edit]) => edit.sourcePath).map(([id]) => id))
+/** The elements with a stored edit whose source was known when it was made, and is not in this manifest. An `adopted` edit was made on a known source too, though it does not say which. */
+export function editsToLocate({ stored }: TakenEdits, manifest: CmsManifest, adopted?: StoredEdits): string[] {
+	const ids = KIND_NAMES.flatMap(kind =>
+		Object.entries<StoredForSource>(stored[kind]).filter(([id, edit]) => edit.sourcePath || adopted?.[kind][id]).map(([id]) => id)
+	)
 	return [...new Set(ids)].filter(id => manifest.entries[id] && !manifest.entries[id].sourcePath)
 }
 
