@@ -21,6 +21,7 @@ import {
 	makeElementNonEditable,
 	stopEditorClick,
 } from './dom.ts'
+import { type EarlierEdits, hasEdits, keepEarlierEdits, sortEarlierEdits, textsOf } from './earlier-edits.ts'
 import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
@@ -90,6 +91,7 @@ import type {
 	SavedColorEdits,
 	SavedEdits,
 	SavedImageEdits,
+	StoredEdits,
 } from './types.ts'
 
 // CSS attribute for markdown content elements
@@ -323,7 +325,9 @@ export async function startEditMode(
 	undoEarlyPaint()
 	forgetReplacedChanges()
 	const rendered = listPageElements(renderedState)
-	const taken = takeStoredEdits(rendered)
+	// While edits are tracked the page may show them, and an earlier edit is recognized by what the server rendered.
+	const earlier = signals.totalDirtyCount.value === 0 ? sortEarlierEdits(rendered) : null
+	const taken = takeStoredEdits(rendered, earlier?.adopted)
 	const { stored } = taken
 
 	// Paint saved edits before awaiting the manifest so slow fetches don't show stale text.
@@ -399,6 +403,8 @@ export async function startEditMode(
 	})
 	if (isPageKnown) dropUntrackedEdits(taken, handedOver).forEach(showRendered)
 	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
+	// Where the page's own could not be stored, the earlier keys hold the only copy: the next load sorts them again.
+	if (earlier && isPageKnown && !taken.isUnwritten) settleEarlierEdits(earlier, stored)
 	stopWatchingPage = watchPageUpdates(() => editSession?.wired ?? new Map(), handlePageUpdate)
 	document.addEventListener('selectionchange', trackCaret)
 
@@ -414,6 +420,36 @@ export async function startEditMode(
 				collectionDef,
 			)
 		}
+	}
+}
+
+/** Stops waiting for the person to close the message about edits of an earlier editor, and takes the message away. */
+let withdrawEarlierEditsMessage: (() => void) | null = null
+
+/**
+ * Tell what became of the unsaved edits an earlier editor left. Those on the page are stored with it by now. The
+ * others stay under the earlier keys until the person closes the message with their texts: a reload may take the
+ * message away unread, and the page they were made on may be opened next.
+ */
+function settleEarlierEdits({ adopted, leftBeside }: EarlierEdits, stored: StoredEdits): void {
+	withdrawEarlierEditsMessage?.()
+	const left = leftBeside(stored)
+	keepEarlierEdits(left)
+	if ([...Object.keys(adopted.savedEdits), ...Object.keys(adopted.savedImageEdits)].some(id => stored.savedEdits[id] || stored.savedImageEdits[id])) {
+		signals.showToast(STRINGS.editor.earlierEditsBack, 'info')
+	}
+	if (!hasEdits(left)) return
+	const toast = signals.showToast(STRINGS.editor.earlierEditsLeft, 'info', textsOf(left).join('\n\n'))
+	const stop = signals.toasts.subscribe((toasts) => {
+		if (toasts.some(({ id }) => id === toast)) return
+		withdrawEarlierEditsMessage = null
+		stop()
+		keepEarlierEdits()
+	})
+	withdrawEarlierEditsMessage = () => {
+		withdrawEarlierEditsMessage = null
+		stop()
+		signals.removeToast(toast)
 	}
 }
 

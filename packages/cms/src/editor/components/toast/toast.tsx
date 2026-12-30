@@ -39,30 +39,24 @@ export const Toast = ({ id, message, type, copyText, onRemove }: ToastProps) => 
 		}
 	}, [id, onRemove, persistent])
 
-	const typeClasses = {
-		error: 'bg-cms-dark border-l-4 border-l-cms-error text-white',
-		success: 'bg-cms-dark border-l-4 border-l-cms-primary text-white',
-		info: 'bg-cms-dark border-l-4 border-l-white/50 text-white',
-	}
-
 	return (
 		<div
 			class={`
-        px-3.5 py-2.5 font-sans text-[13px] font-medium
-        shadow-[0_8px_32px_rgba(0,0,0,0.25)] border border-white/10 rounded-cms
-        transition-all duration-300 ease-out flex items-center gap-3
-        ${typeClasses[type]}
+        px-4 font-sans text-[13px] font-medium bg-cms-dark text-white
+        shadow-[0_8px_32px_rgba(0,0,0,0.3)] border border-white/10 rounded-cms-lg
+        transition-all duration-300 ease-out flex gap-3
+        ${copyText ? 'w-full max-w-md py-4 items-start' : 'py-3 items-center'}
         ${isVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-95'}
       `}
 		>
 			{type === 'success' && <span class="text-cms-primary text-lg">✓</span>}
 			{type === 'error' && <span class="text-cms-error text-lg">✕</span>}
-			{type === 'info' && <span class="w-2.5 h-2.5 rounded-full bg-white/50 shrink-0" />}
+			{type === 'info' && <span class={`w-2.5 h-2.5 rounded-full bg-white/50 shrink-0 ${copyText ? 'mt-1' : ''}`} />}
 			{copyText
 				? (
-					<div class="min-w-0 flex flex-col items-start gap-2">
+					<div class="min-w-0 flex-1 flex flex-col items-start gap-3">
 						{message}
-						<div class="self-stretch max-w-md max-h-32 overflow-y-auto px-2.5 py-2 bg-white/10 rounded-cms-sm font-normal whitespace-pre-wrap break-words select-text">
+						<div class="self-stretch max-h-32 overflow-y-auto px-2.5 py-2 bg-white/10 rounded-cms-sm font-normal whitespace-pre-wrap break-words select-text">
 							{copyText}
 						</div>
 						<button

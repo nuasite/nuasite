@@ -32,11 +32,14 @@ function readJson<T>(storage: Storage, key: string, fallback: T, label: string):
 	}
 }
 
-function writeJson(storage: Storage, key: string, value: unknown, label: string): void {
+/** Returns whether the value was written: the storage can be full. */
+function writeJson(storage: Storage, key: string, value: unknown, label: string): boolean {
 	try {
 		storage.setItem(key, JSON.stringify(value))
+		return true
 	} catch (e) {
 		console.warn(`[CMS] ${label}:`, e)
+		return false
 	}
 }
 
@@ -215,9 +218,9 @@ export function removeStoredEdits(cmsIds: ReadonlySet<string>): void {
 	removeStoredEditsOf(STORAGE_KEYS.PENDING_IMAGE_EDITS, cmsIds)
 }
 
-/** Store these edits as all the page has under one storage key. */
-export function writeStoredEdits(storageKey: string, edits: Record<string, StoredForSource>): void {
-	writeJson(sessionStorage, pageKey(storageKey), edits, 'Failed to save edits to storage')
+/** Store these edits as all the page has under one storage key. Returns whether they were written. */
+export function writeStoredEdits(storageKey: string, edits: Record<string, StoredForSource>): boolean {
+	return writeJson(sessionStorage, pageKey(storageKey), edits, 'Failed to save edits to storage')
 }
 
 /** Forget the edits one storage key of the page holds of these elements. */
@@ -225,6 +228,29 @@ function removeStoredEditsOf(storageKey: string, cmsIds: ReadonlySet<string>): v
 	const edits = readJson<Record<string, unknown>>(sessionStorage, pageKey(storageKey), {}, 'Failed to load edits from storage')
 	const kept = Object.fromEntries(Object.entries(edits).filter(([cmsId]) => !cmsIds.has(cmsId)))
 	writeJson(sessionStorage, pageKey(storageKey), kept, 'Failed to save edits to storage')
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/**
+ * The edits an editor before 0.73 stored: its keys do not say of which page (see `earlier-edits.ts`). One without
+ * these texts and sets of values is damaged and left out: it would stop every start of the editor.
+ */
+export function readEarlierEdits<E extends object>(storageKey: string, text: readonly string[], values: readonly string[] = []): E {
+	const edits = readJson<unknown>(sessionStorage, storageKey, null, 'Failed to load edits of an earlier editor')
+	const isWhole = (edit: unknown) =>
+		isRecord(edit) && text.every(name => typeof edit[name] === 'string')
+		&& values.every(name => {
+			const set = edit[name]
+			return isRecord(set) && Object.values(set).every(isRecord)
+		})
+	return Object.fromEntries(Object.entries(isRecord(edits) ? edits : {}).filter(([, edit]) => isWhole(edit))) as E
+}
+
+/** Leave only these edits under the key of an earlier editor. Without any, the key is removed. */
+export function writeEarlierEdits(storageKey: string, edits: object): void {
+	if (Object.keys(edits).length > 0) writeJson(sessionStorage, storageKey, edits, 'Failed to keep edits of an earlier editor')
+	else removeKey(sessionStorage, storageKey, 'Failed to clear edits of an earlier editor')
 }
 
 // ============================================================================
