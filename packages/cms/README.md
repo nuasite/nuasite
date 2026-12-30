@@ -63,7 +63,7 @@ nuaCms({
 
 ### Editor script
 
-The pages load the editor from the site's own dev server, at `/@nuasite/cms-editor.js` below the site's `base`. It is the editor built into the installed `@nuasite/cms`, so it always matches the server code that saves its edits, and it works without internet access, behind a proxy and on any host name the dev server accepts. After an upgrade, restart the dev server: the browser checks for a new script on every page load.
+The pages load the editor from the site's own dev server, at `/@nuasite/cms-editor.js` below the site's `base`. It is the editor built into the installed `@nuasite/cms`, so it always matches the local API that saves its edits (with the `proxy` option another server saves them, and its version can differ). It works without internet access, behind a proxy and on any host name the dev server accepts. After an upgrade, restart the dev server: the browser checks for a new script on every page load.
 
 To load another editor, set `src`, or the `NUA_CMS_EDITOR_SRC` environment variable of the process that runs the dev server. `src` wins over the variable. Whoever sets one is responsible for an editor that matches the site's version of `@nuasite/cms`.
 
