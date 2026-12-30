@@ -10,7 +10,7 @@
  * - **`hosted`** (inside the agent sandbox): the sidecar is a managed sandbox
  *   service (cms-headless F2) and the collections admin is the hosted platform's tab (F3),
  *   so the plugin must NOT spawn a sidecar and must NOT serve `/_nua/admin`. It
- *   stays a pure marker + CDN-inject plugin (F5).
+ *   only marks pages and injects the editor script (F5).
  *
  * Detection is automatic and zero-config for local dev: the agent runtime sets a
  * sandbox environment variable that the `pletivo dev` process inherits, which

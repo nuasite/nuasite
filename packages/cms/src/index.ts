@@ -10,6 +10,7 @@ import type { CollectionOverrides } from './collection-overrides.ts'
 import { ComponentRegistry } from './component-registry.ts'
 import { getProjectRoot, setProjectRoot } from './config.ts'
 import { createDevMiddleware } from './dev-middleware.ts'
+import { EDITOR_SCRIPT_PATH, editorBundleMiddleware, editorBundlePath, loadEditorBundle, resolveEditorScript } from './editor-script.ts'
 import { getErrorCollector, resetErrorCollector } from './error-collector.ts'
 import { parseHostOriginsEnv } from './host-origins.ts'
 import { ADMIN_ROUTE, createLocalAdminMiddleware } from './local-admin.ts'
@@ -38,12 +39,10 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 	 * 1. this `src`, if set;
 	 * 2. the `NUA_CMS_EDITOR_SRC` environment variable (lets the host runtime point
 	 *    dev-preview at a specific CDN/local editor without a config change);
-	 * 3. the public CDN editor (`DEFAULT_CDN_EDITOR_SRC`) when a pre-built editor
-	 *    bundle ships with the package (the npm-installed case — e.g. a generated
-	 *    site's dev-preview), so the inline editor updates via a CDN push,
-	 *    independent of the site's `@nuasite/cms` version (matching hosting);
-	 * 4. the bundled editor served from the dev server, used only in the monorepo
-	 *    (no pre-built bundle) so editor source changes hot-reload.
+	 * 3. the editor built into the installed package, served by the site's own dev
+	 *    server, so the editor and the server it saves through are the same version;
+	 * 4. the editor's source, used only in the monorepo while the editor is not built,
+	 *    so editor source changes hot-reload.
 	 */
 	src?: string
 	/**
@@ -109,7 +108,7 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 	 *   in-page as usual.
 	 * - `hosted` (inside the agent sandbox): a no-op for spawning/serving — the
 	 *   sidecar is a managed sandbox service and the admin is the hosted platform's tab.
-	 *   The plugin stays marker + CDN-inject only.
+	 *   The plugin only marks pages and injects the editor script.
 	 *
 	 * Auto-detected from the environment when omitted (a sandbox env signal ⇒
 	 * `hosted`; otherwise `local`). An explicit value always wins.
@@ -153,21 +152,12 @@ export interface NuaCmsOptions extends CmsMarkerOptions {
 
 const DEFAULT_MAX_UPLOAD_SIZE = 20 * 1024 * 1024
 
-const VIRTUAL_CMS_PATH = '/@nuasite/cms-editor.js'
-
 /**
  * Virtual module id of the local `/_nua/admin` SPA entry (cms-headless F7). The
  * HTML shell loads it as `<script type="module">`; the Vite plugin resolves it to
  * `src/admin/entry.tsx` so the dev server transforms it (TSX → JS, real React).
  */
 const VIRTUAL_ADMIN_ENTRY = '/@nuasite/cms-admin-entry.js'
-
-/**
- * Public CDN editor script. The hosting layer injects the same URL, so with the
- * prebuilt bundle dev-preview and hosted sites load the identical inline editor and
- * a CDN push updates both without touching the site.
- */
-const DEFAULT_CDN_EDITOR_SRC = 'https://cdn.nuasite.com/script/latest/cms-editor.js'
 
 /**
  * Tailwind's Vite plugin, for the editor styles when the editor is served from source (the monorepo, where
@@ -179,7 +169,7 @@ const DEFAULT_CDN_EDITOR_SRC = 'https://cdn.nuasite.com/script/latest/cms-editor
  * has been closed" (#116). A top-level await finishes while the config is still loading.
  */
 const cmsRoot = packageRoot(import.meta.url)
-const editorTailwind = existsSync(join(cmsRoot, 'dist/editor.js'))
+const editorTailwind = existsSync(editorBundlePath(cmsRoot))
 	? undefined
 	: (await import('@tailwindcss/vite').catch(() => undefined))?.default
 
@@ -220,6 +210,8 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 
 	let componentDefinitions: Record<string, ComponentDefinition> = {}
 	let isPublicStaticFile: ((urlPath: string) => boolean) | undefined
+	// Set when the pages load the editor built into this package.
+	let serveEditor: ReturnType<typeof editorBundleMiddleware> | undefined
 	// The dev server writes Astro's routes for the sidecar; `routeMapSite` is set once the config is known.
 	let writesRouteMap = false
 	let routeMapSite: RouteMapSite | undefined
@@ -309,26 +301,20 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 					})
 				}
 
-				// Detect pre-built editor bundle (present when installed from npm)
-				const editorBundlePath = join(cmsRoot, 'dist/editor.js')
-				const hasPrebuiltBundle = existsSync(editorBundlePath)
-
-				// Resolve which editor script dev-preview injects:
-				// 1. explicit `src`; 2. `NUA_CMS_EDITOR_SRC` env; 3. the public CDN editor
-				// when shipping a pre-built bundle (npm-installed site) — so dev-preview
-				// loads the same CDN editor as hosting and a CDN push updates it without a
-				// site rebuild; 4. the bundled source (monorepo only) for editor HMR.
-				const envSrc = process.env.NUA_CMS_EDITOR_SRC
-				const resolvedEditorSrc = src ?? envSrc ?? (hasPrebuiltBundle ? DEFAULT_CDN_EDITOR_SRC : VIRTUAL_CMS_PATH)
-
-				// Local virtual-module serving is only needed when injecting the bundled
-				// editor (the monorepo source path) — not for an external/CDN URL.
-				const servesBundledEditor = resolvedEditorSrc === VIRTUAL_CMS_PATH
+				// Which editor script the pages load; the order is described at the `src` option.
+				const editorBundle = loadEditorBundle(cmsRoot)
+				const editorScript = resolveEditorScript({
+					src,
+					envSrc: process.env.NUA_CMS_EDITOR_SRC,
+					base: config.base,
+					hasBundle: editorBundle !== undefined,
+				})
+				serveEditor = editorBundle && editorScript.from === 'bundle' ? editorBundleMiddleware(editorScript.url, editorBundle) : undefined
+				// Only the source goes through Vite's transforms; the built editor is sent as it is.
+				const servesEditorSource = editorScript.from === 'source'
 
 				// --- CMS Editor setup (dev only) ---
 				if (command === 'dev') {
-					const editorSrc = resolvedEditorSrc
-
 					// The project's language, for ordering collection labels. Read from the config
 					// source by the same function the sidecar's `/config` uses — rather than from the
 					// resolved config at hand — so the in-page editor and every sidecar client are
@@ -372,7 +358,7 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 							if (!document.querySelector('script[data-nuasite-cms]')) {
 								const s = document.createElement('script');
 								s.type = 'module';
-								s.src = ${JSON.stringify(editorSrc)};
+								s.src = ${JSON.stringify(editorScript.url)};
 								s.dataset.nuasiteCms = '';
 								document.head.appendChild(s);
 							}
@@ -387,13 +373,13 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 					`,
 					)
 
-					if (servesBundledEditor) {
+					if (servesEditorSource) {
 						// Monorepo dev (no pre-built bundle): serve the editor source files
 						// directly so Vite transforms TSX, resolves imports, and HMR works.
 						vitePlugins.push({
 							name: 'nuasite-cms-editor',
 							resolveId(id: string) {
-								if (id === VIRTUAL_CMS_PATH) {
+								if (id === EDITOR_SCRIPT_PATH) {
 									return join(cmsRoot, 'src/editor/index.tsx')
 								}
 							},
@@ -425,8 +411,8 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 				}
 
 				// Only add react->preact aliases when serving the editor source files
-				// (monorepo dev) — an external/CDN editor URL needs no module rewriting.
-				const needsAliases = servesBundledEditor
+				// (monorepo dev): a built editor needs no module rewriting.
+				const needsAliases = servesEditorSource
 
 				// Marks where rendered markdown starts, so the HTML processor can find the entry's wrapper.
 				if (!addMarkdownPlugins(config, { rehypePlugins: [rehypeCmsMarker] })) {
@@ -474,6 +460,8 @@ export default function nuaCms(options: NuaCmsOptions = {}): AstroIntegration {
 			},
 
 			'astro:server:setup': ({ server, logger }) => {
+				// First, so the script does not count as a page being rendered.
+				if (serveEditor) server.middlewares.use(serveEditor)
 				const mediaAdapter = media ?? (enableCmsApi ? defaultMedia() : undefined)
 				createDevMiddleware(
 					server,

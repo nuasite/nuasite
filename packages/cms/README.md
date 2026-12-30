@@ -32,7 +32,7 @@ The integration operates in two phases:
 ```typescript
 nuaCms({
 	// --- Editor ---
-	src: undefined, // Custom editor script URL (default: built-in @app/cms bundle)
+	src: undefined, // Custom editor script URL (default: NUA_CMS_EDITOR_SRC, then the editor built into the package)
 	cmsConfig: { // Passed to window.NuaCmsConfig
 		apiBase: '/_nua/cms', // API endpoint base (auto-set when using local dev server)
 		highlightColor: undefined,
@@ -60,6 +60,12 @@ nuaCms({
 	seo: { trackSeo: true, markTitle: true, parseJsonLd: true },
 })
 ```
+
+### Editor script
+
+The pages load the editor from the site's own dev server, at `/@nuasite/cms-editor.js` below the site's `base`. It is the editor built into the installed `@nuasite/cms`, so it always matches the local API that saves its edits (with the `proxy` option another server saves them, and its version can differ). It works without internet access, behind a proxy and on any host name the dev server accepts. After an upgrade, restart the dev server: the browser checks for a new script on every page load.
+
+To load another editor, set `src`, or the `NUA_CMS_EDITOR_SRC` environment variable of the process that runs the dev server. `src` wins over the variable. Whoever sets one is responsible for an editor that matches the site's version of `@nuasite/cms`.
 
 ## Dev Server API
 
