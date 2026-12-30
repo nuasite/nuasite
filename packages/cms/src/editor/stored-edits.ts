@@ -16,13 +16,7 @@ import {
 	loadImageEditsFromStorage,
 	writeStoredEdits,
 } from './storage.ts'
-import type {
-	Attribute,
-	CmsManifest,
-	EditPlace,
-	StoredEdits,
-	StoredForSource,
-} from './types.ts'
+import type { Attribute, CmsManifest, EditPlace, StoredEdits, StoredForSource } from './types.ts'
 
 type Kind = keyof StoredEdits
 

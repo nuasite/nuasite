@@ -207,8 +207,7 @@ function showsImage(el: HTMLElement, src: string, alt: string): boolean {
 function isAllFromPage({ savedEdits, savedImageEdits }: StoredEdits, page: readonly PageElement[], saved: ReadonlySet<string>): boolean {
 	const squeeze = (text: string | null) => (text ?? '').replace(/\s+/g, '')
 	const texts = page.map(({ el }) => squeeze(el.textContent)).join('\n')
-	const hasText = (text: string) =>
-		text.split(/\{\{cms:[^}]*\}\}|<w?br\s*\/?>/).every(part => texts.includes(squeeze(part)))
+	const hasText = (text: string) => text.split(/\{\{cms:[^}]*\}\}|<w?br\s*\/?>/).every(part => texts.includes(squeeze(part)))
 	const sources = new Set(page.map(({ el }) => el.getAttribute('src')))
 	return Object.entries(savedEdits).every(([id, edit]) => saved.has(id) || hasText(edit.originalText))
 		&& Object.entries(savedImageEdits).every(([id, edit]) => saved.has(id) || sources.has(edit.originalSrc))
