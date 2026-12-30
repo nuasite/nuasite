@@ -684,7 +684,7 @@ describe('an unsaved edit an editor before 0.73 left', () => {
 	test('that removes something is told of as well, and not forgotten on another page', async () => {
 		const removals: Array<[string, object, string]> = [
 			[KEY, edit('More', ''), 'Removed: More'],
-			['cms-pending-attribute-edits', { originalAttributes: { title: { value: 'Tip' } }, newAttributes: { title: { value: '' } } }, 'Removed: title: Tip'],
+			['cms-pending-attribute-edits', { originalAttributes: { rel: { value: 'me' } }, newAttributes: { rel: { value: '' } } }, 'Removed: rel: me'],
 			['cms-pending-color-edits', { originalClasses: { bg: { value: 'bg-red-500' } }, newClasses: { bg: { value: '' } } }, 'Removed: bg: bg-red-500'],
 		]
 		for (const [key, change, text] of removals) {
@@ -736,7 +736,8 @@ describe('an unsaved edit an editor before 0.73 left', () => {
 		close()
 
 		leave({ 'cms-0': edit('Read more', 'Details') })
-		leave({ 'cms-0': { originalClasses: { text: { value: 'text-green-500' } }, newClasses: { text: { value: 'text-blue-500' } } } }, 'cms-pending-color-edits')
+		const recolored = { originalClasses: { text: { value: 'text-green-500' } }, newClasses: { text: { value: 'text-blue-500' } } }
+		leave({ 'cms-0': recolored }, 'cms-pending-color-edits')
 		await open(link)
 		expect(el('cms-0').textContent).toBe('Read more')
 		expect(copied()).toEqual(['Details\n\ntext: text-blue-500'])
