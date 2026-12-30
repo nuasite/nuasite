@@ -17,16 +17,26 @@ import {
 	readEarlierEdits,
 	writeEarlierEdits,
 } from './storage.ts'
-import type { Attribute, SavedAttributeEdits, SavedBackgroundImageEdits, SavedColorEdits, SavedEdits, SavedImageEdits, StoredEdits } from './types.ts'
+import { STRINGS } from './strings.ts'
+import type {
+	Attribute,
+	SavedAttributeEdits,
+	SavedBackgroundImageEdit,
+	SavedBackgroundImageEdits,
+	SavedColorEdits,
+	SavedEdits,
+	SavedImageEdits,
+	StoredEdits,
+} from './types.ts'
 
 export interface EarlierEdits {
 	/** The edits that belong to this page, by the ID their element has now. */
 	adopted: StoredEdits
-	/** Those that found no place here, by the ID they were stored under. */
-	left: StoredEdits
-	/** What `left` holds, for the person to copy. */
-	leftTexts: string[]
+	/** The edits without a place here, by the ID they were stored under. `stored` are those the page took: one of `adopted` it did not take has none either. */
+	leftBeside: (stored: StoredEdits) => StoredEdits
 }
+
+type Kind = keyof StoredEdits
 
 function noEdits(): StoredEdits {
 	return { savedEdits: {}, savedImageEdits: {}, savedColorEdits: {}, savedAttributeEdits: {}, savedBgImageEdits: {} }
@@ -35,13 +45,13 @@ function noEdits(): StoredEdits {
 /** Sort the edits an earlier editor left. `page` is the page as the server rendered it. Changes nothing in the storage. */
 export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | null {
 	const all: StoredEdits = {
-		savedEdits: readEarlierEdits<SavedEdits>(STORAGE_KEYS.PENDING_EDITS),
-		savedImageEdits: readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS),
-		savedColorEdits: readEarlierEdits<SavedColorEdits>(STORAGE_KEYS.PENDING_COLOR_EDITS),
-		savedAttributeEdits: readEarlierEdits<SavedAttributeEdits>(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS),
-		savedBgImageEdits: readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS),
+		savedEdits: readEarlierEdits<SavedEdits>(STORAGE_KEYS.PENDING_EDITS, ['originalText', 'newText', 'currentHTML']),
+		savedImageEdits: readEarlierEdits<SavedImageEdits>(STORAGE_KEYS.PENDING_IMAGE_EDITS, ['originalSrc', 'newSrc']),
+		savedColorEdits: readEarlierEdits<SavedColorEdits>(STORAGE_KEYS.PENDING_COLOR_EDITS, [], ['originalClasses', 'newClasses']),
+		savedAttributeEdits: readEarlierEdits<SavedAttributeEdits>(STORAGE_KEYS.PENDING_ATTRIBUTE_EDITS, [], ['originalAttributes', 'newAttributes']),
+		savedBgImageEdits: readEarlierEdits<SavedBackgroundImageEdits>(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, []),
 	}
-	if (Object.values(all).every(edits => Object.keys(edits).length === 0)) return null
+	if (!hasEdits(all)) return null
 
 	const adopted = noEdits()
 	// An element edited since then keeps that edit.
@@ -57,7 +67,8 @@ export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | n
 	for (const [id, edit] of Object.entries(all.savedEdits)) {
 		const element = byEarlierId.get(id)
 		if (!element) continue
-		if (showsTheSame(element.el.innerHTML, edit.currentHTML, element.el)) saved.add(id)
+		// An emptied text is no sign: an image, or anything without a text, shows the same.
+		if (readableText(edit.currentHTML) && showsTheSame(element.el.innerHTML, edit.currentHTML, element.el)) saved.add(id)
 		else if (isOnlyWithText(page, element, edit.originalText, byEarlierId)) found.set(id, element)
 	}
 	for (const [id, edit] of Object.entries(all.savedImageEdits)) {
@@ -68,7 +79,10 @@ export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | n
 		else if (alike.length === 1 && showsImage(element.el, edit.originalSrc, edit.originalAlt)) found.set(id, element)
 	}
 
-	if (!isAllFromPage(all, page, saved)) found.clear()
+	if (!isAllFromPage(all, page, saved, byEarlierId)) {
+		found.clear()
+		saved.clear()
+	}
 	const renamed = new Map([...byEarlierId].map(([id, element]) => [id, { id: element.id }]))
 	for (const [id, edit] of Object.entries(all.savedEdits)) {
 		const element = found.get(id)
@@ -92,25 +106,30 @@ export function sortEarlierEdits(page: readonly PageElement[]): EarlierEdits | n
 	move(all.savedAttributeEdits, adopted.savedAttributeEdits)
 	move(all.savedBgImageEdits, adopted.savedBgImageEdits)
 
-	const left = pickEdits(all, id => !found.has(id))
-	// Whether the other kinds were saved along with the text of their element is not known, so those are told of.
-	for (const id of saved) {
-		delete left.savedEdits[id]
-		delete left.savedImageEdits[id]
-	}
-	return { adopted, left, leftTexts: textsOf(left) }
+	const leftBeside = (stored: StoredEdits) =>
+		pickEdits(all, (kind, id) => {
+			const element = found.get(id)
+			if (element) return !stored[kind][element.id]
+			// Whether the other kinds were saved along with the text of their element is not known, so those are told of.
+			return !(saved.has(id) && (kind === 'savedEdits' || kind === 'savedImageEdits'))
+		})
+	return { adopted, leftBeside }
 }
 
-/** The edits of the elements with these IDs. */
-export function pickEdits(edits: StoredEdits, has: (id: string) => boolean): StoredEdits {
-	const pick = <E>(ofKind: Record<string, E>): Record<string, E> => Object.fromEntries(Object.entries(ofKind).filter(([id]) => has(id)))
+function pickEdits(edits: StoredEdits, has: (kind: Kind, id: string) => boolean): StoredEdits {
+	const pick = <E>(kind: Kind, ofKind: Record<string, E>): Record<string, E> =>
+		Object.fromEntries(Object.entries(ofKind).filter(([id]) => has(kind, id)))
 	return {
-		savedEdits: pick(edits.savedEdits),
-		savedImageEdits: pick(edits.savedImageEdits),
-		savedColorEdits: pick(edits.savedColorEdits),
-		savedAttributeEdits: pick(edits.savedAttributeEdits),
-		savedBgImageEdits: pick(edits.savedBgImageEdits),
+		savedEdits: pick('savedEdits', edits.savedEdits),
+		savedImageEdits: pick('savedImageEdits', edits.savedImageEdits),
+		savedColorEdits: pick('savedColorEdits', edits.savedColorEdits),
+		savedAttributeEdits: pick('savedAttributeEdits', edits.savedAttributeEdits),
+		savedBgImageEdits: pick('savedBgImageEdits', edits.savedBgImageEdits),
 	}
+}
+
+export function hasEdits(edits: StoredEdits): boolean {
+	return Object.values(edits).some(ofKind => Object.keys(ofKind).length > 0)
 }
 
 /** Keep of the earlier editor's edits only these. Without any, its keys are removed. */
@@ -122,19 +141,35 @@ export function keepEarlierEdits(edits: StoredEdits = noEdits()): void {
 	writeEarlierEdits(STORAGE_KEYS.PENDING_BG_IMAGE_EDITS, edits.savedBgImageEdits)
 }
 
-/** What the edits put on the page, as a person can read and copy it. */
+/** What the edits put on the page or took from it, as a person can read and copy it. */
 export function textsOf(edits: StoredEdits): string[] {
+	const { earlierEditRemoved } = STRINGS.editor
 	const changed = (original: Record<string, Attribute>, edited: Record<string, Attribute>) =>
-		Object.entries(edited).filter(([name, { value }]) => value && value !== original[name]?.value).map(([name, { value }]) => `${name}: ${value}`)
+		Object.entries(edited)
+			.filter(([name, { value }]) => (value ?? '') !== (original[name]?.value ?? ''))
+			.map(([name, { value }]) => value ? `${name}: ${value}` : earlierEditRemoved(`${name}: ${original[name]?.value}`))
+			.join('\n')
 	return [
-		...Object.values(edits.savedEdits).map(edit => readableText(edit.currentHTML)),
-		...Object.values(edits.savedImageEdits).map(edit => [edit.newSrc, edit.newAlt].filter(Boolean).join('\n')),
-		...Object.values(edits.savedColorEdits).map(edit => changed(edit.originalClasses, edit.newClasses).join('\n')),
-		...Object.values(edits.savedAttributeEdits).map(edit => changed(edit.originalAttributes, edit.newAttributes).join('\n')),
-		...Object.values(edits.savedBgImageEdits).map(edit =>
-			[edit.newBgImageClass, edit.newBgSize, edit.newBgPosition, edit.newBgRepeat].filter(Boolean).join(' ')
+		...Object.values(edits.savedEdits).map(({ currentHTML, originalText }) =>
+			readableText(currentHTML) || earlierEditRemoved(readableText(originalText.replace(NESTED, ' ')))
 		),
+		...Object.values(edits.savedImageEdits).map(({ newSrc, newAlt, originalSrc }) =>
+			[newSrc, newAlt].filter(Boolean).join('\n') || earlierEditRemoved(originalSrc)
+		),
+		...Object.values(edits.savedColorEdits).map(edit => changed(edit.originalClasses, edit.newClasses)),
+		...Object.values(edits.savedAttributeEdits).map(edit => changed(edit.originalAttributes, edit.newAttributes)),
+		...Object.values(edits.savedBgImageEdits).map(backgroundsOf).map(({ before, after }) => after || earlierEditRemoved(before)),
 	].filter(Boolean)
+}
+
+/** An element with an edit of its own, as the text around it names it. */
+const NESTED = /\{\{cms:[^}]*\}\}/g
+
+/** The classes of a background before the edit and after it. */
+function backgroundsOf(edit: SavedBackgroundImageEdit): { before: string; after: string } {
+	const before = [edit.originalBgImageClass, edit.originalBgSize, edit.originalBgPosition, edit.originalBgRepeat]
+	const after = [edit.newBgImageClass, edit.newBgSize, edit.newBgPosition, edit.newBgRepeat]
+	return { before: before.filter(Boolean).join(' '), after: after.filter(Boolean).join(' ') }
 }
 
 /**
@@ -201,14 +236,59 @@ function showsImage(el: HTMLElement, src: string, alt: string): boolean {
 }
 
 /**
- * Whether what every edit was made on is somewhere on this page. The edits are of one page, so one made on
- * something this page does not have says it is another page, or a changed one, and equal texts prove nothing.
+ * Whether what every edit was made on is on this page. The edits are of one page, so one made on something this
+ * page does not have says it is another page, or a changed one, and equal texts prove nothing. A text has to be
+ * the whole text of an element. An address or a class has to be on the element of the edit where that is known.
  */
-function isAllFromPage({ savedEdits, savedImageEdits }: StoredEdits, page: readonly PageElement[], saved: ReadonlySet<string>): boolean {
-	const squeeze = (text: string | null) => (text ?? '').replace(/\s+/g, '')
-	const texts = page.map(({ el }) => squeeze(el.textContent)).join('\n')
-	const hasText = (text: string) => text.split(/\{\{cms:[^}]*\}\}|<w?br\s*\/?>/).every(part => texts.includes(squeeze(part)))
+function isAllFromPage(
+	all: StoredEdits,
+	page: readonly PageElement[],
+	saved: ReadonlySet<string>,
+	byEarlierId: ReadonlyMap<string, PageElement>,
+): boolean {
+	const texts = new Set(page.flatMap(({ el }) => wholeTexts(el)))
+	const hasText = (text: string) => {
+		const own = squeeze(text.replace(NESTED, '').replace(/<w?br\s*\/?>/g, ''))
+		return !own || texts.has(own)
+	}
 	const sources = new Set(page.map(({ el }) => el.getAttribute('src')))
-	return Object.entries(savedEdits).every(([id, edit]) => saved.has(id) || hasText(edit.originalText))
-		&& Object.entries(savedImageEdits).every(([id, edit]) => saved.has(id) || sources.has(edit.originalSrc))
+	/** Whether the element shows what the edit was made on, or what it made when it is saved already. */
+	const isOnElement = (id: string, before: (el: Element) => boolean, after: (el: Element) => boolean) => {
+		const element = byEarlierId.get(id)
+		const elements = element ? [element.el] : page.flatMap(({ el }) => [el, ...el.querySelectorAll('*')])
+		return elements.some(el => before(el) || after(el))
+	}
+	const has = (classes: string) => (el: Element) => classes.split(/\s+/).every(name => !name || el.classList.contains(name))
+	const classesOf = (values: Record<string, Attribute>) => Object.values(values).map(({ value }) => value).join(' ')
+	const leadsTo = (attributes: Record<string, Attribute>) => (el: Element) =>
+		['href', 'src'].every(name => !attributes[name]?.value || el.getAttribute(name) === attributes[name].value)
+
+	const areTexts = Object.entries(all.savedEdits).every(([id, edit]) => saved.has(id) || hasText(edit.originalText))
+	const areImages = Object.entries(all.savedImageEdits).every(([id, edit]) => saved.has(id) || sources.has(edit.originalSrc))
+	const areAddresses = Object.entries(all.savedAttributeEdits)
+		.every(([id, edit]) => isOnElement(id, leadsTo(edit.originalAttributes), leadsTo(edit.newAttributes)))
+	const areColors = Object.entries(all.savedColorEdits)
+		.every(([id, edit]) => isOnElement(id, has(classesOf(edit.originalClasses)), has(classesOf(edit.newClasses))))
+	const areBackgrounds = Object.entries(all.savedBgImageEdits).every(([id, edit]) => {
+		const { before, after } = backgroundsOf(edit)
+		return isOnElement(id, has(before), has(after))
+	})
+	return areTexts && areImages && areAddresses && areColors && areBackgrounds
+}
+
+function squeeze(text: string | null): string {
+	return (text ?? '').replace(/\s+/g, '')
+}
+
+/** The texts an earlier edit of this element can have been made on: with the elements inside it or without. In a list, those of its items and links. */
+function wholeTexts(el: HTMLElement): string[] {
+	if (!isWholeList(el)) return textsAround(el, `[${CSS.ID_ATTRIBUTE}]`)
+	const links = [...el.querySelectorAll('a')].map(link => squeeze(link.textContent))
+	return [...links, ...Array.from(el.children).flatMap(item => textsAround(item, 'a'))]
+}
+
+function textsAround(el: Element, nested: string): string[] {
+	const rest = el.cloneNode(true) as Element
+	for (const inside of rest.querySelectorAll(nested)) inside.remove()
+	return [squeeze(el.textContent), squeeze(rest.textContent)]
 }

@@ -21,7 +21,7 @@ import {
 	makeElementNonEditable,
 	stopEditorClick,
 } from './dom.ts'
-import { type EarlierEdits, keepEarlierEdits, pickEdits, sortEarlierEdits, textsOf } from './earlier-edits.ts'
+import { type EarlierEdits, hasEdits, keepEarlierEdits, sortEarlierEdits, textsOf } from './earlier-edits.ts'
 import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, takeOrigins } from './edit-origins.ts'
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
@@ -359,7 +359,7 @@ export async function startEditMode(
 	try {
 		let manifest = await fetchManifest()
 		// An element located on demand (see `handleLockedClick`) has to be located again, or its stored edit has nowhere to go.
-		for (const id of editsToLocate(taken, manifest, earlier?.adopted)) {
+		for (const id of editsToLocate(taken, manifest)) {
 			if (editModeSignal.aborted) return
 			manifest = await fetchPageManifest(id).catch(() => manifest)
 		}
@@ -403,7 +403,8 @@ export async function startEditMode(
 	})
 	if (isPageKnown) dropUntrackedEdits(taken, handedOver).forEach(showRendered)
 	if (taken.isLost) signals.showToast(STRINGS.editor.unsavedEditDropped, 'info', taken.lostTexts.join('\n\n'))
-	if (earlier && isPageKnown) settleEarlierEdits(earlier, stored, handedOver)
+	// Where the page's own could not be stored, the earlier keys hold the only copy: the next load sorts them again.
+	if (earlier && isPageKnown && !taken.isUnwritten) settleEarlierEdits(earlier, stored)
 	stopWatchingPage = watchPageUpdates(() => editSession?.wired ?? new Map(), handlePageUpdate)
 	document.addEventListener('selectionchange', trackCaret)
 
@@ -430,19 +431,15 @@ let withdrawEarlierEditsMessage: (() => void) | null = null
  * others stay under the earlier keys until the person closes the message with their texts: a reload may take the
  * message away unread, and the page they were made on may be opened next.
  */
-function settleEarlierEdits({ adopted, left, leftTexts }: EarlierEdits, stored: StoredEdits, handedOver: ReadonlySet<string>): void {
+function settleEarlierEdits({ adopted, leftBeside }: EarlierEdits, stored: StoredEdits): void {
 	withdrawEarlierEditsMessage?.()
-	// An element the host edits takes no edit in the page.
-	const texts = [...leftTexts, ...textsOf(pickEdits(adopted, id => handedOver.has(id)))]
+	const left = leftBeside(stored)
 	keepEarlierEdits(left)
 	if ([...Object.keys(adopted.savedEdits), ...Object.keys(adopted.savedImageEdits)].some(id => stored.savedEdits[id] || stored.savedImageEdits[id])) {
 		signals.showToast(STRINGS.editor.earlierEditsBack, 'info')
 	}
-	if (texts.length === 0) {
-		keepEarlierEdits()
-		return
-	}
-	const toast = signals.showToast(STRINGS.editor.earlierEditsLeft, 'info', texts.join('\n\n'))
+	if (!hasEdits(left)) return
+	const toast = signals.showToast(STRINGS.editor.earlierEditsLeft, 'info', textsOf(left).join('\n\n'))
 	const stop = signals.toasts.subscribe((toasts) => {
 		if (toasts.some(({ id }) => id === toast)) return
 		withdrawEarlierEditsMessage = null

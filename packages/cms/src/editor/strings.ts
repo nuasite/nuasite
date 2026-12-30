@@ -64,6 +64,7 @@ export const STRINGS = {
 		unsavedEditDropped: 'An unsaved change was dropped: this page has changed since you made it',
 		earlierEditsBack: 'The editor was updated. The changes you had not saved are back on the page: check them, then save',
 		earlierEditsLeft: 'The editor was updated and could not put these unsaved changes back on this page. Copy what you need before you close this',
+		earlierEditRemoved: (what: string) => `Removed: ${what}`,
 		linkReplaced: 'The page changed and this link was replaced. Copy the address, close this and open the link again',
 		copyText: 'Copy your text',
 		textCopied: 'Copied',

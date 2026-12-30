@@ -654,7 +654,124 @@ describe('an unsaved edit an editor before 0.73 left', () => {
 		leave({ 'cms-0': edit('Welcome', 'Edited') })
 		await open({ ...paragraphs('Welcome'), entries: { 'cms-0': { text: 'Welcome', textResolved: false } } })
 		expect(el('cms-0').textContent).toBe('Welcome')
+		expect(messages()).toEqual([earlierEditsLeft])
 		expect(copied()).toEqual(['Edited'])
+		expect(isLeft()).toBe(true)
+
+		// Closed by nobody before a reload, it is still there for the page that can take it.
+		const kept = sessionStorage.getItem(KEY)!
+		reload(paragraphs('Welcome'))
+		sessionStorage.setItem(KEY, kept)
+		await startEditMode(config)
+		expect(el('cms-0').textContent).toBe('Edited')
+		expect(isLeft()).toBe(false)
+	})
+
+	test('of an address the manifest does not have is told of, and stays stored until the message is closed', async () => {
+		const linked: Page = { html: '<a data-cms-id="cms-0" href="/a">More</a>', entries: { 'cms-0': { tag: 'a', text: 'More' } } }
+		leave({ 'cms-0': edit('More', 'Edited') })
+		leave({ 'cms-0': { originalAttributes: { href: { value: '/a' } }, newAttributes: { href: { value: '/b' } } } }, 'cms-pending-attribute-edits')
+		await open(linked)
+		expect(el('cms-0').textContent).toBe('Edited')
+		expect(messages()).toEqual([earlierEditsBack, earlierEditsLeft])
+		expect(copied()).toEqual([undefined, 'href: /b'])
+		expect(sessionStorage.getItem(KEY)).toBeNull()
+		expect(sessionStorage.getItem('cms-pending-attribute-edits')).toContain('/b')
+		close()
+		expect(isLeft()).toBe(false)
+	})
+
+	test('that removes something is told of as well, and not forgotten on another page', async () => {
+		const removals: Array<[string, object, string]> = [
+			[KEY, edit('More', ''), 'Removed: More'],
+			['cms-pending-attribute-edits', { originalAttributes: { title: { value: 'Tip' } }, newAttributes: { title: { value: '' } } }, 'Removed: title: Tip'],
+			['cms-pending-color-edits', { originalClasses: { bg: { value: 'bg-red-500' } }, newClasses: { bg: { value: '' } } }, 'Removed: bg: bg-red-500'],
+		]
+		for (const [key, change, text] of removals) {
+			leave({ 'cms-1': change }, key)
+			await open(paragraphs('About us', 'Team'))
+			expect(copied()).toEqual([text])
+			expect(isLeft()).toBe(true)
+			close()
+			expect(isLeft()).toBe(false)
+		}
+
+		leave({ 'cms-1': edit('More', '') })
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-1').textContent).toBe('')
+		expect(messages()).toEqual([earlierEditsBack])
+	})
+
+	test('is not taken for saved on another page, or by an image', async () => {
+		leave({ 'cms-0': edit('More', 'Team'), 'cms-1': edit('Prices', 'Our prices') })
+		await open(paragraphs('Team', 'Contact'))
+		expect(copied()).toEqual(['Team\n\nOur prices'])
+		close()
+
+		leave({ 'cms-0': edit('More', '') })
+		await open({ html: '<img data-cms-id="cms-0" data-cms-img="true" src="/a.jpg" alt="">', entries: { 'cms-0': { tag: 'img' } } })
+		expect(copied()).toEqual(['Removed: More'])
+	})
+
+	test('is not put back where another one was made on a part of a text, or on another address or class', async () => {
+		leave({ 'cms-0': edit('Welcome', 'Hello'), 'cms-1': edit('Contact', 'Write to us') })
+		await open(paragraphs('Welcome', 'Contacts'))
+		expect(el('cms-0').textContent).toBe('Welcome')
+		expect(copied()).toEqual(['Hello\n\nWrite to us'])
+		close()
+		sessionStorage.clear()
+
+		const link: Page = {
+			html: '<a data-cms-id="cms-0" href="/other" class="text-red-500">Read more</a><a data-cms-id="cms-1" href="/a">Home</a>',
+			entries: {
+				'cms-0': { tag: 'a', text: 'Read more', attributes: { href: { value: '/other' } }, colorClasses: { text: { value: 'text-red-500' } } },
+				'cms-1': { tag: 'a', text: 'Home', attributes: { href: { value: '/a' } } },
+			},
+		}
+		leave({ 'cms-0': edit('Read more', 'Details') })
+		leave({ 'cms-0': { originalAttributes: { href: { value: '/a' } }, newAttributes: { href: { value: '/b' } } } }, 'cms-pending-attribute-edits')
+		await open(link)
+		expect(el('cms-0').textContent).toBe('Read more')
+		expect(copied()).toEqual(['Details\n\nhref: /b'])
+		close()
+
+		leave({ 'cms-0': edit('Read more', 'Details') })
+		leave({ 'cms-0': { originalClasses: { text: { value: 'text-green-500' } }, newClasses: { text: { value: 'text-blue-500' } } } }, 'cms-pending-color-edits')
+		await open(link)
+		expect(el('cms-0').textContent).toBe('Read more')
+		expect(copied()).toEqual(['Details\n\ntext: text-blue-500'])
+	})
+
+	test('stays under its earlier key when it can not be stored for the page', async () => {
+		leave({ 'cms-1': edit('More', 'Edited') })
+		const real = globalThis.sessionStorage
+		const full = {
+			getItem: (key: string) => real.getItem(key),
+			removeItem: (key: string) => real.removeItem(key),
+			setItem: (key: string, value: string) => {
+				if (key.startsWith(`${KEY}:`)) throw new Error('Quota exceeded')
+				real.setItem(key, value)
+			},
+		}
+		Object.defineProperty(globalThis, 'sessionStorage', { value: full, configurable: true, writable: true })
+		try {
+			await open(paragraphs('Welcome', 'More'))
+		} finally {
+			Object.defineProperty(globalThis, 'sessionStorage', { value: real, configurable: true, writable: true })
+		}
+		expect(el('cms-1').textContent).toBe('Edited')
+		expect(isLeft()).toBe(true)
+
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-1').textContent).toBe('Edited')
+		expect(isLeft()).toBe(false)
+	})
+
+	test('that is damaged does not stop the others', async () => {
+		sessionStorage.setItem(KEY, JSON.stringify({ 'cms-0': null, 'cms-1': edit('More', 'Edited'), 'cms-2': { originalText: 'x' } }))
+		leave({ 'cms-1': { originalClasses: { text: null }, newClasses: {} } }, 'cms-pending-color-edits')
+		await open(paragraphs('Welcome', 'More'))
+		expect(el('cms-1').textContent).toBe('Edited')
 	})
 })
 
