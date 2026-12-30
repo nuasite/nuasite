@@ -101,6 +101,9 @@ export class EditorService {
 	private readonly pendingEntrySearch = new InFlight<string, void>()
 	/** Entries a search found no source for; a new render of the page brings new entry objects. */
 	private readonly unlocatable = new WeakSet<ManifestEntry>()
+	private rendersStarted = 0
+	/** Per page, the order of the render its manifest is of. */
+	private readonly recordedRenders = new Map<string, number>()
 
 	constructor(options: EditorServiceOptions) {
 		this.context = options.context
@@ -114,21 +117,31 @@ export class EditorService {
 		this.componentDefinitions = definitions
 	}
 
+	/** The order of a render that starts now, for {@link processPage}: take it as early as the start of the render is known. */
+	startRender(): number {
+		return ++this.rendersStarted
+	}
+
 	/**
 	 * Mark a rendered page and record its manifest. Returns the marked HTML as soon as the
 	 * elements are marked; their source locations are resolved after that, and
 	 * {@link pageManifest} waits for them. With `waitUntil`, that resolution is handed to it and
 	 * gives the event loop a turn between chunks of files. With `sourcesOnDemand`, it starts only
 	 * when the page's manifest or an API request needs it, so nothing runs past the page's response.
+	 * When a render of the page that started after `render` is recorded already, its manifest stays.
 	 */
 	processPage(
 		pagePath: string,
 		html: string,
+		render: number,
 		options: { waitUntil?: (work: Promise<unknown>) => void; sourcesOnDemand?: boolean } = {},
 	): Promise<string> {
 		const { waitUntil } = options
 		return runInProjectContext(this.context, async () => {
 			const { html: markedHtml, ...sources } = await markHtml(html, pagePath, this.config, this.manifestWriter)
+			// The writes after this one look for the entries recorded here, so they need no check of the order.
+			if ((this.recordedRenders.get(pagePath) ?? 0) > render) return markedHtml
+			this.recordedRenders.set(pagePath, render)
 			this.manifestWriter.addPage(pagePath, sources.entries, sources.components, sources.collection, sources.seo)
 			const page = this.recordUnresolved(pagePath, sources, options.sourcesOnDemand === true)
 			if (page.onDemand) return markedHtml

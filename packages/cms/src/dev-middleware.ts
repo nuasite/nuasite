@@ -15,6 +15,9 @@ import type { CmsMarkerOptions, ComponentDefinition } from './types.ts'
 import { normalizePagePath } from './utils.ts'
 
 /** Minimal ViteDevServer interface to avoid version conflicts between Astro's bundled Vite and root Vite */
+/** The site's own error page, also of a locale: Astro answers it with status 500 when it is opened to be edited, too. */
+const OWN_ERROR_PAGE = /^(?:\/[\w-]+)?\/500$/
+
 interface ViteDevServerLike {
 	middlewares: {
 		use: (middleware: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void
@@ -243,6 +246,8 @@ export function createDevMiddleware(
 			return
 		}
 
+		// The site renders the page from here on.
+		const render = editor.startRender()
 		const originalWrite = res.write
 		const originalEnd = res.end
 		let chunks: Buffer[] | null = null
@@ -293,11 +298,18 @@ export function createDevMiddleware(
 				chunks!.push(Buffer.from(chunk))
 			}
 
-			const html = Buffer.concat(chunks!).toString('utf8')
 			const pagePath = normalizePagePath(requestUrl)
+			// A failed render is no render of the page: its manifest would leave the page without anything to edit.
+			if (res.statusCode >= 500 && !OWN_ERROR_PAGE.test(pagePath)) {
+				res.write = originalWrite
+				res.end = originalEnd
+				return (res.end as any)(Buffer.concat(chunks!), ...args)
+			}
+
+			const html = Buffer.concat(chunks!).toString('utf8')
 
 			// Mark the HTML and send it; source resolution continues after the response.
-			editor.processPage(pagePath, html)
+			editor.processPage(pagePath, html, render)
 				.then((transformed) => {
 					res.write = originalWrite
 					res.end = originalEnd

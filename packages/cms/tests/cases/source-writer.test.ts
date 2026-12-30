@@ -19,6 +19,24 @@ function makeChange(overrides: Partial<ChangePayload>): ChangePayload {
 }
 
 describe('applyTextChange', () => {
+	const heading = { id: 'cms-0', tag: 'h1', text: 'Bakery' }
+	test.each([
+		['a list', { ...heading, tag: 'ul', text: 'Bread', isList: true }],
+		['the prop of a component', { ...heading, propAddress: 'src/components/Title.astro#title' }],
+	])('an edit from a page opened before the ID became that of %s is refused, in words true for any element', (_kind, entry) => {
+		const content = '<h1>Bakery</h1>'
+		const result = applyTextChange(
+			content,
+			makeChange({ sourceSnippet: content, originalValue: 'Bakery', newValue: 'Our bakery' }),
+			{ ...emptyManifest, entries: { 'cms-0': entry } },
+		)
+		expect(result).toEqual({
+			success: false,
+			error: 'The page or its editor has changed since you opened it, so this edit was not saved. '
+				+ 'It is still in the page: copy it, reload the page and make it again',
+		})
+	})
+
 	test('simple text replacement', () => {
 		const content = '<h3>Hello world</h3>'
 		const result = applyTextChange(
