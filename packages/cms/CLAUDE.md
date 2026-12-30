@@ -65,8 +65,8 @@ Preact + Preact Signals for state, Milkdown (ProseMirror) for markdown editing. 
 
 Two delivery modes:
 
-- **Monorepo dev**: source files served directly, Vite transforms TSX on the fly
-- **npm installed**: pre-built `dist/editor.js` read from package
+- **Monorepo dev**: source files served directly, Vite transforms TSX on the fly. Only while `dist/editor.js` is not built: delete it after a build to edit the source with HMR
+- **npm installed**: pre-built `dist/editor.js` read from the package and served by the site's dev server (`src/editor-script.ts`)
 
 Injected as `<script type="module">` into every dev page.
 

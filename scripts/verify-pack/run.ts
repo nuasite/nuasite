@@ -75,6 +75,15 @@ function verify(): number {
 	)
 	run('bun', ['install'], site)
 
+	// The dev server of an installed site sends this file to the browser. No entry point imports it, so
+	// loading them would not notice it missing.
+	const editor = path.join(site, 'node_modules/@nuasite/cms/dist/editor.js')
+	if (!fs.existsSync(editor) || fs.statSync(editor).size === 0) {
+		console.error('The packed @nuasite/cms has no built editor (dist/editor.js)')
+		return 1
+	}
+	console.log('ok    @nuasite/cms ships dist/editor.js')
+
 	// Every subpath of a compiled package that Node would load as code: anything but
 	// package.json, stylesheets and .astro components.
 	const specifiers: string[] = []
