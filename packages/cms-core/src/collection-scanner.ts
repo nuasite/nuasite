@@ -874,6 +874,8 @@ function applyParsedFieldLayout(field: FieldDefinition, pf: ParsedField): void {
 	if (layout.hidden) field.hidden = true
 }
 
+const isRequiredDeclared = (pf: ParsedField): boolean => pf.required && !pf.requiredUnread
+
 /**
  * Apply parsed schema overrides to an inferred field, recursing into nested object/array fields.
  *
@@ -898,6 +900,7 @@ function applyParsedFieldOverrides(field: FieldDefinition, pf: ParsedField): voi
 	if (pf.hints) field.hints = pf.hints
 	if (pf.astroImage) field.astroImage = true
 	field.required = pf.required
+	if (isRequiredDeclared(pf)) field.requiredDeclared = true
 	applyParsedFieldLayout(field, pf)
 
 	if (pf.sections) {
@@ -931,6 +934,7 @@ function parsedFieldToFieldDefinition(pf: ParsedField): FieldDefinition {
 		// whose helper the parser didn't recognize.
 		type: pf.type ?? (pf.fields ? 'object' : 'text'),
 		required: pf.required,
+		...(isRequiredDeclared(pf) ? { requiredDeclared: true } : {}),
 	}
 	if (pf.options) {
 		fd.options = pf.options

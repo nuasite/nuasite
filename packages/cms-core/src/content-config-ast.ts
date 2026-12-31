@@ -26,6 +26,11 @@ export interface ParsedField {
 	options?: string[]
 	hints?: FieldHints
 	required: boolean
+	/**
+	 * `required` above is only the default: the expression could not be read (a schema imported from another file) or may
+	 * accept a missing key (`z.union`, `z.any`), so nothing here says that it does not.
+	 */
+	requiredUnread?: true
 	orderBy?: { direction: 'asc' | 'desc' }
 	reference?: ParsedReference
 	/** True when the field is `image()` from an Astro callback schema, which routes through `astro:assets`. */
@@ -178,6 +183,23 @@ const VALID_HINT_KEYS = new Set([
 ])
 
 const WRAPPER_METHODS = new Set(['optional', 'nullable', 'nullish', 'default'])
+
+/** Other schemas and methods with which a missing key may pass, depending on what they are given. */
+const MAYBE_OPTIONAL = new Set([
+	'any',
+	'catch',
+	'custom',
+	'lazy',
+	'nullish',
+	'optional',
+	'or',
+	'prefault',
+	'preprocess',
+	'undefined',
+	'union',
+	'unknown',
+	'void',
+])
 
 /** Map of top-level `const <name> = <expr>` bindings within a single config file. */
 type Bindings = Map<string, t.Node>
@@ -1394,7 +1416,8 @@ function parseSchemaFields(schemaObject: t.ObjectExpression, bindings: Bindings)
 		if (!name) continue
 
 		const field: ParsedField = { name, required: true }
-		analyzeFieldExpression(prop.value, field, bindings)
+		const isRead = analyzeFieldExpression(prop.value, field, bindings)
+		if (field.required && !isRead) field.requiredUnread = true
 		fields.push(field)
 	}
 	return fields
@@ -1420,28 +1443,36 @@ function hasSkippedMembers(schemaObject: t.ObjectExpression): boolean {
  * Resolves same-file `Identifier` references against `bindings` at each layer so
  * patterns like `cs: TestimonialTranslation` and `en: TestimonialTranslation.optional()`
  * are followed back to their defining call.
+ *
+ * Returns whether the whole expression was read, down to a base call that a missing key cannot
+ * pass: only then is a `required` left at its default a statement of the schema.
  */
-function analyzeFieldExpression(node: t.Node, field: ParsedField, bindings: Bindings, helpers: Set<string> = new Set()): void {
+function analyzeFieldExpression(node: t.Node, field: ParsedField, bindings: Bindings, helpers: Set<string> = new Set()): boolean {
 	let current: t.Node | null = resolveExpression(node, bindings)
+	let isCertain = true
 	while (current) {
-		if (current.type !== 'CallExpression') return
+		if (current.type !== 'CallExpression') return false
 
 		if (isBaseCall(current)) {
 			analyzeBaseCall(current, field, bindings)
-			return
+			const { callee } = current
+			const name = callee.type === 'MemberExpression' && callee.property.type === 'Identifier' ? callee.property.name : ''
+			return isCertain && !MAYBE_OPTIONAL.has(name)
 		}
 
 		// `tag: optionalTag()` — continue into what the helper returns, so both its type and
 		// the `.optional()` it hides reach the field.
 		if (current.callee.type === 'Identifier') {
 			const returned = sameFileHelperReturn(current, bindings, helpers)
-			if (returned) analyzeFieldExpression(returned, field, bindings, helpers)
-			return
+			return returned !== null && analyzeFieldExpression(returned, field, bindings, helpers) && isCertain
 		}
 
-		if (current.callee.type !== 'MemberExpression') return
+		if (current.callee.type !== 'MemberExpression') return false
 		const property = current.callee.property
 		const methodName = property.type === 'Identifier' ? property.name : ''
+		// `z.coerce.string()` and `boolean()` make a value even of a missing key; `date()` and `number()` refuse it.
+		if (isCoerce(current.callee.object)) return isCertain && (methodName === 'date' || methodName === 'number')
+		if (MAYBE_OPTIONAL.has(methodName)) isCertain = false
 
 		// `n.text().array()` — the postfix spelling of `n.array(n.text())`. Without this the
 		// walk steps into the receiver and stamps the *element* type on the list itself.
@@ -1451,12 +1482,12 @@ function analyzeFieldExpression(node: t.Node, field: ParsedField, bindings: Bind
 			// Keep an array of references flat, exactly as the `n.array(reference())` branch does.
 			if (item.reference) {
 				field.reference = { target: item.reference.target, isArray: true }
-				return
+				return isCertain
 			}
 			field.type = 'array'
 			if (item.type) field.itemType = item.type
 			if (item.fields) field.fields = item.fields
-			return
+			return isCertain
 		}
 
 		if (WRAPPER_METHODS.has(methodName)) {
@@ -1469,6 +1500,16 @@ function analyzeFieldExpression(node: t.Node, field: ParsedField, bindings: Bind
 
 		current = resolveExpression(current.callee.object, bindings)
 	}
+	return false
+}
+
+/** Whether a node is `z.coerce`. */
+function isCoerce(node: t.Node): boolean {
+	return node.type === 'MemberExpression'
+		&& node.object.type === 'Identifier'
+		&& node.object.name === 'z'
+		&& node.property.type === 'Identifier'
+		&& node.property.name === 'coerce'
 }
 
 /**

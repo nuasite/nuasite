@@ -112,15 +112,17 @@ test('a save names the cleared fields, which JSON would drop without a trace', a
 	expect(sent.map(({ body }) => body)).toEqual([{ filePath: FILE, content: 'Old', frontmatter: { title: 'A' }, unset: ['date'] }])
 })
 
-const WEIGHT: FieldDefinition = { name: 'weight', type: 'number', required: true }
-const NESTED: CollectionDefinition = {
+const nestedWith = (weight: FieldDefinition): CollectionDefinition => ({
 	...POSTS,
 	fields: [
 		{ name: 'title', type: 'text', required: true },
-		{ name: 'seo', type: 'object', required: false, fields: [WEIGHT, { name: 'until', type: 'date', required: false }] },
-		{ name: 'items', type: 'array', itemType: 'object', required: false, fields: [WEIGHT] },
+		{ name: 'seo', type: 'object', required: false, fields: [weight, { name: 'until', type: 'date', required: false }] },
+		{ name: 'items', type: 'array', itemType: 'object', required: false, fields: [weight] },
 	],
-}
+})
+const NESTED = nestedWith({ name: 'weight', type: 'number', required: true, requiredDeclared: true })
+/** As the scan gives it for a collection with no config: `required` says only that every entry has it. */
+const INFERRED = nestedWith({ name: 'weight', type: 'number', required: true })
 const nestedCases = [
 	{ frontmatter: { seo: { weight: 5 } }, label: 'Seo > Weight' },
 	{ frontmatter: { items: [{ weight: 5 }] }, label: 'Items > 1 > Weight' },
@@ -153,6 +155,16 @@ for (const { frontmatter, label } of nestedCases) {
 		expect(sent).toHaveLength(1)
 	})
 }
+
+test('a number no schema declares required can be cleared inside an object and a list item', async () => {
+	await show(() => {
+		openEntry()
+		signals.markdownEditorState.value = { ...signals.markdownEditorState.value, collectionDefinition: INFERRED }
+		signals.updateMarkdownFrontmatter({ seo: { weight: undefined }, items: [{ weight: undefined }] })
+	})
+	await save()
+	expect(sent[0]?.body.frontmatter).toEqual({ title: 'A', seo: {}, items: [{}] })
+})
 
 test('an optional date cleared inside an object is saved without it', async () => {
 	await show(() => {

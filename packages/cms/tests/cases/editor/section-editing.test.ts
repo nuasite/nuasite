@@ -71,7 +71,8 @@ function manifest(): CmsManifest {
 		entries[id] = { id, tag: 'p', text: title, ...source, fieldAddress: `${ENTRY}${fieldPath}`, fieldPath }
 	})
 	const texts = ['title', 'background'].map(name => ({ name, type: 'text' as const, required: false }))
-	const fields = [...texts, { name: 'page', type: 'url' as const, required: false }, { name: 'columns', type: 'number' as const, required: true }]
+	const columns = { name: 'columns', type: 'number' as const, required: true, requiredDeclared: true }
+	const fields = [...texts, { name: 'page', type: 'url' as const, required: false }, columns]
 	const sections = ['hero', 'cards'].map(type => ({ type, fields }))
 	const composed = { name: 'composed', fields: [{ name: 'sections', type: 'array' as const, required: true, sections }] }
 	return { entries, components: {}, componentDefinitions: {}, collectionDefinitions: { composed } } as unknown as CmsManifest

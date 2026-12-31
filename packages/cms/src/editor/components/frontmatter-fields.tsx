@@ -1058,9 +1058,19 @@ export function formatFieldLabel(name: string): string {
 }
 
 /**
- * The first required field the user cleared in `value`, by its labels ("Seo > Weight", "Items > 2 > N"), or `null`. A form
- * leaves a cleared field in the value as `undefined`; a required one that was never there is not reported, so an entry can
- * be filled in part by part. The server checks only the fields at the top of an entry.
+ * Whether no required field inside an object or a list item was cleared; says which one was. The fields at the top are
+ * left to the server, which checks them itself and fills some of them in.
+ */
+export function hasNestedRequiredFields(fields: FieldDefinition[], frontmatter: Record<string, unknown>): boolean {
+	const cleared = clearedRequiredField(fields.map(field => ({ ...field, requiredDeclared: false })), frontmatter)
+	if (cleared !== null) showToast(STRINGS.markdown.fieldRequired(cleared), 'error')
+	return cleared === null
+}
+
+/**
+ * The first field the user cleared in `value` that the schema declares required, by its labels ("Seo > Weight",
+ * "Items > 2 > N"), or `null`. A form leaves a cleared field in the value as `undefined`; a required one that was never
+ * there is not reported, so an entry can be filled in part by part.
  */
 export function clearedRequiredField(fields: FieldDefinition[], value: unknown): string | null {
 	if (typeof value !== 'object' || value === null) return null
@@ -1070,7 +1080,7 @@ export function clearedRequiredField(fields: FieldDefinition[], value: unknown):
 		const label = field.label ?? formatFieldLabel(field.name)
 		const held = values.get(field.name)
 		if (held === undefined) {
-			if (field.required) return label
+			if (field.requiredDeclared) return label
 			continue
 		}
 		const inside = clearedRequiredInside(field, held)

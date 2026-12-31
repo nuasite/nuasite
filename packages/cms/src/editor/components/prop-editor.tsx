@@ -5,7 +5,7 @@ import { getCollectionEntryOptions } from '../manifest.ts'
 import { manifest, openMediaLibraryWithCallback, pendingCollectionEntries } from '../signals.ts'
 import type { ComponentProp } from '../types.ts'
 import { DropdownPanel } from './fields.tsx'
-import { SchemaFrontmatterField } from './frontmatter-fields.tsx'
+import { hasNestedRequiredFields, SchemaFrontmatterField } from './frontmatter-fields.tsx'
 
 export interface PropEditorProps {
 	prop: ComponentProp
@@ -213,7 +213,7 @@ function ReferenceSelect({ collection, value, required, onChange }: {
 	}
 
 	const handleCreate = () => {
-		if (!collectionDef || !newName.trim()) return
+		if (!collectionDef || !newName.trim() || !hasNestedRequiredFields(collectionDef.fields, formData)) return
 		const slug = slugify(newName.trim())
 		// Queue entry for creation when markdown is saved — no file write, no reload
 		pendingCollectionEntries.value = [
