@@ -144,6 +144,7 @@ export function FrontmatterField({
 			return (
 				<ArrayOfObjectsField
 					label={label}
+					addName={label.toLowerCase()}
 					items={items as Record<string, unknown>[]}
 					onChange={onChange}
 				/>
@@ -713,7 +714,7 @@ export function SchemaFrontmatterField({
 				<ComboBoxField
 					label={label}
 					value={(value as string) ?? ''}
-					placeholder={`Select ${label.toLowerCase()}...`}
+					placeholder={`Select ${nameInSentence(field)}...`}
 					options={refOptions}
 					onChange={(v) => onChange(v)}
 					required={field.required}
@@ -757,6 +758,7 @@ export function SchemaFrontmatterField({
 				return (
 					<ArrayOfObjectsField
 						label={label}
+						addName={nameInSentence(field)}
 						items={items as Record<string, unknown>[]}
 						onChange={onChange}
 						itemFields={field.fields}
@@ -777,7 +779,7 @@ export function SchemaFrontmatterField({
 								.filter(Boolean)
 							onChange(arrayValue)
 						}}
-						placeholder={`Enter ${label.toLowerCase()} separated by commas`}
+						placeholder={`Enter ${nameInSentence(field)} separated by commas`}
 						class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white placeholder-white/30 focus:outline-none focus:border-white/40"
 						data-cms-ui
 					/>
@@ -833,12 +835,14 @@ export function SchemaFrontmatterField({
 
 interface ArrayOfObjectsFieldProps {
 	label: string
+	/** What the button that adds an item calls the list. */
+	addName: string
 	items: Record<string, unknown>[]
 	onChange: (value: unknown) => void
 	itemFields?: FieldDefinition[]
 }
 
-function ArrayOfObjectsField({ label, items, onChange, itemFields }: ArrayOfObjectsFieldProps) {
+function ArrayOfObjectsField({ label, addName, items, onChange, itemFields }: ArrayOfObjectsFieldProps) {
 	const handleItemChange = (index: number, newItem: Record<string, unknown>) => {
 		const updated = [...items]
 		updated[index] = newItem
@@ -907,7 +911,7 @@ function ArrayOfObjectsField({ label, items, onChange, itemFields }: ArrayOfObje
 				class="self-start px-3 py-1 text-xs text-white/50 hover:text-white border border-white/10 hover:border-white/20 rounded-cms-sm transition-colors"
 				data-cms-ui
 			>
-				+ Add {label.toLowerCase()}
+				+ Add {addName}
 			</button>
 		</div>
 	)
@@ -1045,7 +1049,12 @@ function RemoveIcon() {
 // ============================================================================
 
 export function formatFieldLabel(name: string): string {
-	return capitalizeWords(name.replace(/([A-Z])/g, ' $1').replace(/[-_]/g, ' ')).trim()
+	return capitalizeWords(name.replace(/(\p{Lu})/gu, ' $1').replace(/[-_]/g, ' ')).trim()
+}
+
+/** The field's name inside a sentence: a declared label as its author wrote it, one made from the key in lower case. */
+function nameInSentence(field: FieldDefinition): string {
+	return field.label ?? formatFieldLabel(field.name).toLowerCase()
 }
 
 export function getPlaceholder(field: FieldDefinition): string {
@@ -1076,6 +1085,6 @@ export function getPlaceholder(field: FieldDefinition): string {
 		case 'month':
 			return 'YYYY-MM'
 		default:
-			return `Enter ${formatFieldLabel(field.name).toLowerCase()}...`
+			return `Enter ${nameInSentence(field)}...`
 	}
 }

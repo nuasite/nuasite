@@ -194,7 +194,7 @@ export function ImageField({ label, value, onChange, onBrowse, isDirty, onReset 
 							href={value}
 							target="_blank"
 							rel="noopener noreferrer"
-							aria-label={`Open ${label.toLowerCase()} in new tab`}
+							aria-label={`Open ${label} in new tab`}
 							onDragOver={handleDragOver}
 							onDragEnter={handleDragOver}
 							onDragLeave={handleDragLeave}

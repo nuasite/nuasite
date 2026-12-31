@@ -12,6 +12,7 @@ describe('formatFieldLabel', () => {
 		['světle-růžová', 'Světle Růžová'],
 		['růžová'.normalize('NFD'), 'Růžová'.normalize('NFD')],
 		['coverImage', 'Cover Image'],
+		['hlavníČlánek', 'Hlavní Článek'],
 		['cover_image', 'Cover Image'],
 		['column2', 'Column2'],
 		['2nd', '2nd'],
@@ -42,6 +43,31 @@ describe('labels in a form', () => {
 		const value = [{ icon: 'star', title: 'Fast' }]
 		expect(await labels({ ...list, label: 'Výhody' }, value)).toEqual(['Výhody', 'Ikona', 'Nadpis *', 'Link Text'])
 		expect(await labels(list, value)).toEqual(['Benefits', 'Ikona', 'Nadpis *', 'Link Text'])
+	})
+
+	test('a sentence keeps a declared label as written, and has a name made from the key in lower case', async () => {
+		const placeholder = () => host.querySelector('input')?.placeholder
+		const text: FieldDefinition = { name: 'leadText', type: 'text', required: true }
+		await labels({ ...text, label: 'Text VIP' }, '')
+		expect(placeholder()).toBe('Enter Text VIP...')
+		await labels(text, '')
+		expect(placeholder()).toBe('Enter lead text...')
+
+		const tags: FieldDefinition = { name: 'tagList', type: 'array', itemType: 'text', required: true }
+		await labels({ ...tags, label: 'Štítky VIP' }, [])
+		expect(placeholder()).toBe('Enter Štítky VIP separated by commas')
+		await labels(tags, [])
+		expect(placeholder()).toBe('Enter tag list separated by commas')
+
+		await labels({ name: 'cover', type: 'image', required: false, label: 'Fotka VIP' }, '/a.png')
+		expect(host.querySelector('a')?.getAttribute('aria-label')).toBe('Open Fotka VIP in new tab')
+
+		const addButton = () => host.querySelector('button')?.textContent?.trim()
+		const list: FieldDefinition = { name: 'mainPerks', type: 'array', itemType: 'object', required: true, fields }
+		await labels({ ...list, label: 'Výhody VIP' }, [])
+		expect(addButton()).toBe('+ Add Výhody VIP')
+		await labels(list, [])
+		expect(addButton()).toBe('+ Add main perks')
 	})
 
 	test('a group and the fields in it show what they declare, else their name', async () => {
