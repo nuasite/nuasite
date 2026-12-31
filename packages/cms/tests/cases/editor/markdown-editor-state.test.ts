@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+	confirmDialogState,
 	currentMarkdownPage,
 	isMarkdownPreview,
 	markdownEditorState,
+	openMarkdownEditorForEntry,
 	resetAllState,
 	resetMarkdownEditorState,
 	setMarkdownEditorOpen,
@@ -10,8 +12,9 @@ import {
 	updateMarkdownContent,
 	updateMarkdownFrontmatter,
 } from '../../../src/editor/signals'
-import { loadMarkdownDraft } from '../../../src/editor/storage'
+import { loadMarkdownDraft, saveMarkdownDraft } from '../../../src/editor/storage'
 import type { BlogFrontmatter, MarkdownPageEntry } from '../../../src/editor/types'
+import type { CollectionDefinition } from '../../../src/types'
 
 const makePage = (overrides?: Partial<MarkdownPageEntry>): MarkdownPageEntry => ({
 	filePath: '/content/blog/test-post.md',
@@ -29,6 +32,39 @@ beforeEach(() => {
 
 afterEach(() => {
 	sessionStorage.clear()
+})
+
+describe('a draft found when an entry opens', () => {
+	const realFetch = globalThis.fetch
+	const filePath = 'src/content/posts/a.md'
+	const posts: CollectionDefinition = { name: 'posts', label: 'Post', path: 'src/content/posts', entryCount: 1, fields: [], fileExtension: 'md' }
+
+	afterEach(() => {
+		globalThis.fetch = realFetch
+	})
+
+	const open = (frontmatter: Record<string, unknown>) => {
+		globalThis.fetch = Object.assign(async () => Response.json({ content: 'Text', frontmatter, filePath }), { preconnect: () => {} })
+		return openMarkdownEditorForEntry('posts', 'a', filePath, posts)
+	}
+
+	test('with a field filled in and cleared again, which the file never had, asks nothing', async () => {
+		saveMarkdownDraft(filePath, { title: 'A', date: undefined }, 'Text')
+		await open({ title: 'A' })
+		expect(confirmDialogState.value.isOpen).toBe(false)
+		expect(currentMarkdownPage.value).toMatchObject({ frontmatter: { title: 'A' }, content: 'Text', isDirty: false })
+		expect(loadMarkdownDraft(filePath)).toBeNull()
+	})
+
+	test('with a field of the file cleared asks, and recovers it cleared', async () => {
+		saveMarkdownDraft(filePath, { title: 'A', date: undefined }, 'Text')
+		const opened = open({ title: 'A', date: '2026-05-04' })
+		for (let attempt = 0; !confirmDialogState.value.isOpen && attempt < 100; attempt++) await Bun.sleep(5)
+		confirmDialogState.value.onConfirm?.()
+		await opened
+		expect(currentMarkdownPage.value?.isDirty).toBe(true)
+		expect(currentMarkdownPage.value?.frontmatter).toStrictEqual({ title: 'A', date: undefined })
+	})
 })
 
 describe('markdown editor signal reads (stale closure prevention)', () => {

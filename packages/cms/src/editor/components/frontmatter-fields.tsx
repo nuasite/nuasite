@@ -472,7 +472,8 @@ interface SchemaFrontmatterFieldProps {
 	value: unknown
 	/**
 	 * A cleared date, time, number, select or reference comes as `undefined`, which a save removes from the entry: the
-	 * schemas of these types refuse an empty text. Cleared text comes as `''`.
+	 * schemas of these types refuse an empty text. Whoever saves the value refuses a required one that was cleared
+	 * (`clearedRequiredField`). Cleared text comes as `''`.
 	 */
 	onChange: (value: unknown) => void
 	/** Required when editing an `astroImage` field — routes uploads to the entry's directory. */
@@ -1054,6 +1055,39 @@ function RemoveIcon() {
 
 export function formatFieldLabel(name: string): string {
 	return capitalizeWords(name.replace(/(\p{Lu})/gu, ' $1').replace(/[-_]/g, ' ')).trim()
+}
+
+/**
+ * The first required field the user cleared in `value`, by its labels ("Seo > Weight", "Items > 2 > N"), or `null`. A form
+ * leaves a cleared field in the value as `undefined`; a required one that was never there is not reported, so an entry can
+ * be filled in part by part. The server checks only the fields at the top of an entry.
+ */
+export function clearedRequiredField(fields: FieldDefinition[], value: unknown): string | null {
+	if (typeof value !== 'object' || value === null) return null
+	const values = new Map<string, unknown>(Object.entries(value))
+	for (const field of fields) {
+		if (!values.has(field.name)) continue
+		const label = field.label ?? formatFieldLabel(field.name)
+		const held = values.get(field.name)
+		if (held === undefined) {
+			if (field.required) return label
+			continue
+		}
+		const inside = clearedRequiredInside(field, held)
+		if (inside !== null) return `${label} > ${inside}`
+	}
+	return null
+}
+
+/** As `clearedRequiredField`, for what one object or list holds. */
+function clearedRequiredInside(field: FieldDefinition, value: unknown): string | null {
+	const fields = field.fields ?? []
+	if (!Array.isArray(value)) return clearedRequiredField(fields, value)
+	for (const [index, item] of value.entries()) {
+		const inside = clearedRequiredField(fields, item)
+		if (inside !== null) return `${index + 1} > ${inside}`
+	}
+	return null
 }
 
 /** The field's name inside a sentence: a declared label as its author wrote it, one made from the key in lower case. */

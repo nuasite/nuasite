@@ -353,8 +353,13 @@ export interface MarkdownDraft {
 }
 
 interface StoredMarkdownDraft extends MarkdownDraft {
-	/** The frontmatter keys that hold `undefined`. */
-	cleared?: string[]
+	/** The paths in the frontmatter that hold `undefined`. */
+	cleared?: string[][]
+}
+
+function clearedPaths(value: unknown, path: string[] = []): string[][] {
+	if (value === undefined) return [path]
+	return isRecord(value) ? Object.entries(value).flatMap(([key, held]) => clearedPaths(held, [...path, key])) : []
 }
 
 function markdownDraftKey(filePath: string): string {
@@ -368,7 +373,7 @@ export function saveMarkdownDraft(
 ): void {
 	if (!filePath) return
 	// JSON drops the `undefined` of a cleared field, and a recovered draft would then leave the old value in the file.
-	const cleared = Object.keys(frontmatter).filter(key => frontmatter[key] === undefined)
+	const cleared = clearedPaths(frontmatter)
 	const draft: StoredMarkdownDraft = { frontmatter, content, savedAt: Date.now(), ...(cleared.length > 0 ? { cleared } : {}) }
 	writeJson(sessionStorage, markdownDraftKey(filePath), draft, 'Failed to save markdown draft')
 }
@@ -378,7 +383,11 @@ export function loadMarkdownDraft(filePath: string): MarkdownDraft | null {
 	const stored = readJson<StoredMarkdownDraft | null>(sessionStorage, markdownDraftKey(filePath), null, 'Failed to load markdown draft')
 	if (!stored?.cleared) return stored
 	const { cleared, ...draft } = stored
-	return { ...draft, frontmatter: { ...draft.frontmatter, ...Object.fromEntries(cleared.map(key => [key, undefined])) } }
+	for (const path of cleared) {
+		const holder = path.slice(0, -1).reduce<unknown>((value, key) => isRecord(value) ? value[key] : undefined, draft.frontmatter)
+		if (isRecord(holder)) holder[path.at(-1)!] = undefined
+	}
+	return draft
 }
 
 export function clearMarkdownDraft(filePath: string): void {

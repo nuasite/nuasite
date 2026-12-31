@@ -101,6 +101,15 @@ describe('POST markdown/update', () => {
 		expect(body).toEqual({ success: true })
 		expect(await fs.readFile(path.join(root, filePath), 'utf8')).toBe('---\ntitle: Fair\n---\nText\n')
 	})
+
+	test('refuses an unset that is not a list of keys', async () => {
+		const root = await projectWith({ [filePath]: Buffer.from('---\ntitle: Fair\n---\nText\n') })
+		for (const unset of ['title', [1], { title: true }, null]) {
+			const { status, body } = await callRoute('POST', 'markdown/update', contextFor(root, root), '', { filePath, unset })
+			expect(status).toBe(400)
+			expect(body).toEqual({ error: '"unset" must be a list of frontmatter keys' })
+		}
+	})
 })
 
 describe('GET media/project-images', () => {

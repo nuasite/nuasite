@@ -24,8 +24,8 @@ import {
 } from '../signals.ts'
 import { clearMarkdownDraft } from '../storage.ts'
 import { STRINGS } from '../strings.ts'
-import type { FieldDefinition, MarkdownPageEntry } from '../types.ts'
-import { CreateModeFrontmatter, EditModeFrontmatter } from './frontmatter-fields.tsx'
+import type { CollectionDefinition, FieldDefinition, MarkdownPageEntry } from '../types.ts'
+import { clearedRequiredField, CreateModeFrontmatter, EditModeFrontmatter } from './frontmatter-fields.tsx'
 import { FrontmatterSidebar, partitionFields } from './frontmatter-sidebar.tsx'
 import { MarkdownInlineEditor } from './markdown-inline-editor.tsx'
 import { CancelButton, PrimaryButton } from './modal-shell.tsx'
@@ -42,6 +42,16 @@ function withoutUntouchedFields(sent: Record<string, unknown>, now: Record<strin
 	const written = omitEmptyOnCreate(sent)
 	const filled = omitEmptyOnCreate(now)
 	return Object.fromEntries(Object.entries(now).filter(([key]) => key in filled || key in written))
+}
+
+/**
+ * Whether no required field inside an object or a list item was cleared; says which one was. The fields at the top are
+ * left to the server, which fills some of them in itself and knows which the schema really requires.
+ */
+function hasRequiredFields(definition: CollectionDefinition | undefined, frontmatter: Record<string, unknown>): boolean {
+	const cleared = clearedRequiredField((definition?.fields ?? []).map(field => ({ ...field, required: false })), frontmatter)
+	if (cleared !== null) showToast(STRINGS.markdown.fieldRequired(cleared), 'error')
+	return cleared === null
 }
 
 /**
@@ -176,7 +186,7 @@ export function MarkdownEditorOverlay() {
 		if (isSaving) return
 		reportChangesRef.current()
 		const sent = currentMarkdownPage.value
-		if (!sent) return
+		if (!sent || !hasRequiredFields(markdownEditorState.value.collectionDefinition, sent.frontmatter)) return
 		// An entry opened from the collections browser need not be the one that the page shows.
 		const isOnPage = !isDataCollection
 			&& (markdownEditorState.value.activeElementId !== null || currentPageCollection.value?.sourcePath === sent.filePath)
@@ -246,6 +256,7 @@ export function MarkdownEditorOverlay() {
 			showToast(STRINGS.markdown.slugRequired, 'error')
 			return
 		}
+		if (!hasRequiredFields(opts.collectionDefinition, currentPage.frontmatter)) return
 
 		setIsSaving(true)
 		try {

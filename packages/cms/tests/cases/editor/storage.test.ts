@@ -188,6 +188,10 @@ describe('markdown drafts', () => {
 		const frontmatter = loadMarkdownDraft(filePath)?.frontmatter ?? {}
 		expect(Object.keys(frontmatter)).toEqual(['title', 'date'])
 		expect(frontmatter.date).toBeUndefined()
+
+		const nested = { items: [{ n: 1 }, { n: undefined }], seo: { weight: undefined } }
+		saveMarkdownDraft(filePath, nested, 'Body content')
+		expect(loadMarkdownDraft(filePath)?.frontmatter).toStrictEqual(nested)
 	})
 
 	test('loadMarkdownDraft returns null when no draft exists', () => {

@@ -27,7 +27,7 @@ const config: CmsConfig = { apiBase: '/_nua/cms', highlightColor: '#005AE0', deb
 const ENTRY = 'composed/composed#'
 const LIST = `${ENTRY}sections`
 
-type Section = { type: string; title: string; background?: string; page?: string; hidden?: boolean }
+type Section = { type: string; title: string; background?: string; page?: string; columns?: number; hidden?: boolean }
 
 let file: Section[] = []
 let revision = 0
@@ -71,7 +71,7 @@ function manifest(): CmsManifest {
 		entries[id] = { id, tag: 'p', text: title, ...source, fieldAddress: `${ENTRY}${fieldPath}`, fieldPath }
 	})
 	const texts = ['title', 'background'].map(name => ({ name, type: 'text' as const, required: false }))
-	const fields = [...texts, { name: 'page', type: 'url' as const, required: false }]
+	const fields = [...texts, { name: 'page', type: 'url' as const, required: false }, { name: 'columns', type: 'number' as const, required: true }]
 	const sections = ['hero', 'cards'].map(type => ({ type, fields }))
 	const composed = { name: 'composed', fields: [{ name: 'sections', type: 'array' as const, required: true, sections }] }
 	return { entries, components: {}, componentDefinitions: {}, collectionDefinitions: { composed } } as unknown as CmsManifest
@@ -290,6 +290,27 @@ describe('an operation', () => {
 
 		await submit('/contact')
 		await act(() => until(() => file[0]!.page === '/contact'))
+		await act(() => render(null, host))
+	})
+
+	test('settings with a required number cleared are refused by its name', async () => {
+		file[0]!.columns = 3
+		await open()
+		const host = document.body.appendChild(document.createElement('div'))
+		const saved: SectionChanges[] = []
+		const onSave = async (changes: SectionChanges) => saved.push(changes) > 0
+		await act(() => render(h(SectionSettings, { apiBase: config.apiBase, section: section(0), onSave, onClose: () => {} }), host))
+		await act(async () => {
+			await idle()
+		})
+		await act(() => {
+			const columns = host.querySelector<HTMLInputElement>('input[type="number"]')!
+			columns.value = ''
+			columns.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		await act(() => [...host.querySelectorAll('button')].find(button => button.textContent!.trim() === STRINGS.section.save)!.click())
+		expect(saved).toEqual([])
+		expect(toasts()).toEqual(['Field "Columns" is required'])
 		await act(() => render(null, host))
 	})
 

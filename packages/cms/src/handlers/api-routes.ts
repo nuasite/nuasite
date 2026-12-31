@@ -237,6 +237,10 @@ const routeMap = new Map<string, RouteHandler>([
 		const body = await parseJsonRequest<UpdateMarkdownBody>(request)
 		const entry = filePathToEntry(contentDir, body.filePath)
 		if (!entry) return jsonResponse({ success: false, error: `Invalid content path: ${body.filePath}` })
+		const unset: unknown = body.unset
+		if (unset !== undefined && !(Array.isArray(unset) && unset.every(key => typeof key === 'string'))) {
+			return errorResponse('"unset" must be a list of frontmatter keys')
+		}
 		// cms-core's updateEntry resolves component definitions internally for MDX imports.
 		const result = await core.updateEntry({
 			collection: entry.collection,
