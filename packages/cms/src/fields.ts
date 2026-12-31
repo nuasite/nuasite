@@ -13,6 +13,7 @@ export { defineCmsCollection, defineCmsSingleton, n } from './field-types.ts'
 export type {
 	DateHints,
 	FileHints,
+	GroupHints,
 	ImageHints,
 	LayoutHints,
 	NumberHints,

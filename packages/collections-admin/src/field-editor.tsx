@@ -12,6 +12,7 @@ import {
 	blankValue,
 	type CmsClient,
 	coerceInput,
+	fieldLabel,
 	loadAllEntries,
 	valueToArray,
 	valueToBoolean,
@@ -690,7 +691,7 @@ function ObjectWidget({ field, value, onChange, ctx }: FieldEditorProps) {
 			{subFields.map(sub => (
 				<div key={sub.name} className="nua-cadmin-object-field">
 					<div className="nua-cadmin-field-label">
-						<span>{sub.name}</span>
+						<span>{fieldLabel(sub)}</span>
 						<span className="nua-cadmin-field-type">{sub.type}</span>
 					</div>
 					<FieldEditor field={sub} value={obj[sub.name]} onChange={next => setKey(sub.name, next)} ctx={ctx} />

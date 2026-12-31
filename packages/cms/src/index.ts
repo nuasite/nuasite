@@ -525,6 +525,7 @@ export {
 	type FieldsOfOptions,
 	type FieldTree,
 	type FileHints,
+	type GroupHints,
 	type Image,
 	type ImageHints,
 	isFieldType,

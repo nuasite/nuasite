@@ -1,11 +1,12 @@
-import type {
-	CollectionDefinition,
-	CollectionEntryInfo,
-	CollectionScanReport,
-	FieldDefinition,
-	FieldType,
-	SectionTypeDefinition,
-	UnresolvedCollection,
+import {
+	capitalizeWords,
+	type CollectionDefinition,
+	type CollectionEntryInfo,
+	type CollectionScanReport,
+	type FieldDefinition,
+	type FieldType,
+	type SectionTypeDefinition,
+	type UnresolvedCollection,
 } from '@nuasite/cms-types'
 import path from 'node:path'
 import { isMap, isPair, isScalar, parse as parseYaml, parseDocument } from 'yaml'
@@ -452,7 +453,7 @@ function assembleCollectionDefinition(
 	entryInfos.sort((a, b) => (a.title ?? a.slug).localeCompare(b.title ?? b.slug))
 
 	const fields = mergeFieldObservations(Array.from(fieldMap.values()))
-	const label = collectionName.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+	const label = capitalizeWords(collectionName.replace(/[-_]/g, ' '))
 
 	return {
 		name: collectionName,

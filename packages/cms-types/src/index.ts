@@ -1075,6 +1075,12 @@ export {
 export { type CollectionNavItem, type CollectionNavOptions, type CollectionNavSection, resolveCollectionNav } from './collection-nav.ts'
 
 // ============================================================================
+// Labels derived from names: see `capitalize-words.ts` for why a plain regular expression is not enough
+// ============================================================================
+
+export { capitalizeWords } from './capitalize-words.ts'
+
+// ============================================================================
 // Slug derivation — see `slug.ts` for why the server and the clients share it
 // ============================================================================
 

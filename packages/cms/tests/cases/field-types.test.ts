@@ -59,7 +59,7 @@ describe('defineCmsSingleton — the same Astro config as defineCmsCollection', 
 	})
 })
 
-describe('n.enum — layout hints are editor-only', () => {
+describe('hints in the second argument are editor-only', () => {
 	// The hints exist purely for the scanner to read out of the config source; they must not
 	// reach the Zod schema, or a label would start deciding which values an entry may hold.
 	test('accepts and rejects exactly the same values with and without hints', () => {
@@ -73,5 +73,15 @@ describe('n.enum — layout hints are editor-only', () => {
 		expect(hinted.safeParse('tipy').success).toBe(true)
 		expect(hinted.safeParse('zruseno').success).toBe(false)
 		expect(hinted.options).toEqual(bare.options)
+	})
+
+	test('n.array and n.object accept and reject the same values with and without hints', () => {
+		const shape = { title: n.text() }
+		const bare = n.array(n.object(shape))
+		const hinted = n.array(n.object(shape, { label: 'Výhoda' }), { label: 'Výhody', help: 'Tři stačí' })
+
+		for (const value of [[], [{ title: 'A' }], [{}], [{ title: 1 }], {}, 'Výhody']) {
+			expect(hinted.safeParse(value)).toEqual(bare.safeParse(value))
+		}
 	})
 })

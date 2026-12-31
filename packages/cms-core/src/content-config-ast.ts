@@ -1565,20 +1565,13 @@ function analyzeBaseCall(node: t.CallExpression, field: ParsedField, bindings: B
 			field.type = 'select'
 			field.options = options
 		}
-		// `n.enum([…], { label, help, … })` — the value list takes the first argument, so
-		// layout hints ride in the second one; every other marker carries them in the first.
-		// A bare `z.enum([…], { message })` is unaffected: Zod's params share no key with the
-		// layout shape, so nothing is picked up.
-		const hintsArg = node.arguments[1]
-		if (hintsArg?.type === 'ObjectExpression') {
-			const layout = parseFieldLayoutFromObject(hintsArg)
-			if (layout) field.layout = layout
-		}
+		readLayoutArgument(node, field)
 		return
 	}
 
 	// (z|n).object({...})  →  nested object field
 	if ((ns === 'z' || ns === 'n') && fn === 'object') {
+		readLayoutArgument(node, field)
 		const arg = node.arguments[0]
 		if (!arg) return
 		const resolved = resolveExpression(arg, bindings)
@@ -1599,6 +1592,7 @@ function analyzeBaseCall(node: t.CallExpression, field: ParsedField, bindings: B
 
 	// (z|n).array(<inner>)  →  array; inspect the element type
 	if ((ns === 'z' || ns === 'n') && fn === 'array') {
+		readLayoutArgument(node, field)
 		const innerRaw = node.arguments[0]
 		if (!innerRaw) return
 		const inner = resolveExpression(innerRaw, bindings)
@@ -1626,6 +1620,19 @@ function analyzeBaseCall(node: t.CallExpression, field: ParsedField, bindings: B
 		if (innerField.fields) field.fields = innerField.fields
 		return
 	}
+}
+
+/**
+ * Layout hints of `n.enum([…], { label, help, … })`, `n.object({…}, {…})` and `n.array(…, {…})`: what the
+ * field holds takes the first argument, so they are in the second one; every other marker carries them in
+ * the first. A bare `z.enum([…], { message })` is unaffected: Zod's params share no key with the layout
+ * shape, so nothing is picked up.
+ */
+function readLayoutArgument(node: t.CallExpression, field: ParsedField): void {
+	const hints = node.arguments[1]
+	if (hints?.type !== 'ObjectExpression') return
+	const layout = parseFieldLayoutFromObject(hints)
+	if (layout) field.layout = layout
 }
 
 /** The section types of an `n.sections({ … })` call; one whose schema is not readable here is left out. */

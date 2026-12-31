@@ -78,6 +78,9 @@ export interface LayoutHints {
 	derivedFrom?: string | { field: string; transform?: DerivedTransform }
 }
 
+/** Layout hints of `n.object` and `n.array`. A derived value is always a string, so neither can be derived. */
+export type GroupHints = Omit<LayoutHints, 'derivedFrom'>
+
 export interface NumberHints extends LayoutHints {
 	min?: number
 	max?: number
@@ -208,10 +211,13 @@ export const n = {
 	sections: <T extends Record<string, SectionType>>(types: T) => z.array(sectionItem(types)),
 
 	// --- Zod passthroughs ---
-	/** Object schema */
-	object: <T extends z.ZodRawShape>(shape: T) => z.object(shape),
-	/** Array schema */
-	array: <T extends z.ZodTypeAny>(schema: T) => z.array(schema),
+	/** Object schema. Takes layout hints (`label`, `help`, …) as a second argument, for the editor only. */
+	object: <T extends z.ZodRawShape>(shape: T, _hints?: GroupHints) => z.object(shape),
+	/**
+	 * Array schema. Takes layout hints as a second argument, for the editor only:
+	 * `n.array(n.object({ title: n.text({ label: 'Heading' }) }), { label: 'Benefits' })`.
+	 */
+	array: <T extends z.ZodTypeAny>(schema: T, _hints?: GroupHints) => z.array(schema),
 	/**
 	 * Enum schema — a closed option list, rendered as a select.
 	 *
