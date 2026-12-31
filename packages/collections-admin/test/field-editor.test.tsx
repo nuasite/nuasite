@@ -145,4 +145,15 @@ describe('FieldEditor — field → widget mapping', () => {
 		expect(html).toContain('noindex')
 		expect(html).toContain('role="switch"')
 	})
+
+	test('array of objects → a field of an item shows its declared label, else its name', () => {
+		const fields: FieldDefinition[] = [
+			{ name: 'icon', type: 'text', required: false, label: 'Ikona' },
+			{ name: 'title', type: 'text', required: false },
+		]
+		const html = render({ name: 'benefits', type: 'array', itemType: 'object', required: false, fields }, [{ icon: 'star', title: 'Fast' }])
+		expect(html).toContain('<span>Ikona</span>')
+		expect(html).not.toContain('<span>icon</span>')
+		expect(html).toContain('<span>title</span>')
+	})
 })

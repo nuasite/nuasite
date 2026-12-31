@@ -91,7 +91,7 @@ export function SectionSettings({ apiBase, section, onSave, onClose }: {
 							{heading && <h3 class="text-xs font-medium uppercase tracking-wider text-white/60">{heading}</h3>}
 							{isButtonChoice(field)
 								? <ChoiceButtons field={field} value={value[field.name]} onChange={onChange} />
-								: <SchemaFrontmatterField field={field} fieldName={field.label} value={value[field.name]} onChange={onChange} />}
+								: <SchemaFrontmatterField field={field} value={value[field.name]} onChange={onChange} />}
 						</div>
 					)
 				})}

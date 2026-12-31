@@ -334,6 +334,23 @@ An `n.video()` value is a URL or a path, like an image. Render it with `Video` f
 <Video src={entry.data.animation} autoplay loop />
 ```
 
+### Field Labels
+
+A form names a field after its key (`coverImage` → "Cover Image" in the editor). `label` gives it a name of your own, also inside a list or a group, and `help` adds a sentence under a top-level field in the collections admin:
+
+```typescript
+n.object({
+	title: n.text({ label: 'Heading' }),
+	look: n.enum(['plain', 'dark'], { label: 'Background' }),
+	benefits: n.array(
+		n.object({ icon: n.text({ label: 'Icon name' }), text: n.textarea({ label: 'Description' }) }),
+		{ label: 'Benefits', help: 'Three are enough.' },
+	),
+})
+```
+
+`n.enum()`, `n.array()` and `n.object()` take them in the second argument, the other types in the first (`n.boolean()`, `n.color()`, `n.string()` and `n.sections()` take none yet). They are read from the config **source**, so write them as string literals, and they do not change what the schema accepts. The label of a list belongs to `n.array()`: one on the `n.object()` inside it is not shown.
+
 ### Collection Ordering
 
 Chain `.orderBy()` on any scalar field to control entry order in the collections browser:

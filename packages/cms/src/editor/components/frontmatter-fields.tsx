@@ -1,5 +1,5 @@
 import { newRepeaterItem } from '@nuasite/cms-core/editor-write-model'
-import { VIDEO_UPLOAD_ACCEPT } from '@nuasite/cms-types'
+import { capitalizeWords, VIDEO_UPLOAD_ACCEPT } from '@nuasite/cms-types'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { cn } from '../lib/cn.ts'
@@ -475,8 +475,6 @@ interface SchemaFrontmatterFieldProps {
 	entrySlug?: string
 	/** True when the schema declares a `${field.name}OpenInNewTab` companion boolean — controls toggle visibility next to URL fields. */
 	hasOpenInNewTabSibling?: boolean
-	/** The name to show; made from the field's key when absent. */
-	fieldName?: string
 }
 
 export function SchemaFrontmatterField({
@@ -486,9 +484,8 @@ export function SchemaFrontmatterField({
 	collection,
 	entrySlug,
 	hasOpenInNewTabSibling,
-	fieldName,
 }: SchemaFrontmatterFieldProps) {
-	const name = fieldName ?? formatFieldLabel(field.name)
+	const name = field.label ?? formatFieldLabel(field.name)
 	const label = field.required ? `${name} *` : name
 	const hints = field.hints
 
@@ -1048,11 +1045,7 @@ function RemoveIcon() {
 // ============================================================================
 
 export function formatFieldLabel(name: string): string {
-	return name
-		.replace(/([A-Z])/g, ' $1')
-		.replace(/[-_]/g, ' ')
-		.replace(/\b\w/g, (c) => c.toUpperCase())
-		.trim()
+	return capitalizeWords(name.replace(/([A-Z])/g, ' $1').replace(/[-_]/g, ' ')).trim()
 }
 
 export function getPlaceholder(field: FieldDefinition): string {

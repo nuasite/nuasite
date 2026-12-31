@@ -168,6 +168,8 @@ const home = defineCmsSingleton({
 `Quote.astro` takes its fields as `section` (typed by `SectionProps` of `@nuasite/cms/fields`) and marks its texts as in
 step 3. Each type needs a preset with believable content: it is what the picker puts in the page.
 
+- The form names each field by its `label`, also inside a list. A list or a group takes its own in the second argument:
+  `n.array(n.object({ icon: n.text({ label: 'Icon' }) }), { label: 'Benefits' })`. Without one it shows the key.
 - An operation is written to the file at once; texts typed into a section wait for Save.
 - The page does not reload after an operation. Write the script of a section as a
   [custom element](https://docs.astro.build/en/guides/client-side-scripts/#web-components-with-custom-elements), so that
