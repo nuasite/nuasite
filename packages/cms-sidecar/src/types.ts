@@ -60,6 +60,8 @@ export interface ConflictResponse {
 export interface UpdateEntryBody {
 	/** Frontmatter keys to merge (not replace) into the entry. */
 	frontmatter?: Record<string, unknown>
+	/** Frontmatter keys to remove from the entry. A server without the `entry.unset` feature ignores them. */
+	unset?: string[]
 	body?: string
 	/** Hash of the entry source the client edited; `409` on drift. */
 	baseHash?: string

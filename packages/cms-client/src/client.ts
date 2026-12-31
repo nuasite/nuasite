@@ -96,7 +96,10 @@ export interface CmsConflict {
 	serverBody?: string
 }
 
-/** `PATCH …/entries/:slug` — frontmatter keys are merged (not replaced). */
+/**
+ * `PATCH …/entries/:slug` — frontmatter keys are merged (not replaced): one that is left out stays as it is, one set to
+ * `undefined` (what `coerceInput` makes of a cleared date, select or number) is removed from the entry.
+ */
 export interface UpdateEntryInput {
 	frontmatter?: Record<string, unknown>
 	body?: string
@@ -410,7 +413,11 @@ export function createClient(apiBase: string): CmsClient {
 		},
 
 		async updateEntry(collection, slug, input) {
-			const response = await fetch(`${base}${entryPath(collection, slug)}`, mutationInit('PATCH', input))
+			// JSON drops an `undefined`, and the server keeps a key it is not sent, so removed keys are named on their own.
+			// Not as `null`: a server that does not know `unset` ignores it, but would write the `null` into the file.
+			const unset = Object.entries(input.frontmatter ?? {}).filter(([, value]) => value === undefined).map(([key]) => key)
+			const body = unset.length === 0 ? input : { ...input, unset }
+			const response = await fetch(`${base}${entryPath(collection, slug)}`, mutationInit('PATCH', body))
 			// A `409` carries the server version; parse and return it for the dialog.
 			if (response.status === STATUS_CONFLICT) {
 				const body: unknown = await response.json().catch(() => null)

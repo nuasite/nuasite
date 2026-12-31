@@ -95,6 +95,10 @@ bytes it moved, taken from those bytes rather than by reading the file again. `P
 `DELETE` and `POST …/rename` take that value back as an optional `baseHash` and answer `409`
 when the file changed since.
 
+`PATCH` merges the `frontmatter` it is sent and leaves every other key alone. A key is removed by
+naming it in `unset` (`{ "unset": ["date"] }`); a `null` in `frontmatter` is written as `null`.
+Servers that know `unset` advertise `entry.unset`, older ones ignore it.
+
 ## Collections the scan cannot vouch for
 
 `GET /cms/v1/collections` lists the collections the scan could read. The scan is a walk
