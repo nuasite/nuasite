@@ -171,8 +171,12 @@ const headerBar: React.CSSProperties = {
 }
 const controls: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 10, padding: '12px 16px', borderBottom: '1px solid #ececed' }
 const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8 }
+// The buttons do not shrink, so on a phone the row wraps instead of running out of the modal.
+const wrappingRow: React.CSSProperties = { ...row, flexWrap: 'wrap' }
 const input: React.CSSProperties = {
-	flex: 1,
+	flex: '1 1 120px',
+	// Without it the field keeps the browser's default width and pushes the buttons out.
+	minWidth: 0,
 	border: '1px solid #d4d4d8',
 	borderRadius: 6,
 	padding: '6px 10px',
@@ -520,7 +524,7 @@ export function MediaLibrary(
 						)
 						: null}
 
-					<div style={row}>
+					<div style={wrappingRow}>
 						<input style={input} placeholder="Search files…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
 						{media.createFolder ? <button type="button" style={btn} onClick={() => setShowNewFolder(v => !v)}>New folder</button> : null}
 						<button type="button" style={primaryBtn} disabled={unavailable || uploading} onClick={() => fileInputRef.current?.click()}>
@@ -539,14 +543,15 @@ export function MediaLibrary(
 						/>
 					</div>
 
-					<div style={{ ...row, gap: 4 }}>
+					<div style={{ ...wrappingRow, gap: 4 }}>
 						{TYPE_FILTERS.map(f => (
 							<button
 								key={f.value}
 								type="button"
 								style={{
 									...btn,
-									padding: '3px 10px',
+									// Narrower on a phone, so the tabs stay on one line down to 360 px.
+									padding: '3px min(10px, 1.9vw)',
 									fontSize: 12,
 									// Same shorthand as `btn`, not `borderColor` — mixing the two makes React
 									// warn when the selection moves and it has to drop the longhand again.
