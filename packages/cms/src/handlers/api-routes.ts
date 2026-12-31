@@ -172,6 +172,8 @@ interface CreateMarkdownBody {
 interface UpdateMarkdownBody {
 	filePath: string
 	frontmatter?: Record<string, unknown>
+	/** Frontmatter keys to remove from the file. */
+	unset?: string[]
 	content?: string
 }
 
@@ -240,6 +242,7 @@ const routeMap = new Map<string, RouteHandler>([
 			collection: entry.collection,
 			slug: entry.slug,
 			frontmatter: body.frontmatter,
+			unset: body.unset,
 			body: body.content,
 		})
 		return jsonResponse({ success: result.success, ...(result.error ? { error: result.error } : {}) })

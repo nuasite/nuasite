@@ -182,6 +182,14 @@ describe('markdown drafts', () => {
 		expect(typeof loaded?.savedAt).toBe('number')
 	})
 
+	test('a draft keeps which fields were cleared', () => {
+		saveMarkdownDraft(filePath, { title: 'Hello', date: undefined }, 'Body content')
+
+		const frontmatter = loadMarkdownDraft(filePath)?.frontmatter ?? {}
+		expect(Object.keys(frontmatter)).toEqual(['title', 'date'])
+		expect(frontmatter.date).toBeUndefined()
+	})
+
 	test('loadMarkdownDraft returns null when no draft exists', () => {
 		expect(loadMarkdownDraft(filePath)).toBeNull()
 	})

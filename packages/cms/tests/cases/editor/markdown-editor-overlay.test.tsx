@@ -105,6 +105,13 @@ test('a save sends what was typed right before it, shows it on the page and clos
 	expect(loadMarkdownDraft(FILE)).toBeNull()
 })
 
+test('a save names the cleared fields, which JSON would drop without a trace', async () => {
+	await show(openEntry)
+	await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
+	await save()
+	expect(sent.map(({ body }) => body)).toEqual([{ filePath: FILE, content: 'Old', frontmatter: { title: 'A' }, unset: ['date'] }])
+})
+
 for (const typed of ['body', 'field'] as const) {
 	test(`what is typed into the ${typed} while the entry saves stays in the editor, unsaved`, async () => {
 		await show(openEntry)

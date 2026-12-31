@@ -129,7 +129,7 @@ export function FrontmatterField({
 				<input
 					type="date"
 					value={typeof value === 'string' ? value.split('T')[0] : ''}
-					onChange={(e) => onChange((e.target as HTMLInputElement).value)}
+					onChange={(e) => onChange((e.target as HTMLInputElement).value || undefined)}
 					class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 					data-cms-ui
 				/>
@@ -470,6 +470,10 @@ export function EditModeFrontmatter({
 interface SchemaFrontmatterFieldProps {
 	field: FieldDefinition
 	value: unknown
+	/**
+	 * A cleared date, time, number, select or reference comes as `undefined`, which a save removes from the entry: the
+	 * schemas of these types refuse an empty text. Cleared text comes as `''`.
+	 */
 	onChange: (value: unknown) => void
 	/** Required when editing an `astroImage` field — routes uploads to the entry's directory. */
 	collection?: string
@@ -619,7 +623,7 @@ export function SchemaFrontmatterField({
 						required={field.required}
 						onInput={(e) => {
 							const d = (e.target as HTMLInputElement).value
-							onChange(d ? `${d}${timeSuffix}` : '')
+							onChange(d ? `${d}${timeSuffix}` : undefined)
 						}}
 						class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 						data-cms-ui
@@ -640,7 +644,7 @@ export function SchemaFrontmatterField({
 						min={hints?.min != null ? String(hints.min) : undefined}
 						max={hints?.max != null ? String(hints.max) : undefined}
 						required={field.required}
-						onInput={(e) => onChange((e.target as HTMLInputElement).value)}
+						onInput={(e) => onChange((e.target as HTMLInputElement).value || undefined)}
 						class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 						data-cms-ui
 					/>
@@ -656,7 +660,7 @@ export function SchemaFrontmatterField({
 					min={typeof hints?.min === 'number' ? hints.min : undefined}
 					max={typeof hints?.max === 'number' ? hints.max : undefined}
 					step={hints?.step}
-					onChange={(v) => onChange(v ?? 0)}
+					onChange={onChange}
 					required={field.required}
 				/>
 			)
@@ -702,7 +706,7 @@ export function SchemaFrontmatterField({
 						value: opt,
 						label: opt,
 					}))}
-					onChange={(v) => onChange(v)}
+					onChange={(v) => onChange(v || undefined)}
 					required={field.required}
 					optionsClosed={field.optionsClosed}
 				/>
@@ -716,7 +720,7 @@ export function SchemaFrontmatterField({
 					value={(value as string) ?? ''}
 					placeholder={`Select ${nameInSentence(field)}...`}
 					options={refOptions}
-					onChange={(v) => onChange(v)}
+					onChange={(v) => onChange(v || undefined)}
 					required={field.required}
 				/>
 			)

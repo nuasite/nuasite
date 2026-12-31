@@ -92,6 +92,17 @@ function contextFor(root: string, uploadsDir: string): Omit<RouteContext, 'req' 
 	}
 }
 
+describe('POST markdown/update', () => {
+	const filePath = 'src/content/news/fair.md'
+
+	test('removes the keys in unset', async () => {
+		const root = await projectWith({ [filePath]: Buffer.from('---\ntitle: Fair\nuntil: 2026-05-04\n---\nText\n') })
+		const { body } = await callRoute('POST', 'markdown/update', contextFor(root, root), '', { filePath, frontmatter: {}, unset: ['until'] })
+		expect(body).toEqual({ success: true })
+		expect(await fs.readFile(path.join(root, filePath), 'utf8')).toBe('---\ntitle: Fair\n---\nText\n')
+	})
+})
+
 describe('GET media/project-images', () => {
 	test('the uploads directory is listed by the adapter only, never by the project scan', async () => {
 		const root = await projectWith({ 'public/uploads/up.png': PNG, 'public/assets/hero.png': PNG })
