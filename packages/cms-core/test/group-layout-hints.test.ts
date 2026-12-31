@@ -41,7 +41,8 @@ export const collections = { '${collection}': pages }
 
 	const BENEFITS = `benefits: n.array(n.object({ icon: n.text({ label: 'Ikona' }), title: n.text() }), { label: 'Výhody', help: 'Tři stačí' })`
 
-	for (const [state, entry] of [['with items in the entry', 'benefits:\n  - icon: star\n    title: Fast\n'], ['in no entry yet', 'other: x\n']] as const) {
+	const STATES = [['with items in the entry', 'benefits:\n  - icon: star\n    title: Fast\n'], ['in no entry yet', 'other: x\n']] as const
+	for (const [state, entry] of STATES) {
 		test(`a list ${state} has its label, and so has a field of its items`, async () => {
 			const benefits = named((await scan(BENEFITS, entry)).fields, 'benefits')
 			expect(benefits).toMatchObject({ type: 'array', itemType: 'object', required: true, label: 'Výhody', help: 'Tři stačí' })

@@ -343,7 +343,10 @@ n.object({
 	title: n.text({ label: 'Heading' }),
 	look: n.enum(['plain', 'dark'], { label: 'Background' }),
 	benefits: n.array(
-		n.object({ icon: n.text({ label: 'Icon name' }), text: n.textarea({ label: 'Description' }) }),
+		n.object({
+			icon: n.text({ label: 'Icon name' }),
+			text: n.textarea({ label: 'Description' }),
+		}),
 		{ label: 'Benefits', help: 'Three are enough.' },
 	),
 })
