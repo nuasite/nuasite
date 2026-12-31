@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import { cn } from '../lib/cn.ts'
 import { type PageSection, readValue, renderedVersion, type SectionChanges, type SectionValue, settingsFields } from '../section-editing.ts'
+import { showToast } from '../signals.ts'
 import { STRINGS } from '../strings.ts'
-import { formatFieldLabel, SchemaFrontmatterField } from './frontmatter-fields.tsx'
+import { clearedRequiredField, formatFieldLabel, SchemaFrontmatterField } from './frontmatter-fields.tsx'
 import { CancelButton, CloseButton, PrimaryButton } from './modal-shell.tsx'
 
 const TEXTS = STRINGS.section
@@ -101,6 +102,8 @@ export function SectionSettings({ apiBase, section, onSave, onClose }: {
 				<PrimaryButton
 					onClick={() => {
 						if (!value || !saved) return
+						const cleared = clearedRequiredField(fields, value)
+						if (cleared !== null) return showToast(STRINGS.markdown.fieldRequired(cleared), 'error')
 						setSaved(value)
 						// Refused, the values stay in the form to be saved again.
 						void onSave(changesOf(saved, value)).then(isWritten => isWritten || setSaved(saved))

@@ -172,6 +172,8 @@ interface CreateMarkdownBody {
 interface UpdateMarkdownBody {
 	filePath: string
 	frontmatter?: Record<string, unknown>
+	/** Frontmatter keys to remove from the file. */
+	unset?: string[]
 	content?: string
 }
 
@@ -235,11 +237,16 @@ const routeMap = new Map<string, RouteHandler>([
 		const body = await parseJsonRequest<UpdateMarkdownBody>(request)
 		const entry = filePathToEntry(contentDir, body.filePath)
 		if (!entry) return jsonResponse({ success: false, error: `Invalid content path: ${body.filePath}` })
+		const unset: unknown = body.unset
+		if (unset !== undefined && !(Array.isArray(unset) && unset.every(key => typeof key === 'string'))) {
+			return errorResponse('"unset" must be a list of frontmatter keys')
+		}
 		// cms-core's updateEntry resolves component definitions internally for MDX imports.
 		const result = await core.updateEntry({
 			collection: entry.collection,
 			slug: entry.slug,
 			frontmatter: body.frontmatter,
+			unset: body.unset,
 			body: body.content,
 		})
 		return jsonResponse({ success: result.success, ...(result.error ? { error: result.error } : {}) })

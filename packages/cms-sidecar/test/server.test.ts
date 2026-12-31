@@ -532,6 +532,27 @@ describe('cms-sidecar HTTP server (/cms/v1)', () => {
 		expect(detail.frontmatter.title?.value).toBe('Hello Edited')
 	})
 
+	test('PATCH …/entries/:slug removes the keys in unset', async () => {
+		const { server, root } = await freshServer()
+		const file = path.join(root, 'src/content/news/fair.yaml')
+		await fs.mkdir(path.dirname(file), { recursive: true })
+		await fs.writeFile(file, 'title: Fair\nuntil: 2026-05-04\n')
+
+		const res = await call(server, 'PATCH', '/collections/news/entries/fair', { frontmatter: {}, unset: ['until'] })
+
+		expect(res.status).toBe(200)
+		expect(await fs.readFile(file, 'utf8')).toBe('title: Fair\n')
+	})
+
+	test('PATCH …/entries/:slug refuses an unset that is not a list of keys', async () => {
+		const { server } = await freshServer()
+		for (const unset of ['title', [1], { title: true }, null]) {
+			const res = await call(server, 'PATCH', '/collections/blog/entries/hello-world', { frontmatter: {}, unset })
+			expect(res.status).toBe(400)
+			expect(await jsonOf<ApiError>(res)).toEqual({ error: '"unset" must be a list of frontmatter keys', code: 'validation' })
+		}
+	})
+
 	test('DELETE …/entries/:slug removes the entry', async () => {
 		const { server } = await freshServer()
 		const res = await call(server, 'DELETE', '/collections/blog/entries/draft-post')

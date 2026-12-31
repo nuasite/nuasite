@@ -580,7 +580,10 @@ export interface CreateEntryInput {
 export interface UpdateEntryInput {
 	collection: string
 	slug: string
+	/** Keys to merge into the entry. A key that is left out stays as it is. */
 	frontmatter?: Record<string, unknown>
+	/** Top-level keys to remove from the entry: JSON has no `undefined`, so a cleared value cannot travel in `frontmatter`. */
+	unset?: string[]
 	body?: string
 	/** Find the items of a changed list again and leave the text of those that stayed, for a list of sections of a page. */
 	keepListItems?: boolean
@@ -692,7 +695,11 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 
 	// The incoming patch only — never the merged record. Cleaning what is already on disk would
 	// rewrite lists this edit never touched, and a save must change what the editor changed.
-	const patch = input.frontmatter === undefined ? undefined : withoutBlankArrayItems(input.frontmatter)
+	// A removed key goes on as `undefined`: the required check then sees it as blank, and no writer below writes it.
+	const patch = {
+		...withoutBlankArrayItems(input.frontmatter ?? {}),
+		...Object.fromEntries((input.unset ?? []).map(key => [key, undefined])),
+	}
 
 	try {
 		if (isDataFile(sourcePath)) {
@@ -704,7 +711,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 			// still refreshes the derived one. Ahead of the required check for the same reason
 			// as in `createEntry`. The patch goes along so a write that never touches a source
 			// leaves the value the author put there alone — see `shouldRecomputeOnUpdate`.
-			const resolved = await applyDerivedFields(deps, input.collection, merged, patch ?? {})
+			const resolved = await applyDerivedFields(deps, input.collection, merged, patch)
 
 			// Validate the merged result, not the incoming patch: a patch that omits a
 			// required field is fine when the file already carries it, and a patch that
@@ -735,7 +742,7 @@ export async function updateEntry(deps: EntryOpsDeps, input: UpdateEntryInput): 
 			// Same rule as the data branch: recompute the derived fields off the merged
 			// frontmatter — bounded by the patch, so a body-only save rewrites nothing — then
 			// validate what is actually going to disk.
-			const resolvedFrontmatter = await applyDerivedFields(deps, input.collection, mergedFrontmatter, patch ?? {})
+			const resolvedFrontmatter = await applyDerivedFields(deps, input.collection, mergedFrontmatter, patch)
 
 			const missing = await missingRequiredFields(deps, input.collection, resolvedFrontmatter)
 			if (missing.length > 0) {

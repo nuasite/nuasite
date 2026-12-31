@@ -62,6 +62,7 @@ export const SIDECAR_FEATURES: readonly string[] = [
 	'entries.pagination',
 	'entry.crud',
 	'entry.rename',
+	'entry.unset',
 	'entry.array',
 	'entry.asset',
 	'project.asset',
@@ -191,6 +192,10 @@ async function parseOptionalJson<T>(req: Request): Promise<{ ok: true; value: T 
 
 function isOptionalHash(value: unknown): value is string | undefined {
 	return value === undefined || (typeof value === 'string' && value !== '')
+}
+
+function isOptionalKeyList(value: unknown): value is string[] | undefined {
+	return value === undefined || (Array.isArray(value) && value.every(key => typeof key === 'string'))
 }
 
 /** A JSON object, the only shape a request body takes. */
@@ -736,6 +741,7 @@ export function createServer(opts: CreateServerOptions): CmsSidecarServer {
 					collection,
 					slug,
 					frontmatter: body.frontmatter,
+					unset: body.unset,
 					body: body.body,
 				})
 			} catch (cause) {
@@ -944,6 +950,7 @@ export function createServer(opts: CreateServerOptions): CmsSidecarServer {
 	async function updateEntryRoute(collection: string, slug: string, req: Request): Promise<Response> {
 		const parsed = await parseJson<UpdateEntryBody>(req)
 		if (!parsed.ok) return parsed.response
+		if (!isOptionalKeyList(parsed.value.unset)) return error('validation', '"unset" must be a list of frontmatter keys')
 		return patchEntry(collection, slug, parsed.value)
 	}
 

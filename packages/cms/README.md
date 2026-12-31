@@ -77,7 +77,7 @@ When no `proxy` is configured, the integration spins up a local API at `/_nua/cm
 | POST    | `/_nua/cms/insert-component`  | Insert a component before/after a reference            |
 | POST    | `/_nua/cms/remove-component`  | Remove a component from the page                       |
 | GET     | `/_nua/cms/markdown/content`  | Read markdown file content + frontmatter               |
-| POST    | `/_nua/cms/markdown/update`   | Update markdown file (partial frontmatter merge)       |
+| POST    | `/_nua/cms/markdown/update`   | Update markdown file (frontmatter merge, `unset` keys) |
 | POST    | `/_nua/cms/markdown/create`   | Create a new markdown file in a collection             |
 | GET     | `/_nua/cms/media/list`        | List uploaded media files                              |
 | POST    | `/_nua/cms/media/upload`      | Upload a file (multipart/form-data)                    |

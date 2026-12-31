@@ -1065,8 +1065,10 @@ function deepEqual(a: unknown, b: unknown): boolean {
 	}
 	const aObj = a as Record<string, unknown>
 	const bObj = b as Record<string, unknown>
-	const aKeys = Object.keys(aObj)
-	if (aKeys.length !== Object.keys(bObj).length) return false
+	// A cleared field is `undefined` in a draft, and is not in the file at all.
+	const heldKeys = (obj: Record<string, unknown>) => Object.keys(obj).filter(k => obj[k] !== undefined)
+	const aKeys = heldKeys(aObj)
+	if (aKeys.length !== heldKeys(bObj).length) return false
 	return aKeys.every((k) => deepEqual(aObj[k], bObj[k]))
 }
 

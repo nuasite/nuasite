@@ -360,19 +360,22 @@ export async function getMarkdownContent(
 }
 
 /**
- * Update markdown page content
+ * Update markdown page content. A frontmatter key set to `undefined` (a cleared field) is removed from the file; one that
+ * is left out stays as it is.
  */
 export async function updateMarkdownPage(
 	apiBase: string,
 	request: UpdateMarkdownPageRequest,
 ): Promise<UpdateMarkdownPageResponse> {
+	// JSON drops an `undefined`, and the server keeps a key it is not sent, so removed keys are named on their own.
+	const unset = Object.entries(request.frontmatter ?? {}).filter(([, value]) => value === undefined).map(([key]) => key)
 	const res = await fetchWithTimeout(`${apiBase}/markdown/update`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: {
 			'Content-Type': 'application/json',
 		},
-		body: JSON.stringify(request),
+		body: JSON.stringify(unset.length === 0 ? request : { ...request, unset }),
 	})
 
 	if (!res.ok) {

@@ -6,7 +6,7 @@ import { act } from 'preact/test-utils'
 import { MarkdownEditorOverlay } from '../../../src/editor/components/markdown-editor-overlay'
 import * as signals from '../../../src/editor/signals'
 import { loadMarkdownDraft, saveMarkdownDraft } from '../../../src/editor/storage'
-import type { CollectionDefinition } from '../../../src/types'
+import type { CollectionDefinition, FieldDefinition } from '../../../src/types'
 
 const FILE = 'src/content/posts/a.md'
 const POSTS: CollectionDefinition = {
@@ -103,6 +103,84 @@ test('a save sends what was typed right before it, shows it on the page and clos
 	expect(signals.isMarkdownEditorOpen.value).toBe(false)
 	expect(document.querySelector('article')!.textContent).toBe('Old text')
 	expect(loadMarkdownDraft(FILE)).toBeNull()
+})
+
+test('a save names the cleared fields, which JSON would drop without a trace', async () => {
+	await show(openEntry)
+	await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
+	await save()
+	expect(sent.map(({ body }) => body)).toEqual([{ filePath: FILE, content: 'Old', frontmatter: { title: 'A' }, unset: ['date'] }])
+})
+
+const nestedWith = (weight: FieldDefinition): CollectionDefinition => ({
+	...POSTS,
+	fields: [
+		{ name: 'title', type: 'text', required: true },
+		{ name: 'seo', type: 'object', required: false, fields: [weight, { name: 'until', type: 'date', required: false }] },
+		{ name: 'items', type: 'array', itemType: 'object', required: false, fields: [weight] },
+	],
+})
+const NESTED = nestedWith({ name: 'weight', type: 'number', required: true, requiredDeclared: true })
+/** As the scan gives it for a collection with no config: `required` says only that every entry has it. */
+const INFERRED = nestedWith({ name: 'weight', type: 'number', required: true })
+const nestedCases = [
+	{ frontmatter: { seo: { weight: 5 } }, label: 'Seo > Weight' },
+	{ frontmatter: { items: [{ weight: 5 }] }, label: 'Items > 1 > Weight' },
+]
+for (const { frontmatter, label } of nestedCases) {
+	test(`a required number cleared inside an entry is refused by name: ${label}`, async () => {
+		await show(() => {
+			openEntry()
+			signals.markdownEditorState.value = { ...signals.markdownEditorState.value, collectionDefinition: NESTED }
+			signals.updateMarkdownFrontmatter(frontmatter)
+		})
+		if (!root.querySelector('input[type="number"]')) {
+			await act(() => [...root.querySelectorAll('button')].find(button => /metadata/i.test(button.textContent + button.title))!.click())
+		}
+		const type = (value: string) =>
+			act(() => {
+				// The object is shown even when the entry has none; the items come after it.
+				const input = [...root.querySelectorAll<HTMLInputElement>('input[type="number"]')].at(-1)!
+				input.value = value
+				input.dispatchEvent(new Event('input', { bubbles: true }))
+			})
+		const submit = () => act(() => void root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+		await type('')
+		await submit()
+		expect(sent).toEqual([])
+		expect(signals.toasts.value.map(({ message }) => message)).toEqual([`Field "${label}" is required`])
+
+		await type('7')
+		await save()
+		expect(sent).toHaveLength(1)
+	})
+}
+
+test('a number no schema declares required can be cleared inside an object and a list item', async () => {
+	await show(() => {
+		openEntry()
+		signals.markdownEditorState.value = { ...signals.markdownEditorState.value, collectionDefinition: INFERRED }
+		signals.updateMarkdownFrontmatter({ seo: { weight: undefined }, items: [{ weight: undefined }] })
+	})
+	await save()
+	expect(sent[0]?.body.frontmatter).toEqual({ title: 'A', seo: {}, items: [{}] })
+})
+
+test('an optional date cleared inside an object is saved without it', async () => {
+	await show(() => {
+		openEntry()
+		signals.markdownEditorState.value = { ...signals.markdownEditorState.value, collectionDefinition: NESTED }
+		signals.updateMarkdownFrontmatter({ seo: { weight: 5, until: undefined } })
+	})
+	await save()
+	expect(sent[0]?.body.frontmatter).toEqual({ title: 'A', seo: { weight: 5 } })
+})
+
+test('a required number cleared in a list item of a new entry is refused', async () => {
+	await show(() => signals.openMarkdownEditorForNewPage('posts', NESTED))
+	await act(() => signals.updateMarkdownFrontmatter({ title: 'New post', items: [{ weight: undefined }] }))
+	await act(() => void root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+	expect(sent).toEqual([])
 })
 
 for (const typed of ['body', 'field'] as const) {

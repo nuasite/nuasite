@@ -121,6 +121,14 @@ describe('createClient — mutations', () => {
 		expect(call?.body).toEqual({ frontmatter: { title: 'Hi' }, body: 'B', baseHash: 'sha256:old' })
 	})
 
+	test('updateEntry names the keys set to undefined, which JSON would drop without a trace', async () => {
+		const { client, calls } = withFetch([() => jsonResponse({ success: true })])
+
+		await client.updateEntry('blog', 'hello', { frontmatter: { title: 'Hi', date: undefined, note: '' } })
+
+		expect(calls[0]?.body).toEqual({ frontmatter: { title: 'Hi', note: '' }, unset: ['date'] })
+	})
+
 	test('updateEntry → 409 returns a typed conflict (not thrown)', async () => {
 		const conflict = { code: 'conflict', serverHash: 'sha256:srv', serverFrontmatter: { title: 'Server' }, serverBody: 'srv body' }
 		const { client } = withFetch([() => jsonResponse(conflict, 409)])

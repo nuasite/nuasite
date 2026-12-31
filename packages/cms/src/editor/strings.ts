@@ -149,6 +149,7 @@ export const STRINGS = {
 		initFailed: 'Failed to initialize markdown editor',
 		titleRequired: 'Please enter a title',
 		slugRequired: 'Please enter a slug',
+		fieldRequired: (field: string) => `Field "${field}" is required`,
 		pageCreated: 'Page created',
 		createFailed: 'Failed to create page',
 		createFailedDetails: (message: string) => `Create failed: ${message}`,

@@ -129,7 +129,7 @@ export function FrontmatterField({
 				<input
 					type="date"
 					value={typeof value === 'string' ? value.split('T')[0] : ''}
-					onChange={(e) => onChange((e.target as HTMLInputElement).value)}
+					onChange={(e) => onChange((e.target as HTMLInputElement).value || undefined)}
 					class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 					data-cms-ui
 				/>
@@ -470,6 +470,11 @@ export function EditModeFrontmatter({
 interface SchemaFrontmatterFieldProps {
 	field: FieldDefinition
 	value: unknown
+	/**
+	 * A cleared date, time, number, select or reference comes as `undefined`, which a save removes from the entry: the
+	 * schemas of these types refuse an empty text. Whoever saves the value refuses a required one that was cleared
+	 * (`clearedRequiredField`). Cleared text comes as `''`.
+	 */
 	onChange: (value: unknown) => void
 	/** Required when editing an `astroImage` field — routes uploads to the entry's directory. */
 	collection?: string
@@ -619,7 +624,7 @@ export function SchemaFrontmatterField({
 						required={field.required}
 						onInput={(e) => {
 							const d = (e.target as HTMLInputElement).value
-							onChange(d ? `${d}${timeSuffix}` : '')
+							onChange(d ? `${d}${timeSuffix}` : undefined)
 						}}
 						class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 						data-cms-ui
@@ -640,7 +645,7 @@ export function SchemaFrontmatterField({
 						min={hints?.min != null ? String(hints.min) : undefined}
 						max={hints?.max != null ? String(hints.max) : undefined}
 						required={field.required}
-						onInput={(e) => onChange((e.target as HTMLInputElement).value)}
+						onInput={(e) => onChange((e.target as HTMLInputElement).value || undefined)}
 						class="px-3 py-2 text-sm bg-white/10 border border-white/20 rounded-cms-sm text-white focus:outline-none focus:border-white/40"
 						data-cms-ui
 					/>
@@ -656,7 +661,7 @@ export function SchemaFrontmatterField({
 					min={typeof hints?.min === 'number' ? hints.min : undefined}
 					max={typeof hints?.max === 'number' ? hints.max : undefined}
 					step={hints?.step}
-					onChange={(v) => onChange(v ?? 0)}
+					onChange={onChange}
 					required={field.required}
 				/>
 			)
@@ -702,7 +707,7 @@ export function SchemaFrontmatterField({
 						value: opt,
 						label: opt,
 					}))}
-					onChange={(v) => onChange(v)}
+					onChange={(v) => onChange(v || undefined)}
 					required={field.required}
 					optionsClosed={field.optionsClosed}
 				/>
@@ -716,7 +721,7 @@ export function SchemaFrontmatterField({
 					value={(value as string) ?? ''}
 					placeholder={`Select ${nameInSentence(field)}...`}
 					options={refOptions}
-					onChange={(v) => onChange(v)}
+					onChange={(v) => onChange(v || undefined)}
 					required={field.required}
 				/>
 			)
@@ -1050,6 +1055,49 @@ function RemoveIcon() {
 
 export function formatFieldLabel(name: string): string {
 	return capitalizeWords(name.replace(/(\p{Lu})/gu, ' $1').replace(/[-_]/g, ' ')).trim()
+}
+
+/**
+ * Whether no required field inside an object or a list item was cleared; says which one was. The fields at the top are
+ * left to the server, which checks them itself and fills some of them in.
+ */
+export function hasNestedRequiredFields(fields: FieldDefinition[], frontmatter: Record<string, unknown>): boolean {
+	const cleared = clearedRequiredField(fields.map(field => ({ ...field, requiredDeclared: false })), frontmatter)
+	if (cleared !== null) showToast(STRINGS.markdown.fieldRequired(cleared), 'error')
+	return cleared === null
+}
+
+/**
+ * The first field the user cleared in `value` that the schema declares required, by its labels ("Seo > Weight",
+ * "Items > 2 > N"), or `null`. A form leaves a cleared field in the value as `undefined`; a required one that was never
+ * there is not reported, so an entry can be filled in part by part.
+ */
+export function clearedRequiredField(fields: FieldDefinition[], value: unknown): string | null {
+	if (typeof value !== 'object' || value === null) return null
+	const values = new Map<string, unknown>(Object.entries(value))
+	for (const field of fields) {
+		if (!values.has(field.name)) continue
+		const label = field.label ?? formatFieldLabel(field.name)
+		const held = values.get(field.name)
+		if (held === undefined) {
+			if (field.requiredDeclared) return label
+			continue
+		}
+		const inside = clearedRequiredInside(field, held)
+		if (inside !== null) return `${label} > ${inside}`
+	}
+	return null
+}
+
+/** As `clearedRequiredField`, for what one object or list holds. */
+function clearedRequiredInside(field: FieldDefinition, value: unknown): string | null {
+	const fields = field.fields ?? []
+	if (!Array.isArray(value)) return clearedRequiredField(fields, value)
+	for (const [index, item] of value.entries()) {
+		const inside = clearedRequiredField(fields, item)
+		if (inside !== null) return `${index + 1} > ${inside}`
+	}
+	return null
 }
 
 /** The field's name inside a sentence: a declared label as its author wrote it, one made from the key in lower case. */

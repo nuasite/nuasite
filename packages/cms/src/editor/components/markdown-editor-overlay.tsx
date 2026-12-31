@@ -25,7 +25,7 @@ import {
 import { clearMarkdownDraft } from '../storage.ts'
 import { STRINGS } from '../strings.ts'
 import type { FieldDefinition, MarkdownPageEntry } from '../types.ts'
-import { CreateModeFrontmatter, EditModeFrontmatter } from './frontmatter-fields.tsx'
+import { CreateModeFrontmatter, EditModeFrontmatter, hasNestedRequiredFields } from './frontmatter-fields.tsx'
 import { FrontmatterSidebar, partitionFields } from './frontmatter-sidebar.tsx'
 import { MarkdownInlineEditor } from './markdown-inline-editor.tsx'
 import { CancelButton, PrimaryButton } from './modal-shell.tsx'
@@ -176,7 +176,7 @@ export function MarkdownEditorOverlay() {
 		if (isSaving) return
 		reportChangesRef.current()
 		const sent = currentMarkdownPage.value
-		if (!sent) return
+		if (!sent || !hasNestedRequiredFields(markdownEditorState.value.collectionDefinition?.fields ?? [], sent.frontmatter)) return
 		// An entry opened from the collections browser need not be the one that the page shows.
 		const isOnPage = !isDataCollection
 			&& (markdownEditorState.value.activeElementId !== null || currentPageCollection.value?.sourcePath === sent.filePath)
@@ -246,6 +246,7 @@ export function MarkdownEditorOverlay() {
 			showToast(STRINGS.markdown.slugRequired, 'error')
 			return
 		}
+		if (!hasNestedRequiredFields(opts.collectionDefinition.fields, currentPage.frontmatter)) return
 
 		setIsSaving(true)
 		try {

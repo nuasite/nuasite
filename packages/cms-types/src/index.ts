@@ -109,6 +109,12 @@ export interface FieldDefinition {
 	type: FieldType
 	/** Whether the field is required (present in all entries) */
 	required: boolean
+	/**
+	 * The `required` above was *declared*: the scan read in the content config that a missing key is refused. Absent on a
+	 * required field means it was inferred from the entries ("present in every one scanned") or that its schema could not
+	 * be read here, so a form must not refuse a save over it.
+	 */
+	requiredDeclared?: boolean
 	/** Default value for the field */
 	defaultValue?: unknown
 	/** Options for 'select' type fields */
