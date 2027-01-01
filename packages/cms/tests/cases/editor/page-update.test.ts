@@ -951,6 +951,29 @@ describe('the dev server patches the page in edit mode', () => {
 		expect(signals.dirtyImageChanges.value.map(([id, change]) => [id, change.originalSrc])).toEqual([['cms-2', '/old.png']])
 	})
 
+	test('a replaced image takes over an alt written meanwhile', async () => {
+		const withAlt = (alt: string) => ({
+			html: `<img data-cms-id="cms-0" data-cms-img="true" src="/old.png" alt="${alt}">`,
+			entries: { 'cms-0': { tag: 'img' } },
+		})
+		page = withAlt('Old')
+		await open()
+		el('cms-0').click()
+		signals.mediaLibraryState.value.insertCallback!('/new.png', '')
+		page = withAlt('Theirs')
+		updatePage()
+		await settle()
+		const shown = () => [el('cms-0').getAttribute('src'), el('cms-0').getAttribute('alt')]
+		expect(shown()).toEqual(['/new.png', 'Theirs'])
+		performUndo()
+		expect(shown()).toEqual(['/old.png', 'Theirs'])
+		performRedo()
+		expect(shown()).toEqual(['/new.png', 'Theirs'])
+		await saveAllChanges(config)
+		expect(sentUpdates.flat()).toMatchObject([{ cmsId: 'cms-0', newValue: '/new.png' }])
+		expect(sentUpdates.flat()[0]).toHaveProperty('imageChange', { newSrc: '/new.png' })
+	})
+
 	test('links stay disabled', async () => {
 		updatePage()
 		const click = new MouseEvent('click', { bubbles: true, cancelable: true })

@@ -110,9 +110,8 @@ export function MediaLibrary() {
 	const handleSelectImage = useCallback(
 		(item: MediaItem) => {
 			if (insertCallback) {
-				// `??`, not `||`: an annotation of '' is a deliberately empty alt.
-				const alt = item.annotation ?? (item.filename || 'Image')
-				insertCallback(item.url, alt)
+				// An item without a description passes none: its file name does not describe the image.
+				insertCallback(item.url, item.annotation ?? '')
 				handleClose()
 			}
 		},

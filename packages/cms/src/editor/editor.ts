@@ -839,13 +839,13 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null, kn
 
 		const savedImageEdits: SavedImageEdits = {}
 		for (const [id, { el }, change] of images) {
-			const { newSrc, newAlt } = change
+			const { newSrc } = change
 			const src = el.getAttribute('src') ?? ''
 			const alt = el.getAttribute('alt') ?? ''
 			if (isIntact(el, id)) savedImageEdits[id] = change
-			else if (src !== newSrc || alt !== newAlt) {
+			else if (src !== newSrc) {
 				if (src !== change.originalSrc) noteOther(id)
-				savedImageEdits[id] = { originalSrc: src, newSrc, originalAlt: alt, newAlt, originalSrcSet: el.getAttribute('srcset') ?? '' }
+				savedImageEdits[id] = { originalSrc: src, newSrc, originalAlt: alt, newAlt: alt, originalSrcSet: el.getAttribute('srcset') ?? '' }
 			}
 		}
 
@@ -1948,10 +1948,8 @@ async function saveDirtyChanges(
 				sourcePath: entry?.sourcePath ?? '',
 				sourceLine: entry?.sourceLine ?? 0,
 				sourceSnippet: entry?.sourceSnippet ?? '',
-				imageChange: {
-					newSrc: change.newSrc,
-					newAlt: change.newAlt,
-				},
+				// The alt is not sent: the server would write the rendered text over an expression in the source.
+				imageChange: { newSrc: change.newSrc },
 			})
 		})
 
@@ -2116,8 +2114,7 @@ async function saveDirtyChanges(
 				signals.updatePendingImageChange(cmsId, (c) => ({
 					...c,
 					originalSrc: sent.newSrc,
-					originalAlt: sent.newAlt,
-					isDirty: !isSameEdit([sent.newSrc, sent.newAlt], [c.newSrc, c.newAlt]),
+					isDirty: sent.newSrc !== c.newSrc,
 				}))
 			})
 
@@ -2361,16 +2358,16 @@ function setupImageClickHandler(
 	if (!signals.pendingImageChanges.value.has(cmsId)) {
 		// Restore saved edit if present
 		if (savedEdit) {
+			// The alt is the page's: one stored by an earlier editor can be a file name.
 			el.src = savedEdit.newSrc
-			el.alt = savedEdit.newAlt
 			// Clear srcset so browser uses the new src
 			el.removeAttribute('srcset')
 			signals.setPendingImageChange(cmsId, {
 				element: el,
 				originalSrc: savedEdit.originalSrc,
 				newSrc: savedEdit.newSrc,
-				originalAlt: savedEdit.originalAlt,
-				newAlt: savedEdit.newAlt,
+				originalAlt,
+				newAlt: originalAlt,
 				originalSrcSet: savedEdit.originalSrcSet ?? originalSrcSet,
 				isDirty: true,
 			})
@@ -2397,8 +2394,9 @@ function setupImageClickHandler(
 		logDebug(config.debug, 'Image element clicked:', cmsId)
 
 		// Open media library with callback to handle image replacement
-		signals.openMediaLibraryWithCallback((url: string, alt: string) => {
-			logDebug(config.debug, 'Image replacement selected:', { cmsId, url, alt })
+		// A replacement keeps the alt: it describes this use of the image, and the dialog has no field to show a new one in.
+		signals.openMediaLibraryWithCallback((url: string) => {
+			logDebug(config.debug, 'Image replacement selected:', { cmsId, url })
 
 			// Record undo action before mutation
 			const currentChange = signals.getPendingImageChange(cmsId)
@@ -2408,9 +2406,7 @@ function setupImageClickHandler(
 					cmsId,
 					element: el,
 					previousSrc: currentChange.newSrc,
-					previousAlt: currentChange.newAlt,
 					currentSrc: url,
-					currentAlt: alt || currentChange.originalAlt,
 					wasDirty: currentChange.isDirty,
 				})
 			}
@@ -2419,9 +2415,6 @@ function setupImageClickHandler(
 			el.src = url
 			// Clear srcset so browser uses the new src
 			el.removeAttribute('srcset')
-			if (alt) {
-				el.alt = alt
-			}
 
 			// Track the change
 			const isDirty = url !== (currentChange?.originalSrc ?? originalSrc)
@@ -2429,7 +2422,6 @@ function setupImageClickHandler(
 			signals.updatePendingImageChange(cmsId, (change) => ({
 				...change,
 				newSrc: url,
-				newAlt: alt || change.originalAlt,
 				isDirty,
 			}))
 

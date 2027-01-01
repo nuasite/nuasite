@@ -681,9 +681,7 @@ export interface UndoImageAction {
 	cmsId: string
 	element: HTMLImageElement
 	previousSrc: string
-	previousAlt: string
 	currentSrc: string
-	currentAlt: string
 	wasDirty: boolean
 }
 

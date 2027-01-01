@@ -363,7 +363,8 @@ export function MarkdownInlineEditor({
 			})
 
 			if (result.success && result.url) {
-				const alt = result.annotation || file.name.replace(/\.[^/.]+$/, '') || 'Image'
+				// Empty rather than the file name, which does not describe the image.
+				const alt = result.annotation ?? ''
 				const imageMarkdown = `\n\n![${alt}](${result.url})\n\n`
 
 				// Insert at cursor position
