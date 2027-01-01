@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
 	createMarkdownPage,
 	deleteMedia,
@@ -14,11 +14,6 @@ const mockConfig: CmsConfig = {
 	highlightColor: '#005AE0',
 	debug: false,
 }
-
-afterEach(() => {
-	// @ts-expect-error - resetting global
-	global.fetch = undefined
-})
 
 describe('createMarkdownPage', () => {
 	test('sends POST request to /markdown/create endpoint', async () => {
