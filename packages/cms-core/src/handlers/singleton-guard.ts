@@ -11,14 +11,19 @@ import path from 'node:path'
 import { normalizeBasePath } from '../base-path.ts'
 import { DEFAULT_ENTRY_PATTERN } from '../check-entries.ts'
 import { globLoaderFiles, portRunsLoaderPattern } from '../collection-scanner.ts'
-import { type DeclaredCollection, type ParseCache, type ParsedCollection, readContentConfig } from '../content-config-ast.ts'
+import { type DeclaredCollection, type DeclaredSingleton, type ParseCache, readContentConfig } from '../content-config-ast.ts'
 import { globToRegExp } from '../fs/glob.ts'
 import type { CmsFileSystem } from '../fs/types.ts'
 
-interface SingletonGuardDeps {
+export interface SingletonGuardDeps {
 	fs: CmsFileSystem
 	contentDir: string
 	parseCache: ParseCache
+	/**
+	 * Keeps every other mutation that touches a singleton waiting until this one is committed, so that two at once
+	 * do not each count the entries before the other's write. Resolves to `false` when the wait was given up.
+	 */
+	holdSingletons?: () => Promise<boolean>
 }
 
 interface Singleton {
@@ -32,15 +37,36 @@ interface Singleton {
 
 const ENTRY_FILE = /\.(?:mdx?|json|ya?ml)$/
 
-/** Why the entry at `sourcePath` must stay where it is, or `null` when no singleton loads it. */
+const BUSY = 'Another change of a single entry has not finished in time; nothing was changed. Try again.'
+
+/**
+ * Why the entry at `sourcePath` must stay where it is, or `null` when it may go: no singleton loads it, or the
+ * singleton keeps another entry (one that ended up with several has to be brought back to one). `moved` is what goes
+ * with the entry, the folder in a layout where the folder carries its name.
+ */
 export async function refusalOfSingletonLoss(
 	deps: SingletonGuardDeps,
 	collection: string,
 	sourcePath: string,
 	action: 'deleted' | 'renamed',
+	moved = sourcePath,
 ): Promise<string | null> {
-	const owner = (await readSingletons(deps)).find(one => one.patterns === null ? one.name === collection : loads(one.base, one.patterns, sourcePath))
-	return owner ? `"${owner.label}" is a single entry that the site depends on, so it cannot be ${action}. You can edit it instead.` : null
+	const isFolder = moved !== sourcePath
+	const loadsEntry = (one: Singleton) => one.patterns === null ? one.name === collection : loads(one.base, one.patterns, sourcePath)
+	const concerned = (await readSingletons(deps)).filter(one => isFolder || loadsEntry(one))
+	if (concerned.length === 0) return null
+	if (!await holdSingletons(deps)) return BUSY
+
+	for (const one of concerned) {
+		// Without its patterns there is no telling which of the files are its own.
+		const files = one.patterns === null ? [] : await entryFiles(deps.fs, one)
+		const remaining = files.filter(file => !isWithin(moved, file))
+		const losesEntry = loadsEntry(one) || remaining.length < files.length
+		if (losesEntry && remaining.length === 0) {
+			return `"${one.label}" is a single entry that the site depends on, so it cannot be ${action}. You can edit it instead.`
+		}
+	}
+	return null
 }
 
 /**
@@ -48,17 +74,26 @@ export async function refusalOfSingletonLoss(
  * `collection` is the one the entry is created in; a move into place names none.
  */
 export async function refusalOfSingletonAddition(deps: SingletonGuardDeps, targetPath: string, collection?: string): Promise<string | null> {
-	for (const one of await readSingletons(deps)) {
-		if (one.name !== collection && !(one.patterns && loads(one.base, one.patterns, targetPath))) continue
+	const concerned = (await readSingletons(deps)).filter(one =>
+		one.name === collection || (one.patterns !== null && loads(one.base, one.patterns, targetPath))
+	)
+	if (concerned.length === 0) return null
+	if (!await holdSingletons(deps)) return BUSY
+
+	for (const one of concerned) {
 		const [existing] = await entryFiles(deps.fs, one)
 		if (existing !== undefined) return `"${one.label}" can have only one entry, and it already has one: ${existing}`
 	}
 	return null
 }
 
+async function holdSingletons(deps: SingletonGuardDeps): Promise<boolean> {
+	return deps.holdSingletons === undefined || await deps.holdSingletons()
+}
+
 async function readSingletons(deps: SingletonGuardDeps): Promise<Singleton[]> {
-	const { parsed, declared } = await readContentConfig(deps.fs, deps.parseCache)
-	return [...parsed.values()].filter(one => one.singleton).map(one => ({
+	const { singletons, declared } = await readContentConfig(deps.fs, deps.parseCache)
+	return singletons.map(one => ({
 		name: one.name,
 		label: one.label ?? one.name,
 		...loaderOf(deps, one, declared.find(({ name }) => name === one.name)),
@@ -67,17 +102,22 @@ async function readSingletons(deps: SingletonGuardDeps): Promise<Singleton[]> {
 
 function loaderOf(
 	deps: SingletonGuardDeps,
-	parsed: ParsedCollection,
+	singleton: DeclaredSingleton,
 	declared: DeclaredCollection | undefined,
 ): Pick<Singleton, 'base' | 'patterns'> {
 	if (declared?.loaderFile !== undefined) return { base: '.', patterns: [normalizeBasePath(declared.loaderFile)] }
-	const base = normalizeBasePath(parsed.loaderBase ?? declared?.loaderBase ?? `${deps.contentDir}/${parsed.name}`)
+	const base = normalizeBasePath(singleton.loaderBase ?? declared?.loaderBase ?? `${deps.contentDir}/${singleton.name}`)
 	if (declared?.noLoader) return { base, patterns: [DEFAULT_ENTRY_PATTERN] }
-	const patterns = parsed.loaderPattern === undefined ? declared?.loaderPatterns : [parsed.loaderPattern]
+	const patterns = singleton.loaderPattern === undefined ? declared?.loaderPatterns : [singleton.loaderPattern]
 	return { base, patterns: patterns?.every(portRunsLoaderPattern) ? patterns : null }
 }
 
 const isNegated = (pattern: string): boolean => pattern.startsWith('!')
+
+/** Whether `file` is `moved` or lies in it. Case aside, as in {@link loads}. */
+function isWithin(moved: string, file: string): boolean {
+	return `${file}/`.toLowerCase().startsWith(`${moved}/`.toLowerCase())
+}
 
 /** Whether a loader with these patterns loads `file`; a `!` pattern takes files out again. */
 function loads(base: string, patterns: string[], file: string): boolean {

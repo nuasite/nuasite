@@ -23,7 +23,7 @@ import type { CmsFileSystem } from '../fs/types.ts'
 import { mimeFromExt } from '../media/mime.ts'
 import { computeDerivedFieldUpdates, isPlainRecord, relativeImportPath, slugify } from '../shared.ts'
 import { editYamlSource, stringifyJsonLike } from './edit-in-place.ts'
-import { refusalOfSingletonAddition, refusalOfSingletonLoss } from './singleton-guard.ts'
+import { refusalOfSingletonAddition, refusalOfSingletonLoss, type SingletonGuardDeps } from './singleton-guard.ts'
 
 /** Frontmatter file extensions that hold markdown content (vs. pure data files). */
 const MARKDOWN_EXTENSIONS = ['md', 'mdx'] as const
@@ -42,10 +42,7 @@ export interface GetEntryResult {
 /** Keeps a byte order mark, as a text read of the file does, so the parse sees what it always saw. */
 const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
-export interface EntryOpsDeps {
-	fs: CmsFileSystem
-	contentDir: string
-	parseCache: ParseCache
+export interface EntryOpsDeps extends SingletonGuardDeps {
 	/** Directories to scan for Astro components when resolving MDX imports. */
 	componentDirs: string[]
 	/** Resolve component definitions internally (MDX import injection). */
@@ -823,7 +820,8 @@ export async function renameEntry(deps: EntryOpsDeps, collection: string, from: 
 		return { success: true, sourcePath: newSourcePath }
 	}
 
-	const refusal = await refusalOfSingletonLoss(deps, collection, sourcePath, 'renamed') ?? await refusalOfSingletonAddition(deps, newSourcePath)
+	const refusal = await refusalOfSingletonLoss(deps, collection, sourcePath, 'renamed', moveFrom)
+		?? await refusalOfSingletonAddition(deps, newSourcePath)
 	if (refusal) return { success: false, error: refusal }
 
 	if (await deps.fs.exists(moveTo)) {

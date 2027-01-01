@@ -131,6 +131,114 @@ export const collections = { site, blog }
 		expect(await files()).toEqual(['post-1.json', 'post-2.json', 'site.json'])
 	})
 
+	const ANY = `glob({ pattern: '*.json', base: './src/content/site' })`
+
+	test('one that ended up with several entries is brought back to one, and keeps that one', async () => {
+		await declare(ANY)
+		await write('src/content/site/a.json', '{ "name": "A" }')
+		await write('src/content/site/b.json', '{ "name": "B" }')
+		expect((await create('c')).success).toBe(false)
+		expect((await core().deleteEntry('site', 'site')).success).toBe(true)
+		expect((await core().deleteEntry('site', 'a')).success).toBe(true)
+		expect((await core().deleteEntry('site', 'b')).error).toContain('cannot be deleted')
+		// On a case-insensitive disk this is the same file.
+		expect((await core().deleteEntry('site', 'B')).success).toBe(false)
+		expect(await files()).toEqual(['b.json'])
+	})
+
+	test('a private file beside it is no entry that could take its place', async () => {
+		await declare(ANY)
+		await write('src/content/site/_draft.json', '{ "name": "Draft" }')
+		expect((await core().deleteEntry('site', 'site')).success).toBe(false)
+		expect((await core().deleteEntry('site', '_draft')).success).toBe(true)
+		expect(await files()).toEqual(['site.json'])
+	})
+
+	describe.each([['directly', false], ['through a commit', true]])('two mutations at once, written %s', (_, staged) => {
+		const shared = () => {
+			const disk = createNodeFs(root)
+			if (!staged) return createCmsCore(disk)
+			return createCmsCore(disk, {
+				commit: async ({ changes }) => {
+					await Bun.sleep(20)
+					for (const change of changes) {
+						if (change.kind === 'write') await disk.writeFile(change.path, change.content)
+						else await disk.remove(change.path)
+					}
+				},
+			})
+		}
+
+		test('create one entry', async () => {
+			await declare(ANY)
+			await fs.rm(path.join(root, SITE))
+			const one = shared()
+			const results = await Promise.all(
+				['a', 'b', 'c'].map(slug => one.createEntry({ collection: 'site', slug, frontmatter: { name: slug }, fileExtension: 'json' })),
+			)
+			expect(results.filter(result => result.success)).toHaveLength(1)
+			expect(await files()).toHaveLength(1)
+		})
+
+		test('delete all but one', async () => {
+			await declare(ANY)
+			await write('src/content/site/a.json', '{ "name": "A" }')
+			const one = shared()
+			const results = await Promise.all(['site', 'a'].map(slug => one.deleteEntry('site', slug)))
+			expect(results.filter(result => result.success)).toHaveLength(1)
+			expect(await files()).toHaveLength(1)
+		})
+	})
+
+	test('a commit that fails does not keep the next mutation waiting', async () => {
+		await fs.rm(path.join(root, SITE))
+		let commits = 0
+		const one = createCmsCore(createNodeFs(root), {
+			commit: async () => {
+				if (++commits === 1) throw new Error('conflict')
+			},
+		})
+		const add = () => one.createEntry({ collection: 'site', slug: 'site', frontmatter: { name: 'A' }, fileExtension: 'json' })
+		await expect(add()).rejects.toThrow('conflict')
+		expect((await add()).success).toBe(true)
+	})
+
+	test('is kept when its schema is imported and its loader takes a list of patterns', async () => {
+		await write(
+			'src/content.config.ts',
+			`import { defineCmsSingleton } from '@nuasite/cms'
+import { glob } from 'astro/loaders'
+import { siteSchema } from './schemas'
+const site = defineCmsSingleton({ loader: glob({ pattern: ['site.json', '!old.json'], base: './src/content/site' }), schema: siteSchema })
+export const collections = { site }
+`,
+		)
+		expect((await core().deleteEntry('site', 'site')).success).toBe(false)
+		expect((await core().renameEntry('site', 'site', 'other')).success).toBe(false)
+		expect(await files()).toEqual(['site.json'])
+	})
+
+	test('does not move away with the folder of another entry', async () => {
+		await declare(
+			`glob({ pattern: 'home/settings.json', base: './src/content/posts' })`,
+			`glob({ pattern: '*/index.md', base: './src/content/posts' })`,
+		)
+		await write('src/content/posts/home/index.md', '---\ntitle: Home\n---\n')
+		await write('src/content/posts/home/settings.json', '{ "name": "Home" }')
+		await write('src/content/posts/other/index.md', '---\ntitle: Other\n---\n')
+		expect((await core().renameEntry('posts', 'home', 'start')).error).toContain('cannot be renamed')
+		expect((await core().renameEntry('posts', 'other', 'another')).success).toBe(true)
+		expect(await files('src/content/posts')).toEqual(['another', 'home'])
+	})
+
+	test('an entry whose name only ends like the one of a singleton is not its entry', async () => {
+		await declare(`glob({ pattern: '**/site.json', base: './src/content' })`)
+		await write('src/content/blog/website.json', '{ "title": "Website" }')
+		expect((await core().renameEntry('blog', 'website', 'webpage')).success).toBe(true)
+		expect((await core().deleteEntry('blog', 'webpage')).success).toBe(true)
+		expect((await core().deleteEntry('site', 'site')).success).toBe(false)
+	})
+
 	test('an ordinary collection with one entry is not a singleton', async () => {
 		expect((await core().renameEntry('blog', 'hello', 'bye')).success).toBe(true)
 		expect((await create('second', 'blog')).success).toBe(true)
