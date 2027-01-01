@@ -359,6 +359,40 @@ export async function getMarkdownContent(
 	return res.json()
 }
 
+/** The keys of the fields the user cleared: a form leaves them in the frontmatter as `undefined`. */
+function clearedKeys(frontmatter: Record<string, unknown>): string[] {
+	return Object.keys(frontmatter).filter(key => frontmatter[key] === undefined)
+}
+
+/**
+ * The cleared fields that the page server would keep in the file, with the values it has there.
+ *
+ * Servers before 0.73.0-beta.13 ignore `unset`, answer a save with success all the same, and have no other request that
+ * removes a key. What tells them apart is a malformed `unset` for a file that does not exist: a server that knows it
+ * refuses it, an older one looks for the file. Neither writes anything.
+ */
+export async function readUnremovableFields(
+	apiBase: string,
+	filePath: string,
+	frontmatter: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+	const cleared = clearedKeys(frontmatter)
+	if (cleared.length === 0) return {}
+
+	const res = await fetchWithTimeout(`${apiBase}/markdown/update`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ filePath: filePath.replace(/[^/]*$/, '__nua-unset-check__.md'), unset: true }),
+	})
+	const answer: { success?: boolean; error?: string } = await res.json().catch(() => ({}))
+	if (res.status === 400 && answer.error?.includes('"unset"')) return {}
+	if (!res.ok || answer.success !== false) throw new Error(`Could not find out whether a field can be cleared (${res.status})`)
+
+	const saved = (await getMarkdownContent(apiBase, filePath))?.frontmatter ?? {}
+	return Object.fromEntries(cleared.filter(key => saved[key] !== undefined && saved[key] !== null).map(key => [key, saved[key]]))
+}
+
 /**
  * Update markdown page content. A frontmatter key set to `undefined` (a cleared field) is removed from the file; one that
  * is left out stays as it is.
@@ -368,7 +402,7 @@ export async function updateMarkdownPage(
 	request: UpdateMarkdownPageRequest,
 ): Promise<UpdateMarkdownPageResponse> {
 	// JSON drops an `undefined`, and the server keeps a key it is not sent, so removed keys are named on their own.
-	const unset = Object.entries(request.frontmatter ?? {}).filter(([, value]) => value === undefined).map(([key]) => key)
+	const unset = clearedKeys(request.frontmatter ?? {})
 	const res = await fetchWithTimeout(`${apiBase}/markdown/update`, {
 		method: 'POST',
 		credentials: 'include',

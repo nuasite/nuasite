@@ -2,7 +2,7 @@ import { type Editor, editorViewCtx } from '@milkdown/core'
 import { omitEmptyOnCreate } from '@nuasite/cms-core/editor-write-model'
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { resolveCreateRedirectUrl, slugify } from '../../shared.ts'
-import { updateMarkdownPage } from '../api.ts'
+import { readUnremovableFields, updateMarkdownPage } from '../api.ts'
 import { STORAGE_KEYS, Z_INDEX } from '../constants.ts'
 import { cn } from '../lib/cn.ts'
 import { createMarkdownPage } from '../markdown-api.ts'
@@ -25,7 +25,7 @@ import {
 import { clearMarkdownDraft } from '../storage.ts'
 import { STRINGS } from '../strings.ts'
 import type { FieldDefinition, MarkdownPageEntry } from '../types.ts'
-import { CreateModeFrontmatter, EditModeFrontmatter, hasNestedRequiredFields } from './frontmatter-fields.tsx'
+import { CreateModeFrontmatter, EditModeFrontmatter, formatFieldLabel, hasNestedRequiredFields } from './frontmatter-fields.tsx'
 import { FrontmatterSidebar, partitionFields } from './frontmatter-sidebar.tsx'
 import { MarkdownInlineEditor } from './markdown-inline-editor.tsx'
 import { CancelButton, PrimaryButton } from './modal-shell.tsx'
@@ -185,6 +185,14 @@ export function MarkdownEditorOverlay() {
 
 		setIsSaving(true)
 		try {
+			const unremovable = await readUnremovableFields(config.value.apiBase, sent.filePath, sent.frontmatter)
+			if (Object.keys(unremovable).length > 0) {
+				const fields = markdownEditorState.value.collectionDefinition?.fields ?? []
+				const labels = Object.keys(unremovable).map(key => fields.find(field => field.name === key)?.label ?? formatFieldLabel(key))
+				if (currentMarkdownPage.value?.filePath === sent.filePath) updateMarkdownFrontmatter(unremovable)
+				showToast(STRINGS.markdown.fieldsNotClearable(labels), 'error')
+				return
+			}
 			await flushPendingEntries()
 			const result = await updateMarkdownPage(config.value.apiBase, {
 				filePath: sent.filePath,
