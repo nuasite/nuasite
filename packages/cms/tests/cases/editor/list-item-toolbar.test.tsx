@@ -25,14 +25,19 @@ describe('the controls of a list item', () => {
 		expect(itemBarPosition(box(188, 120, 800, 300), [sectionBar], MOUSE, DESKTOP).top).toBe(158)
 	})
 
-	test('touch a row shorter than they are, wherever the toolbar of the section is', () => {
+	test('are clear of the toolbar of the section for a row shorter than they are, and touch one of the two', () => {
 		for (const [screen, size] of [[PHONE, TOUCH], [DESKTOP, MOUSE]] as const) {
 			for (let barTop = 100; barTop <= 300; barTop += 4) {
 				const row = box(200, 24)
-				const { top } = itemBarPosition(row, [box(barTop, 50, 28, 348)], size, screen)
-				expect(top <= row.bottom && top + size.height >= row.top).toBe(true)
+				const sectionBar = box(barTop, 50, 28, 348)
+				const { top } = itemBarPosition(row, [sectionBar], size, screen)
+				const touches = (one: typeof row) => top <= one.bottom && top + size.height >= one.top
+				expect(top >= sectionBar.bottom || top + size.height <= sectionBar.top).toBe(true)
+				expect(touches(row) || touches(sectionBar)).toBe(true)
 			}
 		}
+		// Behind it with no side free: at its nearer edge.
+		expect(itemBarPosition(box(224, 24), [box(208, 48, 28, 348)], TOUCH, PHONE).top).toBe(256)
 	})
 
 	test('are inside the item only when neither side is free, clear of the toolbar of the section', () => {

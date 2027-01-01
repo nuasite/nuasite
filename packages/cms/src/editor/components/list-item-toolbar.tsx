@@ -18,15 +18,21 @@ const GAP = 4
 
 /**
  * Where the toolbar of an item at `item` is: at its right side directly above it, or directly below it where the
- * screen ends or something of `taken` is in the way. It always touches the item: apart from it, it would look like the
- * toolbar of another one, and the pointer would select that one on the way. Inside the item, over its text, only when
- * neither place is free.
+ * screen ends or something of `taken` is in the way. It touches the item: apart from it, the pointer would select
+ * another one on the way. A short item behind something of `taken` has no free side: the toolbar is then at the nearest
+ * edge of that, which the pointer crosses without selecting anything. Inside the item, over its text, only when none
+ * of these places is free.
  */
 export function itemBarPosition(item: signals.Box, taken: signals.Box[], size: Size, screen: Size): { top: number; left: number } {
 	const left = Math.max(Math.min(item.right - size.width, screen.width - size.width - GAP), GAP)
 	const covers = (top: number, box: signals.Box) => left < box.right && left + size.width > box.left && top < box.bottom && top + size.height > box.top
 	const isFree = (top: number) => top >= GAP && top + size.height <= screen.height - GAP && !taken.some(box => covers(top, box))
-	const outside = [item.top - size.height, item.bottom].find(isFree)
+	const sides = [item.top - size.height, item.bottom]
+	const distance = (top: number) => Math.max(item.top - (top + size.height), top - item.bottom, 0)
+	const edges = taken.filter(box => sides.some(top => covers(top, box)))
+		.flatMap(box => [box.top - size.height, box.bottom])
+		.sort((a, b) => distance(a) - distance(b))
+	const outside = [...sides, ...edges].find(isFree)
 	if (outside !== undefined) return { top: outside, left }
 
 	let top = Math.max(item.top, GAP)
