@@ -1,4 +1,5 @@
 import { EXIT, SiteError } from './errors.ts'
+import { hostFlag } from './host.ts'
 import { type HttpAnswer, send } from './http.ts'
 import { type JsonObject, numberAt, objectAt, objectsAt, stringAt } from './json.ts'
 import type { TokenSource } from './sign-in.ts'
@@ -69,7 +70,7 @@ export class NuaApi {
 				code: 'another_project',
 				exit: EXIT.failed,
 				message: `This access is for the project "${found.slug}", not for the "${slug}" this folder belongs to. Nothing was sent.`,
-				next: 'Use a token that reaches the right project, or link the folder again with: nua link <project>',
+				next: OTHER_ACCESS,
 			})
 		}
 		return {
@@ -156,9 +157,46 @@ export class NuaApi {
 				exit: type !== null && PASSING_TYPES.has(type) ? EXIT.unavailable : EXIT.failed,
 				message: text === '' ? 'Nua Site refused the request.' : text,
 				details: type === null ? {} : { type },
+				...this.explained(type, stringAt(args, 'project')),
 			})
 		}
 		return objectAt(result, 'structuredContent')
+	}
+
+	/** Our own words for the refusals after which the person has something to do. Any other is shown in the words of the host. */
+	private explained(type: string | null, project: string | null): { code?: string; message?: string; next?: string } {
+		switch (type) {
+			case 'needs_all_projects':
+				return {
+					message: 'This access is only for chosen projects, so it cannot start a new site.',
+					next: this.tokens.isFromEnvironment
+						? 'Set NUA_TOKEN to a token for all projects of the organization.'
+						: `Run: nua login${hostFlag(this.host)}, and choose all projects on the page. Only an owner or admin of the organization can `
+							+ 'choose that; if you are not one, ask one of them to start the site.',
+				}
+			case 'too_many_new_projects':
+				return { message: 'The organization has started as many new sites as it may in one day.', next: 'Run the same command again tomorrow.' }
+			case 'empty_site_given_up':
+				return { message: 'Starting the site was cut off before it was done.', next: 'Run the same command again.' }
+			case 'empty_site_unsupported':
+				return {
+					message: 'This organization cannot start an empty site yet.',
+					next: 'Start the site in Nua Site in the browser, then link this folder to it: nua link <project>',
+				}
+			case 'ai_budget_exhausted':
+				return {
+					message: 'The organization has used up its budget, so no new site was started.',
+					next: 'Ask an owner or admin of the organization about the budget, then run the same command again.',
+				}
+			case 'other_project':
+				return {
+					code: 'another_project',
+					message: `This access is for another project than "${project}". Nothing was read or changed.`,
+					next: OTHER_ACCESS,
+				}
+			default:
+				return {}
+		}
 	}
 
 	private async authorized(body: string): Promise<HttpAnswer> {
@@ -193,7 +231,16 @@ export class NuaApi {
 }
 
 /** Failures that pass by themselves, where the host names the type. */
-const PASSING_TYPES = new Set(['session_busy', 'session_not_ready', 'session_unavailable', 'internal_error', 'preview_unavailable'])
+const PASSING_TYPES = new Set([
+	'session_busy',
+	'session_not_ready',
+	'session_unavailable',
+	'internal_error',
+	'preview_unavailable',
+	'empty_site_given_up',
+])
+
+const OTHER_ACCESS = 'Use a token that reaches the right project, or link the folder again with: nua link <project>'
 
 function required(value: JsonObject, key: string): string {
 	const found = stringAt(value, key)

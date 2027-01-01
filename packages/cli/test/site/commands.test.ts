@@ -144,6 +144,40 @@ describe('a new site from a folder', () => {
 		expect(nua.paths).toEqual(['src/pages/index.astro', 'src/pages/theirs.astro'])
 	})
 
+	test('access to chosen projects only: says to sign in again for all of them, and who can', async () => {
+		await login()
+		nua.failure = 'needs_all_projects'
+		const { exit, err } = await run(['create', 'Bakery'])
+		expect(exit).toBe(1)
+		expect(err).toContain(`nua login --host ${nua.origin}, and choose all projects`)
+		expect(err).toContain('Only an owner or admin of the organization')
+		expect(existsSync(join(folder, 'nua.json'))).toBe(false)
+
+		// Signing in changes nothing while NUA_TOKEN is set.
+		const { answer } = await agent('create', 'Bakery')
+		expect(answer.error).toMatchObject({ code: 'refused', type: 'needs_all_projects' })
+		expect(answer.error.next).toContain('NUA_TOKEN')
+		expect(answer.error.next).not.toContain('nua login')
+	})
+
+	test.each([
+		['too_many_new_projects', 1, 'tomorrow'],
+		['empty_site_given_up', 6, 'again'],
+		['empty_site_unsupported', 1, 'nua link'],
+		['ai_budget_exhausted', 1, 'budget'],
+	])('a new site refused with %s: says what to do', async (type, exit, next) => {
+		nua.failure = type
+		const refused = await agent('create', 'Bakery')
+		expect(refused).toMatchObject({ exit, answer: { error: { type } } })
+		expect(refused.answer.error.message).not.toContain('In the words of the server')
+		expect(refused.answer.error.next).toContain(next)
+	})
+
+	test('any other refusal is shown in the words of the server', async () => {
+		nua.failure = 'something_new'
+		expect((await agent('create', 'Bakery')).answer.error).toMatchObject({ type: 'something_new', message: 'In the words of the server.' })
+	})
+
 	test('a folder that belongs to a site does not start another one', async () => {
 		await linked({})
 		const { exit, answer } = await agent('create', 'Second')
@@ -440,6 +474,19 @@ describe('push', () => {
 		nua.project.id = '22222222-2222-4222-8222-222222222222'
 		expect((await agent('push', '--yes')).answer.error.code).toBe('another_project')
 		expect(nua.toolCalls('create_push_link')).toEqual([])
+	})
+
+	test('a token the site says is for another project is told in the same way', async () => {
+		write({ 'a.txt': 'a' })
+		await linked({})
+		nua.failure = 'other_project'
+		const { exit, answer } = await agent('push', '--yes')
+		expect(exit).toBe(1)
+		expect(answer.error).toMatchObject({
+			code: 'another_project',
+			message: expect.stringContaining('"bakery"'),
+			next: expect.stringContaining('nua link'),
+		})
 	})
 
 	test('works from a folder inside the site', async () => {

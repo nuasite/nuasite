@@ -270,7 +270,8 @@ link: a person signed in to Nua Site opens it, sees what changes and confirms.
 
 `nua login` opens your browser, where you sign in to Nua Site and choose what the
 command may work with. To start new sites it needs all projects of the
-organization; for a site that is already there, that one project is enough.
+organization, which only its owner or admin can choose; for a site that is already
+there, that one project is enough. To change the choice, run `nua login` again.
 `--no-browser` only prints the address; open it on the same computer.
 
 The sign-in is kept in `~/.config/nua/credentials.json` (in `$XDG_CONFIG_HOME/nua`
