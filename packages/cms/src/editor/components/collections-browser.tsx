@@ -15,7 +15,9 @@ import {
 	openMarkdownEditorForNewPage,
 	selectBrowserCollection,
 	selectedBrowserCollection,
+	showToast,
 } from '../signals.ts'
+import { STRINGS } from '../strings.ts'
 import type { CollectionDefinition } from '../types.ts'
 import { ChevronRightIcon, CollectionIcon } from './create-page-modal.tsx'
 import { CloseButton, ModalBackdrop, ModalHeader, PrimaryButton } from './modal-shell.tsx'
@@ -72,8 +74,16 @@ export function CollectionsBrowser() {
 
 		const handleConfirmDelete = async (slug: string, sourcePath: string) => {
 			deletingEntry.value = slug
+			// The entry leaves the list once the server has deleted it: it can refuse, as for the one entry of a singleton.
+			const result = await deleteMarkdownPage(config.value, sourcePath)
+				.catch((error: unknown) => ({ success: false, error: error instanceof Error ? error.message : undefined }))
+			deletingEntry.value = null
+			confirmDeleteSlug.value = null
+			if (!result.success) {
+				showToast(result.error || STRINGS.markdown.deleteFailed, 'error')
+				return
+			}
 
-			// Optimistically remove the entry from the manifest
 			const defs = manifest.value.collectionDefinitions
 			const currentDef = defs?.[selected]
 			if (currentDef) {
@@ -90,12 +100,6 @@ export function CollectionsBrowser() {
 					},
 				}
 			}
-
-			deletingEntry.value = null
-			confirmDeleteSlug.value = null
-
-			// Fire the API call in the background
-			deleteMarkdownPage(config.value, sourcePath)
 		}
 
 		const handleCancelDelete = (e: Event) => {

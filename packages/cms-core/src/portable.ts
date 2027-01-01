@@ -51,6 +51,7 @@ export {
 	CONTENT_CONFIG_PATHS,
 	type ContentConfigRead,
 	type DeclaredCollection,
+	type DeclaredSingleton,
 	type EmptyContentConfigReason,
 	findLoadedContentConfig,
 	inSrcDir,

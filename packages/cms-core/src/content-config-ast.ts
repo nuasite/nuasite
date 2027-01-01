@@ -130,9 +130,13 @@ export interface DeclaredCollection {
 	noLoader?: true
 }
 
+/** A collection declared as a singleton, also one `ParsedConfig` leaves out because neither its schema nor its loader could be read. */
+export type DeclaredSingleton = Pick<ParsedCollection, 'name' | 'label' | 'loaderPattern' | 'loaderBase'>
+
 /** One read of a content config: what {@link parseContentConfig} returns, and what the config declares beyond it. */
 export interface ContentConfigRead {
 	parsed: ParsedConfig
+	singletons: DeclaredSingleton[]
 	/** Every collection name the reader could make out. */
 	declared: DeclaredCollection[]
 	/**
@@ -434,7 +438,7 @@ export async function readContentConfig(fs: CmsFileSystem, cache: ParseCache, sr
 		}
 		return cached
 	}
-	return { parsed: new Map(), declared: [], partial: false, exportsCollections: false }
+	return { parsed: new Map(), singletons: [], declared: [], partial: false, exportsCollections: false }
 }
 
 /** Exported for unit testing — operates on a source string directly. */
@@ -444,8 +448,9 @@ export function parseConfigSource(source: string, _sourcePath?: string): ParsedC
 
 function readConfigSource(source: string): ContentConfigRead {
 	const result: ParsedConfig = new Map()
+	const singletons: DeclaredSingleton[] = []
 	const ast = parseSource(source)
-	if (!ast) return { parsed: result, declared: [], partial: false, exportsCollections: false }
+	if (!ast) return { parsed: result, singletons, declared: [], partial: false, exportsCollections: false }
 
 	// Single pass: collect every top-level `const X = <expr>` binding (so we can
 	// later resolve Identifier references like `cs: TestimonialTranslation`),
@@ -535,6 +540,7 @@ function readConfigSource(source: string): ContentConfigRead {
 		const parsedNav = cmsProperty?.type === 'ObjectProperty' ? parseCmsNav(cmsProperty.value, bindings) : undefined
 		// `defineCmsSingleton` is the spelled-out form of `cms: { singleton: true }`.
 		const nav = singletonArgs.has(decl) ? { ...parsedNav, singleton: true as const } : parsedNav
+		if (nav?.singleton) singletons.push({ name: collectionName, label: nav.label, loaderPattern, loaderBase })
 
 		// `fragment` (no page of its own) and `pathname` (compose the entry's page URL)
 		// contradict each other. Report it rather than silently preferring one — over this
@@ -609,7 +615,7 @@ function readConfigSource(source: string): ContentConfigRead {
 		})
 	}
 
-	return { parsed: result, ...declaredOrUnknown(ast) }
+	return { parsed: result, singletons, ...declaredOrUnknown(ast) }
 }
 
 /**
