@@ -631,6 +631,16 @@ export const hasSeoEditor = computed(() => isInlineEditingEnabled.value && !!(ma
 /** The settings of a section and the list of sections to add (`SectionTools`). */
 export const isSectionPanelOpen = signal(false)
 export const isSectionPickerOpen = signal(false)
+/** Where the controls over the selected section are on the screen, so that the controls of a list item keep clear of them. */
+export const sectionControls = signal<Box[]>([])
+
+/** A rectangle on the screen. */
+export interface Box {
+	top: number
+	right: number
+	bottom: number
+	left: number
+}
 
 /**
  * Whether an editor or side panel is open that a dialog opened by the host would cover, with its

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import {
 	addSection,
@@ -267,6 +267,11 @@ function LastOperation() {
 	)
 }
 
+function boxOf(element: HTMLElement): signals.Box {
+	const { top, right, bottom, left } = element.getBoundingClientRect()
+	return { top, right, bottom, left }
+}
+
 /** The outline, toolbar and add button of one section. */
 function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onHide, onRemove, onAdd }: {
 	section: PageSection
@@ -279,6 +284,16 @@ function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onH
 	onRemove: () => void
 	onAdd: () => void
 }) {
+	const addRef = useRef<HTMLButtonElement>(null)
+	// Measured after each drawing: the size depends on the label, the theme and the kind of pointer.
+	useLayoutEffect(() => {
+		const boxes = [barRef.current, addRef.current].flatMap(element => element ? [boxOf(element)] : [])
+		if (JSON.stringify(boxes) !== JSON.stringify(signals.sectionControls.value)) signals.sectionControls.value = boxes
+	})
+	useLayoutEffect(() => () => {
+		signals.sectionControls.value = []
+	}, [])
+
 	const rect = section.element.getBoundingClientRect()
 	const { definition, hidden, index, count } = section
 	if (rect.bottom < 0 || rect.top > window.innerHeight) return null
@@ -321,7 +336,7 @@ function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onH
 				<ToolButton label={TEXTS.remove} icon={ICONS.remove} onClick={onRemove} />
 				<ToolButton label={TEXTS.addBelow} icon={ICONS.add} onClick={onAdd} />
 			</div>
-			{rect.bottom < window.innerHeight && <AddButton top={rect.bottom} left={rect.left + rect.width / 2} onClick={onAdd} />}
+			{rect.bottom < window.innerHeight && <AddButton buttonRef={addRef} top={rect.bottom} left={rect.left + rect.width / 2} onClick={onAdd} />}
 		</>
 	)
 }
@@ -353,9 +368,15 @@ function ToolButton({ label, icon, disabled = false, onClick }: { label: string;
 	)
 }
 
-function AddButton({ top, left, onClick }: { top: number; left: number; onClick: () => void }) {
+function AddButton({ buttonRef, top, left, onClick }: {
+	buttonRef?: { current: HTMLButtonElement | null }
+	top: number
+	left: number
+	onClick: () => void
+}) {
 	return (
 		<button
+			ref={buttonRef}
 			type="button"
 			onClick={onClick}
 			class="fixed -translate-x-1/2 -translate-y-1/2 cursor-pointer whitespace-nowrap rounded-cms-pill bg-cms-primary px-4 py-1.5 text-xs font-semibold text-cms-primary-text shadow-cms-lg hover:bg-cms-primary-hover pointer-coarse:py-2.5"
