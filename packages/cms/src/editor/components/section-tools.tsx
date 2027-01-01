@@ -267,6 +267,14 @@ function LastOperation() {
 	)
 }
 
+/** The most room the toolbar of a section takes, so that other controls can keep out of its way. */
+export const SECTION_BAR = { width: 380, height: 50 }
+
+/** Where the toolbar of a section at `rect` is: in view for as long as any of the section is. */
+export function sectionBarPosition(rect: DOMRect): { top: number; left: number } {
+	return { top: Math.min(Math.max(rect.top + 8, 8), rect.bottom - 44), left: Math.max(rect.left + 8, 8) }
+}
+
 /** The outline, toolbar and add button of one section. */
 function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onHide, onRemove, onAdd }: {
 	section: PageSection
@@ -282,8 +290,6 @@ function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onH
 	const rect = section.element.getBoundingClientRect()
 	const { definition, hidden, index, count } = section
 	if (rect.bottom < 0 || rect.top > window.innerHeight) return null
-	// In view for as long as any of the section is.
-	const top = Math.min(Math.max(rect.top + 8, 8), rect.bottom - 44)
 	const label = definition?.label ?? section.type
 	return (
 		<>
@@ -306,7 +312,7 @@ function Frame({ section, barRef, onBarKey, onSettings, onMove, onDuplicate, onH
 				aria-label={TEXTS.toolbar(label)}
 				onKeyDown={onBarKey}
 				class="fixed flex items-center gap-0.5 rounded-cms-pill border border-white/10 bg-cms-dark py-1 pl-3 pr-1 shadow-cms-lg"
-				style={{ top, left: Math.max(rect.left + 8, 8), zIndex: Z_INDEX.SELECTION }}
+				style={{ ...sectionBarPosition(rect), zIndex: Z_INDEX.SELECTION }}
 				data-cms-ui
 			>
 				<span class="mr-1 max-w-[7rem] truncate text-xs font-medium text-white pointer-coarse:max-w-[4rem]">

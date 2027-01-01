@@ -3,9 +3,25 @@ import { Z_INDEX } from '../constants.ts'
 import { type ListItemAction, listItemPosition, runListItemAction } from '../editor.ts'
 import { useHideWhenMoved } from '../hooks/utils.ts'
 import * as signals from '../signals.ts'
+import { SECTION_BAR, sectionBarPosition } from './section-tools.tsx'
 
-/** Height of the toolbar, so it can sit right above the item without a gap the pointer crosses. */
-const HEIGHT = 30
+/** Size of the toolbar, so it can sit right above the item without a gap the pointer crosses; a finger needs larger buttons. */
+const SIZE = { width: 126, height: 30 }
+const TOUCH_SIZE = { width: 174, height: 46 }
+
+/** The least space between the toolbar and the edge of the screen or the toolbar of the section. */
+const GAP = 4
+
+/**
+ * Where the toolbar of an item at `item` is: above its right corner, in view for as long as any of the item is,
+ * and below the toolbar of the `section` the item is in where the two would meet, which would cover it.
+ */
+export function itemBarPosition(item: DOMRect, section: DOMRect | null, size: typeof SIZE, screenWidth: number): { top: number; left: number } {
+	const left = Math.max(Math.min(item.right - size.width, screenWidth - size.width - GAP), GAP)
+	const sectionBar = section && sectionBarPosition(section)
+	const isInItsWay = sectionBar && left < sectionBar.left + SECTION_BAR.width
+	return { top: Math.max(item.top - size.height, isInItsWay ? sectionBar.top + SECTION_BAR.height + GAP : GAP), left }
+}
 
 const ACTIONS: Array<{ action: ListItemAction; label: string; icon: string }> = [
 	{ action: 'up', label: 'Move up', icon: 'M12 19V5M5 12l7-7 7 7' },
@@ -15,7 +31,7 @@ const ACTIONS: Array<{ action: ListItemAction; label: string; icon: string }> = 
 ]
 
 /**
- * Item controls for a list the page marks with `data-nua-list`: hovering an item (`data-nua-item`)
+ * Item controls for a list the page marks with `data-nua-list`: hovering or touching an item (`data-nua-item`)
  * in edit mode shows move up, move down, duplicate and remove. Each is one write through the field
  * routes, after which the page reloads: until then its item indices are the old ones. Unsaved text
  * edits would be lost by that reload, so the controls ask for a save first. The controls follow the
@@ -45,11 +61,13 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 			setRect(next ? next.getBoundingClientRect() : null)
 		}
 		const onMove = () => setRect(itemRef.current ? itemRef.current.getBoundingClientRect() : null)
-		document.addEventListener('mouseover', onOver)
+		// A touch on plain text or a background gives no mouse event on every phone.
+		const selecting = ['mouseover', 'pointerdown'] as const
+		selecting.forEach(type => document.addEventListener(type, onOver))
 		window.addEventListener('scroll', onMove, true)
 		window.addEventListener('resize', onMove)
 		return () => {
-			document.removeEventListener('mouseover', onOver)
+			selecting.forEach(type => document.removeEventListener(type, onOver))
 			window.removeEventListener('scroll', onMove, true)
 			window.removeEventListener('resize', onMove)
 		}
@@ -61,7 +79,7 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 	})
 
 	const position = item ? listItemPosition(item) : null
-	if (!visible || !item || !rect || !position) return null
+	if (!visible || !item || !rect || !position || rect.bottom < 0 || rect.top > window.innerHeight) return null
 
 	const run = async (action: ListItemAction) => {
 		if (signals.totalDirtyCount.value > 0) {
@@ -88,7 +106,9 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 		signals.showToast(result.error ?? 'The list was not changed', 'error')
 	}
 
-	const top = rect.top >= HEIGHT ? rect.top - HEIGHT : rect.top
+	const size = window.matchMedia?.('(pointer: coarse)').matches ? TOUCH_SIZE : SIZE
+	const section = item.closest('[data-nua-section]')?.getBoundingClientRect() ?? null
+	const { top, left } = itemBarPosition(rect, section, size, window.innerWidth)
 	const disabled = (action: ListItemAction) =>
 		busy || (action === 'up' && position.index === 0) || (action === 'down' && position.index === position.count - 1)
 
@@ -97,7 +117,7 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 			ref={toolbarRef}
 			data-cms-ui
 			class="fixed flex items-center gap-0.5 rounded-cms-pill bg-cms-dark px-1 shadow-lg"
-			style={{ top: `${top}px`, left: `${Math.max(rect.right - 4 * 28 - 8, 4)}px`, height: `${HEIGHT}px`, zIndex: Z_INDEX.SELECTION }}
+			style={{ top: `${top}px`, left: `${left}px`, height: `${size.height}px`, zIndex: Z_INDEX.SELECTION }}
 		>
 			{ACTIONS.map(({ action, label, icon }) => (
 				<button
@@ -107,7 +127,7 @@ export function ListItemToolbar({ visible, apiBase }: { visible: boolean; apiBas
 					aria-label={label}
 					disabled={disabled(action)}
 					onClick={() => run(action)}
-					class="flex h-6 w-7 items-center justify-center rounded-cms-pill text-white/80 hover:bg-white/15 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
+					class="flex h-6 w-7 items-center justify-center rounded-cms-pill text-white/80 hover:bg-white/15 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default pointer-coarse:h-10 pointer-coarse:w-10"
 				>
 					<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 						<path d={icon} />

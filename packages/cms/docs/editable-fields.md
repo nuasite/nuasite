@@ -108,7 +108,7 @@ formatted for display, a CSS class.
 | `n.text()`                | Type into it; one line.                                                    |
 | `n.textarea()`            | Type into it; Enter starts a new line, saved as a line break in the value. |
 | `n.image()`               | Click to pick another image from the media library or upload one.          |
-| `n.array(…)` with `List`  | Hover an item for move up, move down, duplicate and remove.                |
+| `n.array(…)` with `List`  | Hover or tap an item for move up, move down, duplicate and remove.         |
 | A collection entry's body | Click to open the Markdown editor.                                         |
 
 The text of a marked element is plain: bold, italic and links are not offered on it. Each save goes into the file and
