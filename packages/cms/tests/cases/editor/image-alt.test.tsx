@@ -121,15 +121,33 @@ for (const way of ['the image', 'the overlay'] as const) {
 	})
 }
 
-test('undo and redo of a replacement leave the alt', async () => {
-	await open('Our garden in May')
+test.each([['a written alt', 'Our garden in May'], ['no alt', null]])('undo and redo of a replacement leave %s', async (_label, alt) => {
+	await open(alt)
 	await pick('the image', '/uploads/oak.jpg')
 	for (const [step, src] of [[performUndo, '/old.jpg'], [performRedo, '/uploads/oak.jpg']] as const) {
 		await act(() => {
 			step()
 		})
-		expect([image().getAttribute('src'), image().getAttribute('alt')]).toEqual([src, 'Our garden in May'])
+		expect([image().getAttribute('src'), image().getAttribute('alt')]).toEqual([src, alt])
 	}
+})
+
+test('an unsaved replacement stored with a file name as its alt comes back without it', async () => {
+	await open('Our garden in May')
+	await pick('the image', '/uploads/IMG_2041.jpg')
+	const key = 'cms-pending-image-edits'
+	const stored = Object.keys(sessionStorage).find(name => name.startsWith(key))!
+	const edits = JSON.parse(sessionStorage.getItem(stored)!)
+	edits['cms-0'].newAlt = 'IMG_2041.jpg'
+	sessionStorage.setItem(stored, JSON.stringify(edits))
+	stopEditMode()
+	signals.resetAllState()
+
+	await open('Our garden in May')
+	expect([image().getAttribute('src'), image().getAttribute('alt')]).toEqual(['/uploads/IMG_2041.jpg', 'Our garden in May'])
+	await act(() => saveAllChanges(config).then(() => {}))
+	expect(source).toBe('<img src="/uploads/IMG_2041.jpg" alt="Our garden in May" class="w-full" />')
+	expect(signals.totalDirtyCount.value).toBe(0)
 })
 
 test('the dialog passes the description of an item to who inserts it, and none for an item without one', async () => {

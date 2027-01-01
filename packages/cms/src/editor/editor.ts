@@ -842,12 +842,10 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null, kn
 			const { newSrc } = change
 			const src = el.getAttribute('src') ?? ''
 			const alt = el.getAttribute('alt') ?? ''
-			// An edit that kept the alt keeps the one the page has now.
-			const newAlt = change.newAlt === change.originalAlt ? alt : change.newAlt
 			if (isIntact(el, id)) savedImageEdits[id] = change
-			else if (src !== newSrc || alt !== newAlt) {
+			else if (src !== newSrc) {
 				if (src !== change.originalSrc) noteOther(id)
-				savedImageEdits[id] = { originalSrc: src, newSrc, originalAlt: alt, newAlt, originalSrcSet: el.getAttribute('srcset') ?? '' }
+				savedImageEdits[id] = { originalSrc: src, newSrc, originalAlt: alt, newAlt: alt, originalSrcSet: el.getAttribute('srcset') ?? '' }
 			}
 		}
 
@@ -1950,11 +1948,8 @@ async function saveDirtyChanges(
 				sourcePath: entry?.sourcePath ?? '',
 				sourceLine: entry?.sourceLine ?? 0,
 				sourceSnippet: entry?.sourceSnippet ?? '',
-				imageChange: {
-					newSrc: change.newSrc,
-					// A kept alt is not sent: the server would write the rendered text over an expression in the source.
-					...(change.newAlt !== change.originalAlt && { newAlt: change.newAlt }),
-				},
+				// The alt is not sent: the server would write the rendered text over an expression in the source.
+				imageChange: { newSrc: change.newSrc },
 			})
 		})
 
@@ -2119,8 +2114,7 @@ async function saveDirtyChanges(
 				signals.updatePendingImageChange(cmsId, (c) => ({
 					...c,
 					originalSrc: sent.newSrc,
-					originalAlt: sent.newAlt,
-					isDirty: !isSameEdit([sent.newSrc, sent.newAlt], [c.newSrc, c.newAlt]),
+					isDirty: sent.newSrc !== c.newSrc,
 				}))
 			})
 
@@ -2364,16 +2358,16 @@ function setupImageClickHandler(
 	if (!signals.pendingImageChanges.value.has(cmsId)) {
 		// Restore saved edit if present
 		if (savedEdit) {
+			// The alt is the page's: one stored by an earlier editor can be a file name.
 			el.src = savedEdit.newSrc
-			el.alt = savedEdit.newAlt
 			// Clear srcset so browser uses the new src
 			el.removeAttribute('srcset')
 			signals.setPendingImageChange(cmsId, {
 				element: el,
 				originalSrc: savedEdit.originalSrc,
 				newSrc: savedEdit.newSrc,
-				originalAlt: savedEdit.originalAlt,
-				newAlt: savedEdit.newAlt,
+				originalAlt,
+				newAlt: originalAlt,
 				originalSrcSet: savedEdit.originalSrcSet ?? originalSrcSet,
 				isDirty: true,
 			})
@@ -2412,9 +2406,7 @@ function setupImageClickHandler(
 					cmsId,
 					element: el,
 					previousSrc: currentChange.newSrc,
-					previousAlt: currentChange.newAlt,
 					currentSrc: url,
-					currentAlt: currentChange.newAlt,
 					wasDirty: currentChange.isDirty,
 				})
 			}
