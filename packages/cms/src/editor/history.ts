@@ -1,5 +1,6 @@
 import { computed, type ReadonlySignal, signal } from '@preact/signals'
 import { findSeoField, seoFieldValue } from './seo-fields.ts'
+import { showImageSrc } from './shown-image.ts'
 import * as signals from './signals.ts'
 import {
 	saveAttributeEditsToStorage,
@@ -210,11 +211,11 @@ const undoRegistry: UndoHandlers = {
 	image: {
 		applyReverse: (action) => {
 			scrollToElement(action.element)
-			applyImageState(action.cmsId, action.element, action.previousSrc, action.wasDirty)
+			applyImageState(action.cmsId, action.element, action.previousSrc)
 		},
 		applyForward: (action) => {
 			scrollToElement(action.element)
-			applyImageState(action.cmsId, action.element, action.currentSrc, true)
+			applyImageState(action.cmsId, action.element, action.currentSrc)
 		},
 	},
 	color: {
@@ -316,24 +317,13 @@ function applyImageState(
 	cmsId: string,
 	element: HTMLImageElement,
 	src: string,
-	isDirty: boolean,
 ): void {
-	if (element.isConnected) {
-		element.src = src
-		// When dirty (new image), clear srcset so browser uses src
-		// When restoring to original, restore the original srcset
-		const change = signals.getPendingImageChange(cmsId)
-		if (isDirty) {
-			element.removeAttribute('srcset')
-		} else if (change?.originalSrcSet) {
-			element.setAttribute('srcset', change.originalSrcSet)
-		}
-	}
+	if (element.isConnected) showImageSrc(element, src, signals.getPendingImageChange(cmsId))
 
 	signals.updatePendingImageChange(cmsId, (c) => ({
 		...c,
 		newSrc: src,
-		isDirty,
+		isDirty: src !== c.originalSrc,
 	}))
 
 	saveImageEditsToStorage(signals.pendingImageChanges.value)

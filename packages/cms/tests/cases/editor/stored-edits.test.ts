@@ -237,6 +237,24 @@ describe('an unsaved edit after the page was loaded again', () => {
 		expect(messages()).toEqual([])
 	})
 
+	test.each([
+		['/new.jpg', '/new.jpg', true],
+		['./my photo.jpg', '/src/content/posts/my%20photo.jpg?origWidth=4', true],
+		['./my photo.jpg', '/@image?href=%2F%40fs%2Fsite%2Fmy%2520photo.jpg%3ForigWidth%3D4&w=800', true],
+		['./new.jpg', '/@image?href=%2F%40fs%2Fsite%2Ftheirs.jpg', false],
+	])('of an image to %s is known to be written by %s: %p', async (newSrc, src, isWritten) => {
+		const image = (shown: string): Page => ({
+			html: `<img data-cms-id="cms-0" data-cms-img="true" src="${shown.replaceAll('&', '&amp;')}" alt="">`,
+			entries: { 'cms-0': { tag: 'img', imageMetadata: { src: shown, alt: '' } } },
+		})
+		await open(image('/a.jpg'))
+		el('cms-0').click()
+		signals.mediaLibraryState.value.insertCallback!(newSrc, '')
+		await open(image(src))
+		expect([signals.totalDirtyCount.value, loadImageEditsFromStorage()]).toEqual([0, {}])
+		expect(messages()).toEqual(isWritten ? [] : [STRINGS.editor.unsavedEditDropped])
+	})
+
 	test('is forgotten without a message when the save reloads the page before its answer', async () => {
 		const image = (src: string): Page => ({
 			html: `<img data-cms-id="cms-0" data-cms-img="true" src="${src}" alt=""><p data-cms-id="cms-1">${src === '/a.jpg' ? 'Welcome' : 'Edited'}</p>`,

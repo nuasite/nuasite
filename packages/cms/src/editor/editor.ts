@@ -26,6 +26,7 @@ import { changeOrigin, clearOrigins, type EditOrigins, movedOrigins, originOf, t
 import { entryHandoverFor, findOwnerEntry } from './entry-handover.ts'
 import { fetchWithTimeout } from './fetch.ts'
 import { clearHistory, forgetHistory, isApplyingUndoRedo, moveHistory, recordChange, recordTextChange } from './history.ts'
+import { pickImageReplacement } from './image-replacement.ts'
 import {
 	getListItemMarks,
 	getListItems,
@@ -56,6 +57,7 @@ import {
 	writeTextSelection,
 } from './page-update.ts'
 import { postToParent } from './post-message.ts'
+import { showImageSrc } from './shown-image.ts'
 import { currentVisit, notePageShown, shownPageUrl } from './shown-page.ts'
 import * as signals from './signals.ts'
 import {
@@ -1704,6 +1706,8 @@ export function toggleShowOriginal(
 
 	// Toggle image sources between original and new
 	signals.pendingImageChanges.value.forEach((change) => {
+		// A saved image has one look. Its upload next to an entry has no URL to show before the page renders it.
+		if (!change.isDirty) return
 		if (newShowingOriginal) {
 			change.element.src = change.originalSrc
 			change.element.alt = change.originalAlt
@@ -1712,12 +1716,8 @@ export function toggleShowOriginal(
 				change.element.setAttribute('srcset', change.originalSrcSet)
 			}
 		} else {
-			change.element.src = change.newSrc
+			showImageSrc(change.element, change.newSrc, change)
 			change.element.alt = change.newAlt
-			// Clear srcset when showing new image so browser uses src
-			if (change.isDirty) {
-				change.element.removeAttribute('srcset')
-			}
 		}
 	})
 
@@ -2114,6 +2114,8 @@ async function saveDirtyChanges(
 				signals.updatePendingImageChange(cmsId, (c) => ({
 					...c,
 					originalSrc: sent.newSrc,
+					// It names the image that was replaced.
+					originalSrcSet: '',
 					isDirty: sent.newSrc !== c.newSrc,
 				}))
 			})
@@ -2359,10 +2361,7 @@ function setupImageClickHandler(
 		// Restore saved edit if present
 		if (savedEdit) {
 			// The alt is the page's: one stored by an earlier editor can be a file name.
-			el.src = savedEdit.newSrc
-			// Clear srcset so browser uses the new src
-			el.removeAttribute('srcset')
-			signals.setPendingImageChange(cmsId, {
+			const change = {
 				element: el,
 				originalSrc: savedEdit.originalSrc,
 				newSrc: savedEdit.newSrc,
@@ -2370,7 +2369,9 @@ function setupImageClickHandler(
 				newAlt: originalAlt,
 				originalSrcSet: savedEdit.originalSrcSet ?? originalSrcSet,
 				isDirty: true,
-			})
+			}
+			showImageSrc(el, change.newSrc, change)
+			signals.setPendingImageChange(cmsId, change)
 			logDebug(config.debug, 'Restored saved image edit:', cmsId, savedEdit)
 		} else {
 			signals.setPendingImageChange(cmsId, {
@@ -2393,41 +2394,7 @@ function setupImageClickHandler(
 
 		logDebug(config.debug, 'Image element clicked:', cmsId)
 
-		// Open media library with callback to handle image replacement
-		// A replacement keeps the alt: it describes this use of the image, and the dialog has no field to show a new one in.
-		signals.openMediaLibraryWithCallback((url: string) => {
-			logDebug(config.debug, 'Image replacement selected:', { cmsId, url })
-
-			// Record undo action before mutation
-			const currentChange = signals.getPendingImageChange(cmsId)
-			if (!isApplyingUndoRedo && currentChange) {
-				recordChange({
-					type: 'image',
-					cmsId,
-					element: el,
-					previousSrc: currentChange.newSrc,
-					currentSrc: url,
-					wasDirty: currentChange.isDirty,
-				})
-			}
-
-			// Update the image element
-			el.src = url
-			// Clear srcset so browser uses the new src
-			el.removeAttribute('srcset')
-
-			// Track the change
-			const isDirty = url !== (currentChange?.originalSrc ?? originalSrc)
-
-			signals.updatePendingImageChange(cmsId, (change) => ({
-				...change,
-				newSrc: url,
-				isDirty,
-			}))
-
-			saveImageEditsToStorage(signals.pendingImageChanges.value)
-			onStateChange?.()
-		})
+		pickImageReplacement(el, cmsId, onStateChange)
 	}, { signal })
 }
 
