@@ -162,7 +162,7 @@ export const collections = { site, blog }
 				commit: async ({ changes }) => {
 					await Bun.sleep(20)
 					for (const change of changes) {
-						if (change.kind === 'write') await disk.writeFile(change.path, change.content)
+						if (change.kind === 'write') await disk.writeBytes(change.path, change.content)
 						else await disk.remove(change.path)
 					}
 				},
