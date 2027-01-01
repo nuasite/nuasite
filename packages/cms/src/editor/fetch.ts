@@ -38,11 +38,24 @@ export async function postJson<TRes extends { success: boolean; error?: string }
 
 	if (!res.ok) {
 		const text = await res.text().catch(() => '')
+		const reason = refusalReason(text)
+		if (reason) return { success: false, error: reason } as TRes
 		const prefix = errorContext || 'Request failed'
 		return { success: false, error: `${prefix} (${res.status}): ${text || res.statusText}` } as TRes
 	}
 
 	return res.json()
+}
+
+/** What the server says in the JSON of a refusal: a sentence for the person who asked, so it is shown alone. */
+function refusalReason(text: string): string | undefined {
+	try {
+		const body: unknown = JSON.parse(text)
+		if (typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string') return body.error
+	} catch {
+		// Not the API's own answer: a proxy's page, or plain text.
+	}
+	return undefined
 }
 
 /** GET JSON and return parsed response. Returns fallback on failure. */

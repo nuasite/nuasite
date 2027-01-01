@@ -65,7 +65,11 @@ async function readSingletons(deps: SingletonGuardDeps): Promise<Singleton[]> {
 	}))
 }
 
-function loaderOf(deps: SingletonGuardDeps, parsed: ParsedCollection, declared: DeclaredCollection | undefined): Pick<Singleton, 'base' | 'patterns'> {
+function loaderOf(
+	deps: SingletonGuardDeps,
+	parsed: ParsedCollection,
+	declared: DeclaredCollection | undefined,
+): Pick<Singleton, 'base' | 'patterns'> {
 	if (declared?.loaderFile !== undefined) return { base: '.', patterns: [normalizeBasePath(declared.loaderFile)] }
 	const base = normalizeBasePath(parsed.loaderBase ?? declared?.loaderBase ?? `${deps.contentDir}/${parsed.name}`)
 	if (declared?.noLoader) return { base, patterns: [DEFAULT_ENTRY_PATTERN] }
