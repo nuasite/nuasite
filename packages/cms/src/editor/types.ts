@@ -682,7 +682,6 @@ export interface UndoImageAction {
 	element: HTMLImageElement
 	previousSrc: string
 	currentSrc: string
-	wasDirty: boolean
 }
 
 export interface UndoColorAction {

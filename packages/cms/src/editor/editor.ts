@@ -1706,6 +1706,8 @@ export function toggleShowOriginal(
 
 	// Toggle image sources between original and new
 	signals.pendingImageChanges.value.forEach((change) => {
+		// A saved image has one look. Its upload next to an entry has no URL to show before the page renders it.
+		if (!change.isDirty) return
 		if (newShowingOriginal) {
 			change.element.src = change.originalSrc
 			change.element.alt = change.originalAlt
@@ -1714,7 +1716,7 @@ export function toggleShowOriginal(
 				change.element.setAttribute('srcset', change.originalSrcSet)
 			}
 		} else {
-			showImageSrc(change.element, change.newSrc, change.isDirty, change)
+			showImageSrc(change.element, change.newSrc, change)
 			change.element.alt = change.newAlt
 		}
 	})
@@ -2112,6 +2114,8 @@ async function saveDirtyChanges(
 				signals.updatePendingImageChange(cmsId, (c) => ({
 					...c,
 					originalSrc: sent.newSrc,
+					// It names the image that was replaced.
+					originalSrcSet: '',
 					isDirty: sent.newSrc !== c.newSrc,
 				}))
 			})
@@ -2366,7 +2370,7 @@ function setupImageClickHandler(
 				originalSrcSet: savedEdit.originalSrcSet ?? originalSrcSet,
 				isDirty: true,
 			}
-			showImageSrc(el, change.newSrc, true, change)
+			showImageSrc(el, change.newSrc, change)
 			signals.setPendingImageChange(cmsId, change)
 			logDebug(config.debug, 'Restored saved image edit:', cmsId, savedEdit)
 		} else {

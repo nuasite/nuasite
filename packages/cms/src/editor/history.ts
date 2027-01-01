@@ -211,11 +211,11 @@ const undoRegistry: UndoHandlers = {
 	image: {
 		applyReverse: (action) => {
 			scrollToElement(action.element)
-			applyImageState(action.cmsId, action.element, action.previousSrc, action.wasDirty)
+			applyImageState(action.cmsId, action.element, action.previousSrc)
 		},
 		applyForward: (action) => {
 			scrollToElement(action.element)
-			applyImageState(action.cmsId, action.element, action.currentSrc, true)
+			applyImageState(action.cmsId, action.element, action.currentSrc)
 		},
 	},
 	color: {
@@ -317,14 +317,13 @@ function applyImageState(
 	cmsId: string,
 	element: HTMLImageElement,
 	src: string,
-	isDirty: boolean,
 ): void {
-	if (element.isConnected) showImageSrc(element, src, isDirty, signals.getPendingImageChange(cmsId))
+	if (element.isConnected) showImageSrc(element, src, signals.getPendingImageChange(cmsId))
 
 	signals.updatePendingImageChange(cmsId, (c) => ({
 		...c,
 		newSrc: src,
-		isDirty,
+		isDirty: src !== c.originalSrc,
 	}))
 
 	saveImageEditsToStorage(signals.pendingImageChanges.value)

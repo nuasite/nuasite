@@ -31,15 +31,9 @@ export function pickImageReplacement(element: HTMLImageElement, cmsId: string, o
 	const uploadContext = getAstroUploadContextForCmsId(signals.manifest.value, cmsId)
 	signals.openMediaLibraryWithCallback((url: string) => {
 		const change = trackedChange(element, cmsId)
-		recordChange({
-			type: 'image',
-			cmsId,
-			element,
-			previousSrc: change.newSrc,
-			currentSrc: url,
-			wasDirty: change.isDirty,
-		})
-		showImageSrc(element, url, true, change)
+		if (url === change.newSrc) return
+		recordChange({ type: 'image', cmsId, element, previousSrc: change.newSrc, currentSrc: url })
+		showImageSrc(element, url, change)
 		signals.setPendingImageChange(cmsId, { ...change, newSrc: url, isDirty: url !== change.originalSrc })
 		saveImageEditsToStorage(signals.pendingImageChanges.value)
 		onReplaced?.()

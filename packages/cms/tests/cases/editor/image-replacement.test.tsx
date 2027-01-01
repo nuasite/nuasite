@@ -23,12 +23,12 @@ const shown = () => ['src', 'srcset', 'alt'].map(name => image().getAttribute(na
 const ORIGINAL = ['/old.jpg', '/old-2x.jpg 2x', 'Our garden in May']
 
 /** Load the page anew: only the session storage is left of what was there. */
-async function open(): Promise<void> {
+async function open([src, srcset, alt]: ReadonlyArray<string | null> = ORIGINAL): Promise<void> {
 	stopEditMode()
 	signals.resetAllState()
 	clearHistory()
-	document.body.innerHTML = '<img data-cms-id="cms-0" data-cms-img="true" src="/old.jpg" srcset="/old-2x.jpg 2x" alt="Our garden in May">'
-		+ '<div id="editor"></div>'
+	document.body.innerHTML = `<img data-cms-id="cms-0" data-cms-img="true" src="${src}" srcset="${srcset}"><div id="editor"></div>`
+	if (typeof alt === 'string') image().setAttribute('alt', alt)
 	await startEditMode(config)
 }
 
@@ -110,7 +110,39 @@ for (const way of ['the image', 'the overlay'] as const) {
 			expect([signals.totalDirtyCount.value, canRedo.value]).toEqual([1, false])
 		})
 
-		test('an unsaved replacement is there again after a reload, and gone after its undo', async () => {
+		test.each([
+			['an empty alt', ['/old.jpg', '/old-2x.jpg 2x', '']],
+			['no alt', ['/old.jpg', '/old-2x.jpg 2x', null]],
+			['a source relative to the page', ['./photo.jpg', './photo-2x.jpg 2x', 'Our garden in May']],
+		])('undo and redo bring back an image with %s', async (_label, original) => {
+			await open(original)
+			await replace(way, '/a.jpg')
+			await undo()
+			expect(shown()).toEqual(original)
+			expect(signals.totalDirtyCount.value).toBe(0)
+			await redo()
+			expect(shown()).toEqual(['/a.jpg', null, original[2]!])
+			expect(signals.totalDirtyCount.value).toBe(1)
+		})
+
+		test('picking the original again is no change, also when redone', async () => {
+			await open()
+			await replace(way, '/a.jpg')
+			await replace(way, '/old.jpg')
+			for (const step of [() => {}, async () => void (await undo(), await redo())]) {
+				await step()
+				expect(shown()).toEqual(ORIGINAL)
+				expect([signals.totalDirtyCount.value, loadImageEditsFromStorage()]).toEqual([0, {}])
+			}
+		})
+
+		test('picking the image that is there already is no step', async () => {
+			await open()
+			await replace(way, '/old.jpg')
+			expect([canUndo.value, shown()]).toEqual([false, ORIGINAL])
+		})
+
+		test('an unsaved replacement is there again after a reload, and the undo of a later one leaves it stored', async () => {
 			await open()
 			await replace(way, '/a.jpg')
 			await open()

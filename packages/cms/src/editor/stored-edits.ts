@@ -7,6 +7,7 @@
 import type { ReadonlySignal } from '@preact/signals'
 import { CSS, STORAGE_KEYS } from './constants.ts'
 import { type PageElement, readableText, renameNestedIds, showsTheSame } from './page-update.ts'
+import { rendersImageEdit } from './shown-image.ts'
 import * as signals from './signals.ts'
 import {
 	loadAttributeEditsFromStorage,
@@ -272,7 +273,7 @@ function isInPage(stored: StoredEdits, kind: Kind, id: string, el: HTMLElement |
 	const text = kind === 'savedEdits' ? stored.savedEdits[id] : undefined
 	if (text) return showsTheSame(el.innerHTML, text.currentHTML, el)
 	const image = kind === 'savedImageEdits' ? stored.savedImageEdits[id] : undefined
-	if (image) return el.getAttribute('src') === image.newSrc && (el.getAttribute('alt') ?? '') === image.newAlt
+	if (image) return rendersImageEdit(el.getAttribute('src'), image) && (el.getAttribute('alt') ?? '') === image.newAlt
 	const attributes = kind === 'savedAttributeEdits' ? stored.savedAttributeEdits[id] : undefined
 	if (attributes) {
 		const edited = Object.entries(attributes.newAttributes).filter(([name, { value }]) => value !== attributes.originalAttributes[name]?.value)
