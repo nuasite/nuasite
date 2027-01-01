@@ -23,6 +23,7 @@ import type { CmsFileSystem } from '../fs/types.ts'
 import { mimeFromExt } from '../media/mime.ts'
 import { computeDerivedFieldUpdates, isPlainRecord, relativeImportPath, slugify } from '../shared.ts'
 import { editYamlSource, stringifyJsonLike } from './edit-in-place.ts'
+import { refusalOfSingletonAddition, refusalOfSingletonLoss } from './singleton-guard.ts'
 
 /** Frontmatter file extensions that hold markdown content (vs. pure data files). */
 const MARKDOWN_EXTENSIONS = ['md', 'mdx'] as const
@@ -634,6 +635,18 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 	if (!allowedExtensions.includes(ext)) {
 		return { success: false, error: `Invalid file extension "${ext}". Allowed: ${allowedExtensions.join(', ')}` }
 	}
+
+	const isData = ext === 'json' || ext === 'yaml' || ext === 'yml'
+	const layout = isData ? 'flat' : await detectCollectionMarkdownLayout(deps, collection)
+	const collectionDir = await resolveCollectionDir(deps, collection)
+	const sourcePath = layout === 'index'
+		? path.posix.join(collectionDir, normalizedSlug, `index.${ext}`)
+		: path.posix.join(collectionDir, `${normalizedSlug}.${ext}`)
+
+	// Ahead of the required fields: nobody should fill in a form only to learn that there can be no second entry.
+	const secondEntry = await refusalOfSingletonAddition(deps, sourcePath, collection)
+	if (secondEntry) return { success: false, error: secondEntry }
+
 	// The frontmatter copy of the slug first: this is the only place that knows the file name
 	// the entry is about to get, and `withEntrySlug` explains why a create is the only write
 	// allowed to fill it. Ahead of the derive on purpose — a field declared
@@ -654,14 +667,7 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 		return { success: false, error: missingRequiredMessage(missing) }
 	}
 
-	const isData = ext === 'json' || ext === 'yaml' || ext === 'yml'
-	const layout = isData ? 'flat' : await detectCollectionMarkdownLayout(deps, collection)
-	const collectionDir = await resolveCollectionDir(deps, collection)
-	const sourcePath = layout === 'index'
-		? path.posix.join(collectionDir, normalizedSlug, `index.${ext}`)
-		: path.posix.join(collectionDir, `${normalizedSlug}.${ext}`)
-
-	const refusal = await refusalOfWrite(deps, collection, sourcePath, { frontmatter: resolved, body: isData ? '' : body })
+	const refusal =await refusalOfWrite(deps, collection, sourcePath, { frontmatter: resolved, body: isData ? '' : body })
 	if (refusal) return { success: false, error: refusal }
 
 	let fileContent: string
@@ -779,6 +785,9 @@ export async function deleteEntry(deps: EntryOpsDeps, collection: string, slug: 
 		return { success: false, error: `Entry not found: ${collection}/${slug}` }
 	}
 
+	const refusal = await refusalOfSingletonLoss(deps, collection, sourcePath, 'deleted')
+	if (refusal) return { success: false, error: refusal }
+
 	try {
 		await deps.fs.remove(sourcePath)
 		// Another entry at this path never had them.
@@ -813,6 +822,9 @@ export async function renameEntry(deps: EntryOpsDeps, collection: string, from: 
 	if (moveFrom === moveTo) {
 		return { success: true, sourcePath: newSourcePath }
 	}
+
+	const refusal = await refusalOfSingletonLoss(deps, collection, sourcePath, 'renamed') ?? await refusalOfSingletonAddition(deps, newSourcePath)
+	if (refusal) return { success: false, error: refusal }
 
 	if (await deps.fs.exists(moveTo)) {
 		return { success: false, error: `Already exists: ${normalizedSlug}` }

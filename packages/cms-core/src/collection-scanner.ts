@@ -673,7 +673,7 @@ export function isPrivateEntryPath(relToBase: string): boolean {
  * The files a glob loader matches, relative to its base. The scan leaves symbolic links out;
  * the scan report follows them, as Astro does, to see what that left out.
  */
-async function globLoaderFiles(
+export async function globLoaderFiles(
 	fs: CmsFileSystem,
 	baseRel: string,
 	pattern: string,
