@@ -839,9 +839,11 @@ function restorePage(session: EditSession, freshManifest: CmsManifest | null, kn
 
 		const savedImageEdits: SavedImageEdits = {}
 		for (const [id, { el }, change] of images) {
-			const { newSrc, newAlt } = change
+			const { newSrc } = change
 			const src = el.getAttribute('src') ?? ''
 			const alt = el.getAttribute('alt') ?? ''
+			// An edit that kept the alt keeps the one the page has now.
+			const newAlt = change.newAlt === change.originalAlt ? alt : change.newAlt
 			if (isIntact(el, id)) savedImageEdits[id] = change
 			else if (src !== newSrc || alt !== newAlt) {
 				if (src !== change.originalSrc) noteOther(id)
@@ -1950,7 +1952,8 @@ async function saveDirtyChanges(
 				sourceSnippet: entry?.sourceSnippet ?? '',
 				imageChange: {
 					newSrc: change.newSrc,
-					newAlt: change.newAlt,
+					// A kept alt is not sent: the server would write the rendered text over an expression in the source.
+					...(change.newAlt !== change.originalAlt && { newAlt: change.newAlt }),
 				},
 			})
 		})
@@ -2397,8 +2400,9 @@ function setupImageClickHandler(
 		logDebug(config.debug, 'Image element clicked:', cmsId)
 
 		// Open media library with callback to handle image replacement
-		signals.openMediaLibraryWithCallback((url: string, alt: string) => {
-			logDebug(config.debug, 'Image replacement selected:', { cmsId, url, alt })
+		// A replacement keeps the alt: it describes this use of the image, and the dialog has no field to show a new one in.
+		signals.openMediaLibraryWithCallback((url: string) => {
+			logDebug(config.debug, 'Image replacement selected:', { cmsId, url })
 
 			// Record undo action before mutation
 			const currentChange = signals.getPendingImageChange(cmsId)
@@ -2410,7 +2414,7 @@ function setupImageClickHandler(
 					previousSrc: currentChange.newSrc,
 					previousAlt: currentChange.newAlt,
 					currentSrc: url,
-					currentAlt: alt || currentChange.originalAlt,
+					currentAlt: currentChange.newAlt,
 					wasDirty: currentChange.isDirty,
 				})
 			}
@@ -2419,9 +2423,6 @@ function setupImageClickHandler(
 			el.src = url
 			// Clear srcset so browser uses the new src
 			el.removeAttribute('srcset')
-			if (alt) {
-				el.alt = alt
-			}
 
 			// Track the change
 			const isDirty = url !== (currentChange?.originalSrc ?? originalSrc)
@@ -2429,7 +2430,6 @@ function setupImageClickHandler(
 			signals.updatePendingImageChange(cmsId, (change) => ({
 				...change,
 				newSrc: url,
-				newAlt: alt || change.originalAlt,
 				isDirty,
 			}))
 

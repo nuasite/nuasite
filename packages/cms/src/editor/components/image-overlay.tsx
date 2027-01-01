@@ -153,8 +153,8 @@ export function ImageOverlay({ visible, rect, element, cmsId }: ImageOverlayProp
 			// to the entry's directory so Astro's asset pipeline can resize it.
 			const astroContext = getAstroUploadContextForCmsId(signals.manifest.value, cmsId)
 
-			// Open media library with callback to replace the image
-			signals.openMediaLibraryWithCallback((url: string, alt: string) => {
+			// Open media library with callback to replace the image. The alt stays (see setupImageClickHandler).
+			signals.openMediaLibraryWithCallback((url: string) => {
 				// Track the change BEFORE modifying element.src
 				const currentChange = signals.getPendingImageChange(cmsId)
 				const originalSrc = currentChange?.originalSrc ?? element.getAttribute('src') ?? element.src
@@ -169,16 +169,12 @@ export function ImageOverlay({ visible, rect, element, cmsId }: ImageOverlayProp
 					element.src = url
 					// Clear srcset so browser uses the new src
 					element.removeAttribute('srcset')
-					if (alt) {
-						element.alt = alt
-					}
 				}
 
 				if (currentChange) {
 					signals.updatePendingImageChange(cmsId, (change) => ({
 						...change,
 						newSrc: url,
-						newAlt: alt || change.originalAlt,
 						isDirty,
 					}))
 				} else {
@@ -188,7 +184,7 @@ export function ImageOverlay({ visible, rect, element, cmsId }: ImageOverlayProp
 						originalSrc,
 						newSrc: url,
 						originalAlt,
-						newAlt: alt || originalAlt,
+						newAlt: originalAlt,
 						originalSrcSet,
 						isDirty,
 					})
