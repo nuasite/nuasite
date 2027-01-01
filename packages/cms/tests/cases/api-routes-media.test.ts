@@ -110,6 +110,13 @@ describe('POST markdown/update', () => {
 			expect(body).toEqual({ error: '"unset" must be a list of frontmatter keys' })
 		}
 	})
+
+	test('refuses it for a file that does not exist too, which tells the editor that keys can be removed', async () => {
+		const root = await projectWith({ [filePath]: Buffer.from('---\ntitle: Fair\n---\nText\n') })
+		const missing = { filePath: 'src/content/news/missing.md', unset: true }
+		const { status, body } = await callRoute('POST', 'markdown/update', contextFor(root, root), '', missing)
+		expect({ status, body }).toEqual({ status: 400, body: { error: '"unset" must be a list of frontmatter keys' } })
+	})
 })
 
 describe('GET media/project-images', () => {

@@ -85,6 +85,8 @@ When no `proxy` is configured, the integration spins up a local API at `/_nua/cm
 | GET     | `/_nua/cms/deployment/status` | Returns `{ currentDeployment: null, pendingCount: 0 }` |
 | OPTIONS | `/_nua/cms/*`                 | CORS preflight                                         |
 
+A cleared optional date, time, number, select or reference is removed from the file by naming its key in `unset`. When the editor runs over a page server older than 0.73.0-beta.13, which ignores `unset` and has no other safe way to remove a key, a save with such a field says that it cannot be cleared on this site, puts the old value back and writes nothing.
+
 Only the dev server's own pages may write. The API (on the dev server and on `@nuasite/cms/editor-host`) refuses with `403` a non-GET request whose `Origin` names a host other than the one it was sent to (`Host`, or `:authority` on HTTP/2) or the one a proxy forwarded in `X-Forwarded-Host`, `Origin: null` included, and refuses a preflight from such an origin. The default ports `:80` and `:443` count as no port; any other port must match the browser's origin. A request without `Origin` (curl, a script) is let through. The JSON routes answer `415` to a body not sent as `application/json`. The local admin API (`/_nua/cms-admin-api/*`) applies the same origin check, and the sidecar refuses a JSON body not sent as JSON. `@nuasite/notes` does the same on `/_nua/notes/*`.
 
 ### Read-only requests
@@ -581,6 +583,8 @@ A template without an element around it (a heading, a paragraph and a list side 
 An outermost element that holds text of its own (a paragraph, a heading, a link, a plain list) is edited as text on a click, like any other. Its component is selected by a click just outside of the text, between its elements, or with <kbd>Alt</kbd>. A component with an element around its content is selected near the edges of that element.
 
 The rendered page does not say which tag an instance comes from, so its place is worked out by counting, and the actions are offered only when it is certain (`placement` in the page's manifest). They are left out, and the server refuses them, when for example the component is rendered by a condition or can itself show nothing, the page shows more or fewer instances than its tags must give, the array is filtered, changed or written on one line, the component is only a part of what an item shows, or the tag is in a named slot or an MDX page. The server also refuses an action from a page that is not of its latest render, or when the file has changed since: IDs start over with each render, so each request carries the element's `data-cms-render` (`renderHash`) and the `placementHash` of the page's manifest. When there is no property to show either, the block editor does not open.
+
+A page server older than 0.73 does not say how certain a place is. Over it the editor offers the actions for every component and guesses as the editor of that version did: a component that one file shows more than once is an item of an array, any other has a tag of its own. That server also counts each outermost element of a component without an element around it as an instance, so such a component used once shows **Add item** and **Remove item**. The server usually refuses these, but can change another array that is mapped within the five lines above the tag.
 
 ## PostMessage API (Iframe Communication)
 

@@ -1,6 +1,6 @@
 /** @jsxImportSource preact */
 import { Editor, EditorStatus, editorViewCtx } from '@milkdown/core'
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { MarkdownEditorOverlay } from '../../../src/editor/components/markdown-editor-overlay'
@@ -26,15 +26,27 @@ const builtEditors = (): Editor[] => make.mock.results.flatMap(result => (result
 let root: HTMLElement
 let sent: Array<{ url: string; body: Record<string, unknown> }> = []
 let beforeAnswer: () => Promise<void> | void = () => {}
+/** What the page server answers itself, without the request being a save that is counted in `sent`. */
+type Server = (url: string, body: Record<string, unknown>) => Response | undefined
+/** From 0.73.0-beta.13 on: a malformed `unset` is refused before the entry is looked for. */
+const currentServer: Server = (_, body) =>
+	body.unset === undefined || Array.isArray(body.unset)
+		? undefined
+		: Response.json({ error: '"unset" must be a list of frontmatter keys' }, { status: 400 })
+let server = currentServer
 const realFetch = globalThis.fetch
 
 beforeEach(() => {
 	sent = []
+	server = currentServer
 	beforeAnswer = () => {}
 	sessionStorage.clear()
 	const respond = async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input)
-		sent.push({ url, body: JSON.parse(String(init?.body)) })
+		const body = init?.body === undefined ? {} : JSON.parse(String(init.body))
+		const answer = server(url, body)
+		if (answer) return answer
+		sent.push({ url, body })
 		await beforeAnswer()
 		return Response.json(url.includes('/create') ? { success: true, filePath: 'src/content/posts/new-post.md', slug: 'new-post' } : { success: true })
 	}
@@ -110,6 +122,123 @@ test('a save names the cleared fields, which JSON would drop without a trace', a
 	await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
 	await save()
 	expect(sent.map(({ body }) => body)).toEqual([{ filePath: FILE, content: 'Old', frontmatter: { title: 'A' }, unset: ['date'] }])
+})
+
+describe('over a page server of 0.72.6 or 0.67.4, which merges the frontmatter and does not know unset', () => {
+	let file: Record<string, unknown>
+	let updates: Array<Record<string, unknown>>
+
+	beforeEach(() => {
+		file = { title: 'A', date: '2026-05-04', order: 5, kind: 'news', author: 'eva' }
+		updates = []
+		// The two routes as both versions answer them (`markdown/content` and `markdown/update` in their api-routes.ts).
+		server = (url, body) => {
+			if (url.includes('/markdown/content')) return Response.json({ content: 'Old', frontmatter: file, filePath: FILE })
+			if (body.filePath !== FILE) return Response.json({ success: false, error: 'Entry not found: posts/__nua-unset-check__' })
+			updates.push(body)
+			file = { ...file, ...Object(body.frontmatter) }
+			return Response.json({ success: true })
+		}
+	})
+
+	const openFile = () => {
+		openEntry()
+		signals.setMarkdownPage({ filePath: FILE, slug: 'a', frontmatter: { ...file }, content: 'Old', isDirty: false })
+	}
+	const submit = () => act(() => void root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+	const messages = () => signals.toasts.value.map(({ type, message }) => [type, message])
+
+	test('clearing a date, number, select or reference is refused by name, and the other changes can be saved', async () => {
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ title: 'B', date: undefined, order: undefined, kind: undefined, author: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(updates).toEqual([])
+		expect(messages()).toEqual([[
+			'error',
+			'Cannot be cleared on this site: "Date", "Order", "Kind", "Author". '
+			+ 'The old value is back and nothing was saved. Save again to keep your other changes.',
+		]])
+		expect(signals.isMarkdownEditorOpen.value).toBe(true)
+		expect(signals.currentMarkdownPage.value).toMatchObject({ frontmatter: { ...file, title: 'B' }, isDirty: true })
+
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file).toEqual({ title: 'B', date: '2026-05-04', order: 5, kind: 'news', author: 'eva' })
+		expect(messages().at(-1)).toEqual(['success', 'Content saved'])
+	})
+
+	/** Runs `change` while the server is being asked for the values of the file. */
+	const whileAsked = (change: () => void) => {
+		const answer = server
+		server = (url, body) => {
+			if (url.includes('/markdown/content')) change()
+			return answer(url, body)
+		}
+	}
+
+	test('a field filled in again while the server is asked keeps what was typed', async () => {
+		whileAsked(() => signals.updateMarkdownFrontmatter({ date: '2027-01-01' }))
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ date: undefined, order: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(signals.currentMarkdownPage.value?.frontmatter).toEqual({ ...file, date: '2027-01-01' })
+		expect(messages()[0]?.[1]).toStartWith('Cannot be cleared on this site: "Order". The old value is back')
+
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file).toMatchObject({ date: '2027-01-01', order: 5 })
+	})
+
+	test('the message does not say that the old value is back when every field was filled in again', async () => {
+		whileAsked(() => signals.updateMarkdownFrontmatter({ date: '2027-01-01' }))
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(updates).toEqual([])
+		expect(signals.currentMarkdownPage.value?.frontmatter.date).toBe('2027-01-01')
+		expect(messages()).toEqual([['error', 'Cannot be cleared on this site: "Date". Nothing was saved. Save again to keep your changes.']])
+	})
+
+	test('a field the file has as an empty text is no obstacle, and stays so', async () => {
+		file.date = ''
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ title: 'B', date: undefined }))
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file).toMatchObject({ title: 'B', date: '' })
+		expect(messages()).toEqual([['success', 'Content saved']])
+	})
+
+	test('a field filled in and cleared again, which the file never had, is no obstacle', async () => {
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ title: 'B', until: undefined }))
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file.title).toBe('B')
+		expect(messages()).toEqual([['success', 'Content saved']])
+	})
+
+	test('a field cleared inside an object is removed, as the object is sent whole', async () => {
+		file.seo = { weight: 5, until: '2026-05-04' }
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ seo: { weight: 5, until: undefined } }))
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file.seo).toEqual({ weight: 5 })
+	})
+
+	test('when the server does not say whether it can clear a field, nothing is saved', async () => {
+		server = () => new Response('Down', { status: 502 })
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(messages()).toEqual([['error', 'Save failed: Could not find out whether a field can be cleared (502)']])
+		expect(signals.isMarkdownEditorOpen.value).toBe(true)
+	})
 })
 
 const nestedWith = (weight: FieldDefinition): CollectionDefinition => ({
