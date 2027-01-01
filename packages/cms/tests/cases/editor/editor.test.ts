@@ -9,6 +9,9 @@ const mockConfig: CmsConfig = {
 	debug: false,
 }
 
+const realFetch = globalThis.fetch
+const realLocation = Object.getOwnPropertyDescriptor(window, 'location')
+
 beforeEach(() => {
 	document.body.innerHTML = ''
 
@@ -71,6 +74,9 @@ beforeEach(() => {
 
 afterEach(() => {
 	document.body.innerHTML = ''
+	// All test files share one window: what stays replaced here answers the files that run after this one.
+	globalThis.fetch = realFetch
+	if (realLocation) Object.defineProperty(window, 'location', realLocation)
 })
 
 test('startEditMode disables all links on page', async () => {

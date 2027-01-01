@@ -34,6 +34,9 @@ const mockManifest: CmsManifest = {
 	componentDefinitions: {},
 }
 
+const realFetch = globalThis.fetch
+const realLocation = Object.getOwnPropertyDescriptor(window, 'location')
+
 beforeEach(() => {
 	document.body.innerHTML = ''
 	// Toast throttles are module-level timestamps, so without this a toast raised in one
@@ -59,6 +62,9 @@ beforeEach(() => {
 afterEach(() => {
 	document.body.innerHTML = ''
 	stopEditMode(() => {})
+	// All test files share one window: what stays replaced here answers the files that run after this one.
+	globalThis.fetch = realFetch
+	if (realLocation) Object.defineProperty(window, 'location', realLocation)
 })
 
 function dispatchBeforeInput(el: HTMLElement, inputType: string): boolean {
