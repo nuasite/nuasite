@@ -2,9 +2,8 @@ import { useEffect, useRef } from 'preact/hooks'
 import { Z_INDEX } from '../constants.ts'
 import { getCaretRangeFromPoint } from '../dom.ts'
 import { entryHandoverFor } from '../entry-handover.ts'
-import { getAstroUploadContextForCmsId } from '../manifest.ts'
+import { pickImageReplacement } from '../image-replacement.ts'
 import { postToParent } from '../post-message.ts'
-import * as signals from '../signals.ts'
 
 export interface ImageOverlayProps {
 	visible: boolean
@@ -149,47 +148,7 @@ export function ImageOverlay({ visible, rect, element, cmsId }: ImageOverlayProp
 				return
 			}
 
-			// If this image came from a collection's astroImage field, route the upload
-			// to the entry's directory so Astro's asset pipeline can resize it.
-			const astroContext = getAstroUploadContextForCmsId(signals.manifest.value, cmsId)
-
-			// Open media library with callback to replace the image. The alt stays (see setupImageClickHandler).
-			signals.openMediaLibraryWithCallback((url: string) => {
-				// Track the change BEFORE modifying element.src
-				const currentChange = signals.getPendingImageChange(cmsId)
-				const originalSrc = currentChange?.originalSrc ?? element.getAttribute('src') ?? element.src
-				const originalAlt = currentChange?.originalAlt ?? element.alt ?? ''
-				const originalSrcSet = currentChange?.originalSrcSet ?? element.getAttribute('srcset') ?? ''
-				const isDirty = url !== originalSrc
-
-				// Update the image element. Skip for astroImage uploads — the returned
-				// path (`./file.jpg`) is entry-relative and won't resolve against the
-				// page URL. The new image becomes visible after save when Astro reloads.
-				if (!astroContext) {
-					element.src = url
-					// Clear srcset so browser uses the new src
-					element.removeAttribute('srcset')
-				}
-
-				if (currentChange) {
-					signals.updatePendingImageChange(cmsId, (change) => ({
-						...change,
-						newSrc: url,
-						isDirty,
-					}))
-				} else {
-					// Create pending change if it doesn't exist
-					signals.setPendingImageChange(cmsId, {
-						element,
-						originalSrc,
-						newSrc: url,
-						originalAlt,
-						newAlt: originalAlt,
-						originalSrcSet,
-						isDirty,
-					})
-				}
-			}, astroContext)
+			pickImageReplacement(element, cmsId)
 		}
 
 		overlayRef.current.addEventListener('click', handleClick)
