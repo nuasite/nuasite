@@ -24,8 +24,7 @@ const GAP = 4
  */
 export function itemBarPosition(item: signals.Box, taken: signals.Box[], size: Size, screen: Size): { top: number; left: number } {
 	const left = Math.max(Math.min(item.right - size.width, screen.width - size.width - GAP), GAP)
-	const covers = (top: number, box: signals.Box) =>
-		left < box.right && left + size.width > box.left && top < box.bottom && top + size.height > box.top
+	const covers = (top: number, box: signals.Box) => left < box.right && left + size.width > box.left && top < box.bottom && top + size.height > box.top
 	const isFree = (top: number) => top >= GAP && top + size.height <= screen.height - GAP && !taken.some(box => covers(top, box))
 	const outside = [item.top - size.height, item.bottom].find(isFree)
 	if (outside !== undefined) return { top: outside, left }
