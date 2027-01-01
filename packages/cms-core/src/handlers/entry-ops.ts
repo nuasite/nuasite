@@ -667,7 +667,7 @@ export async function createEntry(deps: EntryOpsDeps, input: CreateEntryInput): 
 		return { success: false, error: missingRequiredMessage(missing) }
 	}
 
-	const refusal =await refusalOfWrite(deps, collection, sourcePath, { frontmatter: resolved, body: isData ? '' : body })
+	const refusal = await refusalOfWrite(deps, collection, sourcePath, { frontmatter: resolved, body: isData ? '' : body })
 	if (refusal) return { success: false, error: refusal }
 
 	let fileContent: string

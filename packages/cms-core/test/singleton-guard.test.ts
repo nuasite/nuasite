@@ -28,11 +28,12 @@ describe('the entry of a singleton', () => {
 
 	/** `site` is a singleton with this loader, `blog` an ordinary collection. */
 	async function declare(loader: string | null, blogLoader = `glob({ pattern: '*.{md,json}', base: './src/content/blog' })`): Promise<void> {
+		const siteLoader = loader === null ? '' : `loader: ${loader},`
 		await write(
 			'src/content.config.ts',
 			`import { defineCmsCollection, defineCmsSingleton, n } from '@nuasite/cms'
 import { file, glob } from 'astro/loaders'
-const site = defineCmsSingleton({ ${loader === null ? '' : `loader: ${loader},`} schema: n.object({ name: n.text() }), cms: { label: 'Site settings' } })
+const site = defineCmsSingleton({ ${siteLoader} schema: n.object({ name: n.text() }), cms: { label: 'Site settings' } })
 const blog = defineCmsCollection({ loader: ${blogLoader}, schema: n.object({ title: n.text() }) })
 export const collections = { site, blog }
 `,
