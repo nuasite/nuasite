@@ -168,6 +168,50 @@ describe('over a page server of 0.72.6 or 0.67.4, which merges the frontmatter a
 		expect(messages().at(-1)).toEqual(['success', 'Content saved'])
 	})
 
+	/** Runs `change` while the server is being asked for the values of the file. */
+	const whileAsked = (change: () => void) => {
+		const answer = server
+		server = (url, body) => {
+			if (url.includes('/markdown/content')) change()
+			return answer(url, body)
+		}
+	}
+
+	test('a field filled in again while the server is asked keeps what was typed', async () => {
+		whileAsked(() => signals.updateMarkdownFrontmatter({ date: '2027-01-01' }))
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ date: undefined, order: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(signals.currentMarkdownPage.value?.frontmatter).toEqual({ ...file, date: '2027-01-01' })
+		expect(messages()[0]?.[1]).toStartWith('Cannot be cleared on this site: "Order". The old value is back')
+
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file).toMatchObject({ date: '2027-01-01', order: 5 })
+	})
+
+	test('the message does not say that the old value is back when every field was filled in again', async () => {
+		whileAsked(() => signals.updateMarkdownFrontmatter({ date: '2027-01-01' }))
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ date: undefined }))
+		await submit()
+		await until(() => signals.toasts.value.length > 0)
+		expect(updates).toEqual([])
+		expect(signals.currentMarkdownPage.value?.frontmatter.date).toBe('2027-01-01')
+		expect(messages()).toEqual([['error', 'Cannot be cleared on this site: "Date". Nothing was saved. Save again to keep your changes.']])
+	})
+
+	test('a field the file has as an empty text is no obstacle, and stays so', async () => {
+		file.date = ''
+		await show(openFile)
+		await act(() => signals.updateMarkdownFrontmatter({ title: 'B', date: undefined }))
+		await submit()
+		await until(() => !signals.isMarkdownEditorOpen.value)
+		expect(file).toMatchObject({ title: 'B', date: '' })
+		expect(messages()).toEqual([['success', 'Content saved']])
+	})
+
 	test('a field filled in and cleared again, which the file never had, is no obstacle', async () => {
 		await show(openFile)
 		await act(() => signals.updateMarkdownFrontmatter({ title: 'B', until: undefined }))

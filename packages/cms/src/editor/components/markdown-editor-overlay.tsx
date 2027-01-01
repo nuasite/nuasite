@@ -188,9 +188,16 @@ export function MarkdownEditorOverlay() {
 			const unremovable = await readUnremovableFields(config.value.apiBase, sent.filePath, sent.frontmatter)
 			if (Object.keys(unremovable).length > 0) {
 				const fields = markdownEditorState.value.collectionDefinition?.fields ?? []
-				const labels = Object.keys(unremovable).map(key => fields.find(field => field.name === key)?.label ?? formatFieldLabel(key))
-				if (currentMarkdownPage.value?.filePath === sent.filePath) updateMarkdownFrontmatter(unremovable)
-				showToast(STRINGS.markdown.fieldsNotClearable(labels), 'error')
+				const now = currentMarkdownPage.value
+				// A field filled in again while the server was asked keeps what was typed.
+				const restored = Object.fromEntries(
+					Object.entries(unremovable).filter(([key]) => now?.filePath === sent.filePath && now.frontmatter[key] === undefined),
+				)
+				const isRestored = Object.keys(restored).length > 0
+				if (isRestored) updateMarkdownFrontmatter(restored)
+				const labels = Object.keys(isRestored ? restored : unremovable)
+					.map(key => fields.find(field => field.name === key)?.label ?? formatFieldLabel(key))
+				showToast(STRINGS.markdown.fieldsNotClearable(labels, isRestored), 'error')
 				return
 			}
 			await flushPendingEntries()

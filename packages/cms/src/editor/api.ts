@@ -368,8 +368,11 @@ function clearedKeys(frontmatter: Record<string, unknown>): string[] {
  * The cleared fields that the page server would keep in the file, with the values it has there.
  *
  * Servers before 0.73.0-beta.13 ignore `unset`, answer a save with success all the same, and have no other request that
- * removes a key. What tells them apart is a malformed `unset` for a file that does not exist: a server that knows it
- * refuses it, an older one looks for the file. Neither writes anything.
+ * removes a key safely. What tells them apart is a malformed `unset` for a file that does not exist: a server that knows
+ * it refuses it, an older one looks for the file. Neither writes anything.
+ *
+ * An empty text in the file, which the editor of 0.72.6 wrote for a cleared date, select or reference, is as good as
+ * cleared: it stays there.
  */
 export async function readUnremovableFields(
 	apiBase: string,
@@ -390,7 +393,7 @@ export async function readUnremovableFields(
 	if (!res.ok || answer.success !== false) throw new Error(`Could not find out whether a field can be cleared (${res.status})`)
 
 	const saved = (await getMarkdownContent(apiBase, filePath))?.frontmatter ?? {}
-	return Object.fromEntries(cleared.filter(key => saved[key] !== undefined && saved[key] !== null).map(key => [key, saved[key]]))
+	return Object.fromEntries(cleared.filter(key => (saved[key] ?? '') !== '').map(key => [key, saved[key]]))
 }
 
 /**

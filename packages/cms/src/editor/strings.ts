@@ -150,9 +150,11 @@ export const STRINGS = {
 		titleRequired: 'Please enter a title',
 		slugRequired: 'Please enter a slug',
 		fieldRequired: (field: string) => `Field "${field}" is required`,
-		fieldsNotClearable: (fields: string[]) =>
+		fieldsNotClearable: (fields: string[], isRestored: boolean) =>
 			`Cannot be cleared on this site: ${fields.map(field => `"${field}"`).join(', ')}. `
-			+ 'The old value is back and nothing was saved. Save again to keep your other changes.',
+			+ (isRestored
+				? 'The old value is back and nothing was saved. Save again to keep your other changes.'
+				: 'Nothing was saved. Save again to keep your changes.'),
 		pageCreated: 'Page created',
 		createFailed: 'Failed to create page',
 		createFailedDetails: (message: string) => `Create failed: ${message}`,
