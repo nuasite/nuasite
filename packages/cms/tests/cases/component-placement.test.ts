@@ -2,6 +2,7 @@ import { parse } from '@astrojs/compiler'
 import { createEditorHost, type EditorHost } from '@nuasite/cms/editor-host'
 import { describe, expect, test } from 'bun:test'
 import { listItemsOfHtml } from '../../src/editor/list-editing'
+import { getComponentPlacement } from '../../src/editor/manifest'
 import { nodeCompileAstro } from '../../src/project/default-node.ts'
 import type { ComponentInstance, ManifestEntry } from '../../src/types'
 import { generateSourceHash } from '../../src/utils'
@@ -207,6 +208,18 @@ describe('a component without an element around it', () => {
 		const { named } = await open(page('\t<Steps rows={x} />\n\t<Steps rows={y} />'), main(row() + row()), { [STEPS]: template })
 		expect(named('Steps').map(c => c.placement)).toEqual([undefined, undefined])
 	})
+})
+
+test('the editor tells a component without a certain place from one of a server that gives no places', async () => {
+	// Two tags, one of them not shown: which one the card is from is not certain.
+	const { manifest, named } = await open(page('\t{x && <Card />}\n\t{y && <Card />}'), main(card()))
+	const [shown] = named('Card')
+	const known = { ...manifest, componentDefinitions: {} }
+	expect(Object.values(manifest.components).every(c => c.renderHash)).toBe(true)
+	expect(getComponentPlacement(known, shown!.id)).toBeUndefined()
+
+	const { renderHash: _, ...older } = shown!
+	expect(getComponentPlacement({ ...known, components: { [older.id]: older } }, older.id)).toBe('tag')
 })
 
 describe('the place of a component', () => {

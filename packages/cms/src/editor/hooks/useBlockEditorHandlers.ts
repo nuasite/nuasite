@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'preact/hooks'
 import { getComponentElements, seenComponent } from '../component-elements.ts'
 import { logDebug } from '../dom.ts'
+import { getComponentPlacement } from '../manifest.ts'
 import * as signals from '../signals.ts'
 import { STRINGS } from '../strings.ts'
 import type { CmsConfig, InsertPosition } from '../types.ts'
@@ -93,8 +94,7 @@ export function useBlockEditorHandlers({
 			)
 
 			// Check if this is an array-rendered component
-			const currentManifest = signals.manifest.value
-			const arrayMode = currentManifest.components[referenceComponentId]?.placement === 'array-item'
+			const arrayMode = getComponentPlacement(signals.manifest.value, referenceComponentId) === 'array-item'
 
 			// Clone the existing mock preview before the block editor unmounts and removes it
 			const existingMock = document.querySelector('[data-cms-preview-mock]') as HTMLElement | null
@@ -179,8 +179,7 @@ export function useBlockEditorHandlers({
 			logDebug(config.debug, 'Remove block:', componentId)
 
 			// Check if this is an array-rendered component
-			const currentManifest = signals.manifest.value
-			const arrayMode = currentManifest.components[componentId]?.placement === 'array-item'
+			const arrayMode = getComponentPlacement(signals.manifest.value, componentId) === 'array-item'
 
 			// Find the component's elements in the DOM
 			const componentEls = getComponentElements(componentId)

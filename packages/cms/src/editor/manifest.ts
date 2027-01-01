@@ -21,11 +21,30 @@ export const getComponentDefinitions: GetComponentDefinitions = manifest => mani
 type GetComponentDefinition = (manifest: CmsManifest, name: string) => ComponentDefinition | undefined
 export const getComponentDefinition: GetComponentDefinition = (manifest, name) => getComponentDefinitions(manifest)[name]
 
-/** Whether the block editor has anything to offer for a component: a property to see, or a certain place to add or remove at. */
+/**
+ * How the source renders a component; `undefined` when nothing can be added next to it nor it removed.
+ *
+ * A page server from 0.73 on gives every component a `renderHash`, and a `placement` where the place is certain.
+ * An older one gives neither and looks for the place only when it writes, so over it the editor guesses as the
+ * editor of that version did: a component shown more than once by one file is an item of an array, any other has a
+ * tag of its own. The manifest does not say how many tags the source has, so the guess cannot be checked here.
+ */
+export function getComponentPlacement(manifest: CmsManifest, componentId: string): ComponentInstance['placement'] {
+	const instance = getComponentInstance(manifest, componentId)
+	if (!instance || instance.renderHash !== undefined) return instance?.placement
+	const isRepeated = Object.values(getComponentInstances(manifest)).some(other =>
+		other.id !== instance.id
+		&& other.componentName === instance.componentName
+		&& other.invocationSourcePath === instance.invocationSourcePath
+	)
+	return isRepeated ? 'array-item' : 'tag'
+}
+
+/** Whether the block editor has anything to offer for a component: a property to see, or a place to add or remove at. */
 export function offersBlockEditor(manifest: CmsManifest, componentId: string): boolean {
 	const instance = getComponentInstance(manifest, componentId)
 	const definition = instance && getComponentDefinition(manifest, instance.componentName)
-	return !!definition && (definition.props.length > 0 || instance.placement !== undefined)
+	return !!definition && (definition.props.length > 0 || getComponentPlacement(manifest, componentId) !== undefined)
 }
 
 type GetManifestEntryCount = (manifest: CmsManifest) => number
