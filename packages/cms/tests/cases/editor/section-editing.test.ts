@@ -1,5 +1,5 @@
 import { refusalOfAddresses } from '@nuasite/cms-types'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { h, render } from 'preact'
 import { act } from 'preact/test-utils'
 import { SectionSettings } from '../../../src/editor/components/section-settings'
@@ -153,7 +153,7 @@ function type(at: number, text: string): void {
 	el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-beforeEach(async () => {
+async function setUp(): Promise<void> {
 	file = [{ type: 'hero', title: 'A', background: 'plain' }, { type: 'cards', title: 'B' }, { type: 'hero', title: 'C' }]
 	revision = 1
 	isOffline = false
@@ -169,9 +169,9 @@ beforeEach(async () => {
 	})
 	globalThis.fetch = Object.assign(respond, { preconnect: () => {} })
 	await open()
-})
+}
 
-afterEach(async () => {
+async function tearDown(): Promise<void> {
 	isOffline = false
 	stop()
 	stop = () => {}
@@ -181,7 +181,19 @@ afterEach(async () => {
 	Object.defineProperty(window, 'location', { value: realLocation, writable: true, configurable: true })
 	document.body.innerHTML = ''
 	signals.toasts.value = []
-})
+}
+
+beforeEach(setUp)
+afterEach(tearDown)
+
+// The editor goes on asking for the page after the last write. Left running, it would ask the server of another test
+// file, and there reload the page or keep a save waiting. A save waits for it; a reported change ends it sooner.
+afterAll(async () => {
+	await setUp()
+	window.dispatchEvent(new CustomEvent('nua:external-change', { cancelable: true }))
+	await saveAllChanges(config)
+	await tearDown()
+}, 15000)
 
 describe('an operation', () => {
 	test('is written, undone and done again, each under the hash the one before it left', async () => {
