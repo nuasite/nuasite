@@ -275,3 +275,65 @@ describe('the block editor', () => {
 		expect(await click(95, 720)).toBeNull()
 	})
 })
+
+describe('the block editor over a page server older than 0.73', () => {
+	const meta = { source: 'inline-editor', url: 'http://localhost/' }
+	/** A component as 0.72.6 sends it: where it is used, and nothing about its place or render. */
+	const olderInstance = (id: string, componentName: string, invocationIndex = 0): ComponentInstance => ({
+		id,
+		componentName,
+		file: '/',
+		sourcePath: `src/components/${componentName}.astro`,
+		sourceLine: 1,
+		props: {},
+		invocationSourcePath: 'src/pages/index.astro',
+		invocationIndex,
+	})
+	async function openOlder(other: ComponentInstance, cardProps: string[] = ['size']): Promise<void> {
+		await open({
+			...manifestWith(undefined),
+			components: { card: olderInstance('card', 'Card'), plain: other },
+			componentDefinitions: { Card: definition('Card', cardProps), Plain: definition('Plain') },
+		})
+		for (const el of document.querySelectorAll('[data-cms-render]')) el.removeAttribute('data-cms-render')
+	}
+
+	test('inserts next to a component shown once and removes it', async () => {
+		await openOlder(olderInstance('plain', 'Plain'))
+		expect(await click(105, 500)).toBe('card')
+		expect(buttons()).toEqual(['Insert before', 'Insert after', 'Remove', 'Cancel', 'Save'])
+		await act(() => editor.handleInsertComponent('after', 'card', 'Plain', {}))
+		await press('Remove')
+		await press('Confirm remove')
+		expect(requests).toEqual([
+			{ url: '/_nua/cms/insert-component', body: { position: 'after', referenceComponentId: 'card', componentName: 'Plain', props: {}, meta } },
+			{ url: '/_nua/cms/remove-component', body: { componentId: 'card', meta } },
+		])
+	})
+
+	test('adds and removes items of a component one file shows more than once', async () => {
+		await openOlder(olderInstance('plain', 'Card', 1))
+		expect(await click(105, 500)).toBe('card')
+		expect(buttons()).toEqual(['Add item before', 'Add item after', 'Remove item', 'Cancel', 'Save'])
+		await act(() => editor.handleInsertComponent('before', 'card', 'Card', { size: 'big' }))
+		await press('Remove item')
+		await press('Confirm remove item')
+		expect(requests).toEqual([
+			{ url: '/_nua/cms/add-array-item', body: { referenceComponentId: 'card', position: 'before', props: { size: 'big' }, meta } },
+			{ url: '/_nua/cms/remove-array-item', body: { componentId: 'card', meta } },
+		])
+	})
+
+	test('takes the same component of two files for two tags', async () => {
+		await openOlder({ ...olderInstance('plain', 'Card'), invocationSourcePath: 'src/layouts/Base.astro' })
+		expect(await click(105, 500)).toBe('card')
+		expect(buttons()).toEqual(['Insert before', 'Insert after', 'Remove', 'Cancel', 'Save'])
+	})
+
+	test('opens for a component without properties', async () => {
+		await openOlder(olderInstance('plain', 'Plain'), [])
+		expect(await click(105, 500)).toBe('card')
+		expect(root.textContent).not.toContain('Properties')
+		expect(buttons()).toEqual(['Insert before', 'Insert after', 'Remove', 'Cancel'])
+	})
+})

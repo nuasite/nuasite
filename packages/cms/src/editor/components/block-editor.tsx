@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { getComponentElements, getComponentRect } from '../component-elements.ts'
 import { LAYOUT, Z_INDEX } from '../constants.ts'
 import { usePositionTracking } from '../hooks/utils.ts'
-import { getComponentDefinition, getComponentDefinitions, getComponentInstance } from '../manifest.ts'
+import { getComponentDefinition, getComponentDefinitions, getComponentInstance, getComponentPlacement } from '../manifest.ts'
 import { manifest } from '../signals.ts'
 import type { InsertPosition } from '../types.ts'
 import { ComponentCard, getDefaultProps } from './component-card.tsx'
@@ -46,10 +46,11 @@ export function BlockEditor({
 	const currentInstance = componentId ? getComponentInstance(manifest.value, componentId) : null
 	const currentDefinition = currentInstance ? getComponentDefinition(manifest.value, currentInstance.componentName) : null
 
+	const placement = componentId ? getComponentPlacement(manifest.value, componentId) : undefined
 	// Rendered from a data array (.map pattern): what is added or removed is an item of the array
-	const isArrayItem = currentInstance?.placement === 'array-item'
-	// Without a certain place in the source nothing can be added next to it, nor it removed
-	const isPlaced = currentInstance?.placement !== undefined
+	const isArrayItem = placement === 'array-item'
+	// Without a place in the source nothing can be added next to it, nor it removed
+	const isPlaced = placement !== undefined
 	const hasProps = !!currentDefinition && currentDefinition.props.length > 0
 
 	// Reset internal state when modal opens or a different component is selected
