@@ -158,6 +158,7 @@ export const STRINGS = {
 		pageCreated: 'Page created',
 		createFailed: 'Failed to create page',
 		createFailedDetails: (message: string) => `Create failed: ${message}`,
+		deleteFailed: 'Failed to delete entry',
 		previewElementMissing: 'Could not find page element to preview',
 		previewGenerationFailed: 'Failed to generate preview',
 	},
