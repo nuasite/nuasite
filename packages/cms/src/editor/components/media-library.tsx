@@ -31,6 +31,11 @@ function fileMatchesAccept(file: File, accept: string): boolean {
 	})
 }
 
+/** Whether the dialog was neither closed nor opened for another field since a pick for `callback` started. */
+function isStillOpenFor(callback: ((url: string, alt: string) => void) | null): boolean {
+	return isMediaLibraryOpen.value && mediaLibraryState.value.insertCallback === callback
+}
+
 export function MediaLibrary() {
 	const visible = isMediaLibraryOpen.value
 	const insertCallback = mediaLibraryState.value.insertCallback
@@ -107,16 +112,37 @@ export function MediaLibrary() {
 		setNewFolderName('')
 	}, [])
 
-	const handleSelectImage = useCallback(
-		(item: MediaItem) => {
-			if (insertCallback) {
-				// An item without a description passes none: its file name does not describe the image.
-				insertCallback(item.url, item.annotation ?? '')
-				handleClose()
-			}
-		},
-		[insertCallback, handleClose],
-	)
+	const handleSelectImage = async (item: MediaItem) => {
+		if (!insertCallback || uploadProgress !== null) return
+		const uploadContext = mediaLibraryState.value.uploadContext
+		// Astro imports only local images: an address on another host stays in the entry as it is, and breaks nothing.
+		const isLocal = new URL(item.url, window.location.href).host === new URL(window.location.href).host
+		if (!uploadContext || !isLocal) {
+			// An item without a description passes none: its file name does not describe the image.
+			insertCallback(item.url, item.annotation ?? '')
+			handleClose()
+			return
+		}
+		// The public address of a file of this site would break every page that shows the entry, so the entry gets its
+		// own copy, as it does of an uploaded file.
+		setUploadProgress(0)
+		try {
+			const response = await fetch(item.url)
+			if (!response.ok) throw new Error(`${item.url}: ${response.status}`)
+			const file = new File([await response.blob()], item.filename, { type: item.contentType })
+			const result = await uploadMedia(config.value, file, setUploadProgress, { context: uploadContext })
+			if (!isStillOpenFor(insertCallback)) return
+			if (!result.success || !result.url?.startsWith('./')) throw new Error(result.error)
+			insertCallback(result.url, item.annotation ?? '')
+			handleClose()
+			showToast(STRINGS.media.uploadedNextToEntry, 'success')
+		} catch (error) {
+			console.error('[CMS] Failed to copy a library item next to the entry:', error)
+			showToast(STRINGS.media.copyToEntryFailed, 'error')
+		} finally {
+			setUploadProgress(null)
+		}
+	}
 
 	const handleUploadClick = useCallback(() => {
 		fileInputRef.current?.click()
@@ -129,6 +155,7 @@ export function MediaLibrary() {
 			const result = await uploadMedia(config.value, file, (percent) => {
 				setUploadProgress(percent)
 			}, { folder: currentFolder || undefined, context: uploadContext })
+			if (uploadContext && !isStillOpenFor(insertCallback)) return
 
 			if (result.success && result.url) {
 				// Astro image() uploads return entry-relative paths (`./foo.jpg`); skip adding

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { _resetToastThrottles, startEditMode, stopEditMode } from '../../../src/editor/editor'
+import { pickImageReplacement } from '../../../src/editor/image-replacement'
 import * as signals from '../../../src/editor/signals'
+import { STRINGS } from '../../../src/editor/strings'
 import type { CmsConfig, CmsManifest } from '../../../src/editor/types'
 
 const mockConfig: CmsConfig = {
@@ -578,6 +580,52 @@ test('in edit mode a link, button or island in a markdown body opens the markdow
 			expect(requests.length).toBeGreaterThan(before)
 		}
 		expect(pageHandlers).toEqual([])
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
+test('an entry opened by a click on its text has the types of its fields', async () => {
+	const posts = {
+		name: 'posts',
+		label: 'Posts',
+		path: 'src/content/posts',
+		entryCount: 1,
+		fields: [{ name: 'rating', type: 'number' as const, required: false }],
+		fileExtension: 'md' as const,
+	}
+	const body = { id: 'body', tag: 'div', text: '', sourcePath: 'src/content/posts/a.md', sourceLine: 1, contentPath: 'src/content/posts/a.md' }
+	const manifest: CmsManifest = {
+		entries: { body: { ...body, collectionName: 'posts', collectionSlug: 'a' } },
+		components: {},
+		componentDefinitions: {},
+		collectionDefinitions: { posts },
+	}
+	spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+		const url = input instanceof Request ? input.url : input.toString()
+		if (!url.includes('/markdown/content')) return Response.json(manifest)
+		return Response.json({ content: 'Text', frontmatter: { rating: 4 }, filePath: body.contentPath })
+	}, { preconnect: fetch.preconnect }))
+	document.body.innerHTML = '<div data-cms-id="body" data-cms-markdown><p>Text</p></div>'
+	await startEditMode(mockConfig, () => {})
+	try {
+		document.querySelector('p')!.click()
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(signals.isMarkdownEditorOpen.value).toBe(true)
+		expect(signals.markdownEditorState.value.collectionDefinition).toEqual(posts)
+	} finally {
+		stopEditMode(() => {})
+	}
+})
+
+test('an image without a certain source opens no library and says why, through the overlay too', async () => {
+	document.body.innerHTML = '<img src="/a.jpg" data-cms-id="no-source-id" data-cms-img="true">'
+	const image = document.querySelector('img')!
+	await startEditMode(mockConfig, () => {})
+	try {
+		pickImageReplacement(image, 'no-source-id')
+		expect(signals.mediaLibraryState.value.isOpen).toBe(false)
+		expect(signals.toasts.value.map(({ message }) => message)).toEqual([STRINGS.editor.lockedImage])
 	} finally {
 		stopEditMode(() => {})
 	}
