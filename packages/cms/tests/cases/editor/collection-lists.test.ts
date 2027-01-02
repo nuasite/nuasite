@@ -13,8 +13,10 @@ import {
 	manifest,
 	openCollectionsBrowser,
 	resetAllState,
+	selectBrowserCollection,
 	setCreatePageMode,
 	setCreatePageOpen,
+	toasts,
 } from '../../../src/editor/signals'
 import type { CollectionDefinition } from '../../../src/editor/types'
 
@@ -132,6 +134,38 @@ describe('CollectionsBrowser', () => {
 		expect(rows()).toEqual([])
 		expect(container.textContent).toContain('No collections to show here.')
 		expect(container.textContent).not.toContain('Add markdown files')
+	})
+
+	test('an entry leaves the list only when the server deleted it; a refusal is shown', async () => {
+		const entries = [{ slug: 'site', sourcePath: 'src/content/site/site.json' }]
+		const button = (text: string) => [...container.querySelectorAll('button')].find(({ textContent, title }) => textContent === text || title === text)
+		const confirmDelete = async () => {
+			await act(() => button('Delete entry')?.click())
+			await act(async () => {
+				button('Delete')?.click()
+				await Bun.sleep(0)
+			})
+		}
+		const realFetch = globalThis.fetch
+		let answer = Response.json({ success: false, error: 'It cannot be deleted.' }, { status: 400 })
+		globalThis.fetch = Object.assign(async () => answer, { preconnect: realFetch.preconnect })
+		try {
+			project({ site: collection('site', { entries, entryCount: 1 }) }, 'en')
+			openCollectionsBrowser()
+			selectBrowserCollection('site')
+			await mount(CollectionsBrowser, {})
+
+			await confirmDelete()
+			expect(toasts.value.map(({ message, type }) => [message, type])).toEqual([['It cannot be deleted.', 'error']])
+			expect(button('Delete entry')).toBeDefined()
+
+			answer = Response.json({ success: true })
+			await confirmDelete()
+			expect(button('Delete entry')).toBeUndefined()
+			expect(manifest.value.collectionDefinitions?.['site']?.entries).toEqual([])
+		} finally {
+			globalThis.fetch = realFetch
+		}
 	})
 
 	test('a project with no collections at all keeps the hint', async () => {

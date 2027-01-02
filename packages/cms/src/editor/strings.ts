@@ -40,6 +40,7 @@ export const STRINGS = {
 	editor: {
 		formattingBlocked: "Formatting isn't available — this text is used as a plain value",
 		unsupportedPaste: "Only text can be pasted here — images and files aren't supported",
+		lockedImage: "This image can't be replaced here: it isn't certain which place in the source it comes from",
 		lockedElement: "This text can't be edited here: it isn't certain which place in the source it comes from",
 		/** By `PropLock`. */
 		propLock: {
@@ -158,6 +159,7 @@ export const STRINGS = {
 		pageCreated: 'Page created',
 		createFailed: 'Failed to create page',
 		createFailedDetails: (message: string) => `Create failed: ${message}`,
+		deleteFailed: 'Failed to delete entry',
 		previewElementMissing: 'Could not find page element to preview',
 		previewGenerationFailed: 'Failed to generate preview',
 	},
@@ -169,6 +171,7 @@ export const STRINGS = {
 		fileTypeNotAccepted: 'This file type cannot be uploaded here',
 		uploadSucceeded: 'File uploaded successfully',
 		uploadedNextToEntry: 'Uploaded next to entry',
+		copyToEntryFailed: 'This file could not be copied next to the entry. Nothing was changed: try to upload it from your computer.',
 		fileUploaded: 'File uploaded',
 		imageInserted: 'Image uploaded and inserted',
 		uploadFailed: 'Upload failed',

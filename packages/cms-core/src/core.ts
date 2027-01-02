@@ -20,6 +20,7 @@ import { scanComponentDefinitions } from './component-registry.ts'
 import { type ParseCache } from './content-config-ast.ts'
 import { changesetDigest, type CmsCommit, createStagedFileSystem, recordVersions } from './fs/staged.ts'
 import type { CmsFileSystem } from './fs/types.ts'
+import { BoundedLock } from './handlers/bounded-lock.ts'
 import {
 	addArrayItem as addArrayItemOp,
 	type AddArrayItemInput,
@@ -135,6 +136,8 @@ export function createCmsCore(fs: CmsFileSystem, opts: CmsCoreOptions = {}): Cms
 	// Each entry's parsed frontmatter, so a rescan after one save parses only that entry.
 	const frontmatterCache: FrontmatterCache = new Map()
 	const removedAddresses = new Map<string, Set<string>>()
+	// Held by a mutation that touches a singleton, from before it counts the entries until its changes are committed.
+	const singletonLock = new BoundedLock()
 
 	function entryDeps(over: CmsFileSystem): EntryOpsDeps {
 		return {
@@ -162,19 +165,29 @@ export function createCmsCore(fs: CmsFileSystem, opts: CmsCoreOptions = {}): Cms
 	 * An entry mutation reports the hash of the bytes it wrote to the entry's file, taken from what it
 	 * wrote: hashing the file again afterwards could pick up a later write by someone else.
 	 */
-	async function mutateEntry(operation: (over: CmsFileSystem) => Promise<MutationResult>): Promise<MutationResult> {
+	async function mutateEntry(operation: (deps: EntryOpsDeps) => Promise<MutationResult>): Promise<MutationResult> {
+		const hold: { release: (() => void) | null } = { release: null }
+		const holdSingletons = async () => {
+			hold.release ??= await singletonLock.acquire()
+			return hold.release !== null
+		}
 		let digestOf: (path: string) => string | undefined
 		let result: MutationResult
-		if (commit === undefined) {
-			const recording = recordVersions(fs)
-			result = await operation(recording)
-			digestOf = path => recording.digest(path)
-		} else {
-			const staged = createStagedFileSystem(fs)
-			result = await operation(staged)
-			const changeset = staged.changeset()
-			await commit(changeset)
-			digestOf = path => changesetDigest(changeset, path)
+		try {
+			if (commit === undefined) {
+				const recording = recordVersions(fs)
+				result = await operation({ ...entryDeps(recording), holdSingletons })
+				digestOf = path => recording.digest(path)
+			} else {
+				const staged = createStagedFileSystem(fs)
+				result = await operation({ ...entryDeps(staged), holdSingletons })
+				const changeset = staged.changeset()
+				await commit(changeset)
+				digestOf = path => changesetDigest(changeset, path)
+			}
+		} finally {
+			// Only now: the next mutation must see what this one committed.
+			hold.release?.()
 		}
 		if (!result.success || result.sourcePath === undefined) return result
 		const sourceHash = digestOf(result.sourcePath)
@@ -199,22 +212,22 @@ export function createCmsCore(fs: CmsFileSystem, opts: CmsCoreOptions = {}): Cms
 			return getProjectAssetOp(readDeps, assetPath)
 		},
 		createEntry(input) {
-			return mutateEntry(over => createEntryOp(entryDeps(over), input))
+			return mutateEntry(deps => createEntryOp(deps, input))
 		},
 		updateEntry(input) {
-			return mutateEntry(over => updateEntryOp(entryDeps(over), input))
+			return mutateEntry(deps => updateEntryOp(deps, input))
 		},
 		deleteEntry(collection, slug) {
-			return mutateEntry(over => deleteEntryOp(entryDeps(over), collection, slug))
+			return mutateEntry(deps => deleteEntryOp(deps, collection, slug))
 		},
 		renameEntry(collection, from, to) {
-			return mutateEntry(over => renameEntryOp(entryDeps(over), collection, from, to))
+			return mutateEntry(deps => renameEntryOp(deps, collection, from, to))
 		},
 		addArrayItem(input) {
-			return mutateEntry(over => addArrayItemOp(entryDeps(over), input))
+			return mutateEntry(deps => addArrayItemOp(deps, input))
 		},
 		removeArrayItem(input) {
-			return mutateEntry(over => removeArrayItemOp(entryDeps(over), input))
+			return mutateEntry(deps => removeArrayItemOp(deps, input))
 		},
 		createPage(input) {
 			return mutate(over => createPageOp({ fs: over }, input))

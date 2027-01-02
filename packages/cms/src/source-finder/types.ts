@@ -84,6 +84,11 @@ export interface ImageIndexEntry {
 	src: string
 	/** An `<img>` of an Astro template shows it. Astro annotates such an element with its own source. */
 	isTemplateImg?: boolean
+	/**
+	 * The component tags around it and their slots, empty without any. Each component decides where it shows a slot, and how
+	 * many times, so only images with the same ones keep their order. Not set inside an expression, which can repeat or omit it.
+	 */
+	inComponents?: string
 }
 
 // ============================================================================

@@ -277,6 +277,10 @@ describe('sections of a page', () => {
 			['deleted outside the editor', () => fs.rm(file)],
 		])('another entry at the path of one that was %s does not get them', async (_, leave) => {
 			await load(HERO, OLD_PROMO)
+			// An ordinary collection: the entry of a singleton is not deleted or renamed through the core.
+			const configFile = path.join(root, 'src/content.config.ts')
+			await fs.writeFile(configFile, (await fs.readFile(configFile, 'utf8')).replaceAll('defineCmsSingleton', 'defineCmsCollection'))
+			core = createCmsCore(createNodeFs(root))
 			const value = await valueOf('sections.1')
 			await write('remove-item', 'sections.1')
 			await leave()

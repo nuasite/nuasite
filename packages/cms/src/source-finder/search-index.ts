@@ -792,6 +792,13 @@ export function isChildOfArray(defPath: string, arrayPath: string): boolean {
 	return makeLeafPathRegex({ arrayPath, leafSuffix: '' }).test(defPath)
 }
 
+/** The slot a child of a component goes to, as the template writes it. */
+function slotOf(node: AstroNode): string {
+	if (!('attributes' in node) || !Array.isArray(node.attributes)) return ''
+	const slot = node.attributes.find(({ name }) => name === 'slot')
+	return slot ? `${slot.kind} ${slot.value}` : ''
+}
+
 /**
  * Index all images from a parsed file
  */
@@ -804,7 +811,7 @@ export function indexFileImages(cached: CachedParsedFile, relFile: string): void
 		// `<Image src={hero} />` JSX site.
 		const importedAssetAbsPath = buildImportedAssetMap(cached.imports, relFile)
 
-		function visit(node: AstroNode, parentExpression: AstroNode | null) {
+		function visit(node: AstroNode, parentExpression: AstroNode | null, components: string) {
 			// Track the nearest ancestor expression node (contains .map() context)
 			const currentExpr = node.type === 'expression' ? node : parentExpression
 
@@ -833,19 +840,21 @@ export function indexFileImages(cached: CachedParsedFile, relFile: string): void
 						} else {
 							// Static src="..." — index directly
 							const snippet = extractImageSnippet(cached.lines, srcLine - 1)
-							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value, isTemplateImg: isImg })
+							const inComponents = currentExpr ? undefined : components
+							addToImageSearchIndex({ file: relFile, line: srcLine, snippet, src: attr.value, isTemplateImg: isImg, inComponents })
 						}
 					}
 				}
 			}
 
 			if ('children' in node && Array.isArray(node.children)) {
+				const component = node.type === 'component' ? `${components}/${node.position?.start.offset}` : undefined
 				for (const child of node.children) {
-					visit(child, currentExpr)
+					visit(child, currentExpr, component === undefined ? components : `${component}:${slotOf(child)}`)
 				}
 			}
 		}
-		visit(cached.ast, null)
+		visit(cached.ast, null, '')
 	} else {
 		// For tsx/jsx, use regex
 		const srcPatterns = [/src="([^"]+)"/g, /src='([^']+)'/g]
@@ -1239,7 +1248,7 @@ function textEntryToLocation(entry: SearchIndexEntry): SourceLocation {
 }
 
 /** Helper to build SourceLocation from an image index entry */
-function imageEntryToLocation(entry: ImageIndexEntry): SourceLocation {
+export function imageEntryToLocation(entry: ImageIndexEntry): SourceLocation {
 	return {
 		file: entry.file,
 		line: entry.line,
@@ -1515,6 +1524,8 @@ export interface OnlyImage {
 	location?: SourceLocation
 	/** The image as that place writes it. */
 	src?: string
+	/** The places it can be from, when more than one is left. */
+	places?: readonly ImageIndexEntry[]
 	/** Some file of the page, or an entry it reads, holds the image. Without a `location` which one it is cannot be told. */
 	held: boolean
 }
@@ -1545,7 +1556,7 @@ export function findOnlyImage(
 	const candidates = onLine.length > 0 ? onLine : inFile.length > 0 ? inFile : matching
 	const [first, ...others] = candidates
 	const certain = first && others.every(({ file, line }) => file === first.file && line === first.line) && !holdsImageTwice(first)
-	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : {}) }
+	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : { places: candidates }) }
 }
 
 /** Whether the source an image was found in gives the same image to two elements: the line does not tell them apart. */

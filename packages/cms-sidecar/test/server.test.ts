@@ -1395,6 +1395,27 @@ export const collections = { blog, authors, people, site }`,
 		const written = JSON.parse(await fs.readFile(path.join(root, 'src', 'content', 'site', 'site.json'), 'utf8'))
 		expect(written).toEqual({ name: 'Renamed', links: ['/', '/contact'] })
 	})
+
+	test('its entry is not deleted, renamed or joined by a second one, and is created when missing', async () => {
+		const { server, root } = await serverWithSingleton()
+		const second = { slug: 'site-2', frontmatter: { name: 'Copy', links: [] }, fileExtension: 'json' }
+		const refused = [
+			await call(server, 'DELETE', '/collections/site/entries/site'),
+			await call(server, 'POST', '/collections/site/entries/site/rename', { to: 'other' }),
+			await call(server, 'POST', '/collections/site/entries', second),
+		]
+		for (const response of refused) {
+			expect(response.status).toBe(400)
+			// The shape every released client already shows as an error.
+			expect(await jsonOf<{ code: string; error: string }>(response)).toMatchObject({ code: 'validation', error: expect.stringContaining('"site"') })
+		}
+		const directory = path.join(root, 'src', 'content', 'site')
+		expect(await fs.readdir(directory)).toEqual(['site.json'])
+
+		await fs.rm(path.join(directory, 'site.json'))
+		expect((await call(server, 'POST', '/collections/site/entries', { ...second, slug: 'site' })).status).toBe(200)
+		expect(await fs.readdir(directory)).toEqual(['site.json'])
+	})
 })
 
 describe('cms-sidecar merged media listing (?includeProjectImages)', () => {

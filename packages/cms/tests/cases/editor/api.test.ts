@@ -45,11 +45,6 @@ describe('fetchManifest', () => {
 		})
 	})
 
-	afterEach(() => {
-		// @ts-expect-error - resetting global
-		global.fetch = undefined
-	})
-
 	test('fetches both page-specific and global manifest in parallel', async () => {
 		const fetchedUrls: string[] = []
 		;(global as any).fetch = async (url: string | Request) => {
@@ -148,11 +143,6 @@ describe('fetchManifest', () => {
 })
 
 describe('saveBatchChanges', () => {
-	afterEach(() => {
-		// @ts-expect-error - resetting global
-		global.fetch = undefined
-	})
-
 	test('sends POST request to /update endpoint', async () => {
 		let capturedRequest: any = null
 		;(global as any).fetch = async (url: string | Request, options?: RequestInit) => {
@@ -225,11 +215,6 @@ describe('saveBatchChanges', () => {
 })
 
 describe('insertComponent', () => {
-	afterEach(() => {
-		// @ts-expect-error - resetting global
-		global.fetch = undefined
-	})
-
 	test('sends POST request to /insert-component endpoint', async () => {
 		let capturedBody: any = null
 		;(global as any).fetch = async (_url: string | Request, options?: RequestInit) => {

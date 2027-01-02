@@ -23,9 +23,12 @@ export function globToRegExp(glob: string): RegExp {
 		const c = glob[i]!
 		if (c === '*') {
 			if (glob[i + 1] === '*') {
-				re += '.*'
+				const startsSegment = i === 0 || glob[i - 1] === '/'
 				i++
-				if (glob[i + 1] === '/') i++
+				const endsSegment = glob[i + 1] === '/'
+				if (endsSegment) i++
+				// Whole directories or none: `**/site.json` is not `website.json`.
+				re += startsSegment && endsSegment ? '(?:.*/)?' : '.*'
 			} else {
 				re += '[^/]*'
 			}
