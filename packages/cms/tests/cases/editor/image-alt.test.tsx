@@ -3,13 +3,14 @@
  * Replacing an image on the page keeps its alt, whatever the media library knows about the new one. A picked item goes
  * through the dialog, the save and the source writer, so what is checked is the source that comes out.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { ImageOverlay } from '../../../src/editor/components/image-overlay'
 import { MediaLibrary } from '../../../src/editor/components/media-library'
 import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
+import * as markdownApi from '../../../src/editor/markdown-api'
 import * as signals from '../../../src/editor/signals'
 import type { ChangePayload, CmsConfig } from '../../../src/editor/types'
 import { applyImageChange } from '../../../src/handlers/source-writer'
@@ -160,4 +161,48 @@ test('the dialog passes the description of an item to who inserts it, and none f
 		await act(() => root().querySelector(`img[src="${url}"]`)!.closest('button')!.click())
 	}
 	expect(picked).toEqual([['/uploads/IMG_2041.jpg', ''], ['/uploads/oak.jpg', 'An oak in the fog']])
+})
+
+test('a library item of the site picked for an `image()` field is copied next to the entry, and nothing is picked when that fails', async () => {
+	await open('')
+	ITEMS.push({ id: 'remote', url: 'https://cdn.example/elm.jpg', filename: 'elm.jpg', contentType: 'image/jpeg' })
+	const context = { collection: 'posts', entry: 'a', field: 'cover' }
+	const upload = spyOn(markdownApi, 'uploadMedia')
+	try {
+		const picked: string[] = []
+		for (const result of [{ success: true, url: './a-oak.jpg' }, { success: false, error: 'No space left' }]) {
+			upload.mockResolvedValue(result)
+			signals.openMediaLibraryWithCallback(url => picked.push(url), context)
+			await act(() => render(<MediaLibrary />, root()))
+			await settle()
+			await act(() => root().querySelector('img[src="/uploads/oak.jpg"]')!.closest('button')!.click())
+			await settle()
+			expect(upload.mock.lastCall?.[1].name).toBe('oak.jpg')
+			expect(upload.mock.lastCall?.[3]).toEqual({ context })
+			expect(picked).toEqual(['./a-oak.jpg'])
+		}
+		expect(signals.mediaLibraryState.value.isOpen).toBe(true)
+
+		// A dialog opened for another field while the copy is made is not closed, and the first field stays.
+		const copied = Promise.withResolvers<{ success: boolean; url: string }>()
+		upload.mockReturnValue(copied.promise)
+		await act(() => root().querySelector('img[src="/uploads/oak.jpg"]')!.closest('button')!.click())
+		signals.resetMediaLibraryState()
+		signals.openMediaLibraryWithCallback(() => {})
+		copied.resolve({ success: true, url: './a-oak-2.jpg' })
+		await settle()
+		expect(picked).toEqual(['./a-oak.jpg'])
+		expect(signals.mediaLibraryState.value.isOpen).toBe(true)
+
+		// Astro does not import an address on another host, and the browser may not read the file there.
+		upload.mockClear()
+		signals.openMediaLibraryWithCallback(url => picked.push(url), context)
+		await settle()
+		await act(() => root().querySelector('img[src="https://cdn.example/elm.jpg"]')!.closest('button')!.click())
+		expect(picked).toEqual(['./a-oak.jpg', 'https://cdn.example/elm.jpg'])
+		expect(upload).not.toHaveBeenCalled()
+	} finally {
+		ITEMS.pop()
+		upload.mockRestore()
+	}
 })

@@ -211,7 +211,7 @@ function handleLockedClick(event: Event, session: EditSession): void {
 			.catch(() => {})
 			.finally(() => locating.delete(id))
 	}
-	notifyLockedElement(STRINGS.editor.lockedElement)
+	notifyLockedElement(target instanceof HTMLImageElement ? STRINGS.editor.lockedImage : STRINGS.editor.lockedElement)
 }
 
 async function locateLockedEntry(id: string, session: EditSession): Promise<void> {
@@ -2322,6 +2322,11 @@ function setupMarkdownClickHandler(
 				content: result.content,
 				isDirty: false,
 			})
+			// Without the types of its fields the form would save a number as a text.
+			signals.markdownEditorState.value = {
+				...signals.markdownEditorState.value,
+				collectionDefinition: manifest.collectionDefinitions?.[entry.collectionName ?? ''],
+			}
 
 			// Set the markdown editor to open with this element
 			signals.setMarkdownActiveElement(cmsId)
