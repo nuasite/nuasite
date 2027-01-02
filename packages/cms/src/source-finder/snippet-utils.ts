@@ -34,6 +34,7 @@ import {
 	findInTextIndex,
 	findTemplateElementUsingStringLiteral,
 	findVariableHitInFile,
+	imageEntryToLocation,
 	initializeSearchIndex,
 	isTranslationFilePath,
 	textIndexHolds,
@@ -41,7 +42,7 @@ import {
 	translationsOf,
 } from './search-index.ts'
 import { astroFilesUnder, projectTemplatesAmong, templateSearchDirs } from './source-files.ts'
-import type { CachedParsedFile, CollectionReferenceIndex, ImageMatch, PageSources, SourceLocation } from './types.ts'
+import type { CachedParsedFile, CollectionReferenceIndex, ImageIndexEntry, ImageMatch, PageSources, SourceLocation } from './types.ts'
 
 // ============================================================================
 // Text Normalization
@@ -745,6 +746,37 @@ function countUses(content: string, name: string): number {
 	return inCode.length + inTemplate.length
 }
 
+/** An image address as a project path, so that relative ones compare; `undefined` when only a build can tell (an alias, a part of an expression). */
+function projectPathOf(address: string, file: string): string | undefined {
+	if (/^(?:[a-z][a-z\d+.-]*:)?\/\//i.test(address)) return address
+	if (address.startsWith('/')) return address.slice(1)
+	const isRelative = address.startsWith('./') || address.startsWith('../')
+	return isRelative ? path.posix.join(path.posix.dirname(toProjectRelativePath(file)), address.replace(/[?#].*$/, '')) : undefined
+}
+
+/**
+ * How many times `content` names the image `src` of `writtenIn`. Another image with the same file name is not counted,
+ * unless its address is not written out whole and can lead to this one. Nor is a `srcset`: no other element takes its `src` from there.
+ */
+function countImageAddresses(content: string, file: string, src: string, writtenIn: string): number {
+	const wanted = projectPathOf(src, writtenIn)
+	const addresses = content.replace(/\bsrcset\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+		.matchAll(new RegExp(`(\\}?)([^\\s"'\`(){}<>,=]*)${escapeRegex(path.basename(src))}([^\\s"'\`(){}<>,]*)`, 'g'))
+	let count = 0
+	for (const [whole, expression] of addresses) {
+		const address = expression ? undefined : projectPathOf(whole, file)
+		if (address === undefined || wanted === undefined || address === wanted) count++
+	}
+	return count
+}
+
+/** Whether a brace before the 1-based `line` of a template is still open there: the element may show more than once, or not at all. */
+function isInsideExpression(lines: readonly string[], line: number): boolean {
+	const end = lines[0]?.trim() === '---' ? lines.findIndex((text, index) => index > 0 && text.trim() === '---') + 1 : 0
+	const before = lines.slice(end, line - 1).join('\n') + (lines[line - 1]?.split('<img')[0] ?? '')
+	return before.split('{').length !== before.split('}').length
+}
+
 /** An entry whose source is not certain: without one it cannot be edited. */
 function withoutSource(entry: ManifestEntry): ManifestEntry {
 	const { sourcePath: _path, sourceLine: _line, sourceSnippet: _snippet, ...rest } = entry
@@ -865,12 +897,40 @@ export async function enhanceManifestWithSourceSnippets(
 	 * Whether nothing else in the `files` can show the image found at `location`. The image index does not know
 	 * every prop, so a second place that names the image, or its import, can be the one an element shows.
 	 */
+	const readOrEmpty = (file: string) => readFileWithCache(resolveSourcePath(file)).then(({ content }) => content, () => '')
+	const countNamings = async (src: string, writtenIn: string, files: ReadonlySet<string>): Promise<number> => {
+		const counts = await Promise.all([...files].map(async file => countImageAddresses(await readOrEmpty(file), file, src, writtenIn)))
+		return counts.reduce((sum, count) => sum + count, 0)
+	}
 	const isOnlyUse = async (location: SourceLocation, src: string, files: ReadonlySet<string>): Promise<boolean> => {
-		const read = (file: string) => readFileWithCache(resolveSourcePath(file)).then(({ content }) => content, () => '')
-		const contents = await Promise.all([...files].map(read))
-		if (contents.reduce((count, content) => count + content.split(path.basename(src)).length - 1, 0) > 1) return false
+		if (await countNamings(src, location.file, files) > 1) return false
 		const imported = location.snippet?.match(/\bsrc=\{\s*(\w+)/)?.[1]
-		return !imported || countUses(await read(location.file), imported) === 1
+		return !imported || countUses(await readOrEmpty(location.file), imported) === 1
+	}
+
+	/**
+	 * The place of the `occurrence`-th element that shows an image the page writes several times. Certain only when
+	 * one file writes them all outside of expressions, nothing else names the image, and the page shows it as many
+	 * times as it is written: then the elements come in the order of the source.
+	 */
+	const placeInOrder = async (
+		places: readonly ImageIndexEntry[],
+		shownSrc: string,
+		occurrence: number | undefined,
+		files: ReadonlySet<string>,
+	): Promise<SourceLocation | undefined> => {
+		const [first] = places
+		if (!first || occurrence === undefined) return undefined
+		const shown = Object.values(entries).filter(other => other.imageMetadata?.src === shownSrc)
+		if (shown.length !== places.length || shown.some(other => other.sourceLine !== undefined)) return undefined
+		if (new Set(places.map(({ line }) => line)).size !== places.length) return undefined
+		if (places.some(({ file, src, isTemplateImg }) => file !== first.file || src !== first.src || !isTemplateImg)) return undefined
+		if (await countNamings(first.src, first.file, files) !== places.length) return undefined
+		const lines = (await readOrEmpty(first.file)).split('\n')
+		const inOrder = [...places].sort((a, b) => a.line - b.line)
+		if (inOrder.some(({ line }) => isInsideExpression(lines, line))) return undefined
+		const place = inOrder[occurrence]
+		return place && imageEntryToLocation(place)
 	}
 
 	// Built lazily on first need — most entry sets don't have any astroImage <Image> tags
@@ -956,6 +1016,7 @@ export async function enhanceManifestWithSourceSnippets(
 				if (!hasOwnLine) {
 					entry = withoutSource(entry)
 					if (only.location && only.src && !await isOnlyUse(only.location, only.src, behindPage.withEntries)) return [id, entry] as const
+					if (only.places && !isInherited) imageLocation = await placeInOrder(only.places, src, srcOccurrence, behindPage.withEntries)
 				}
 			} else {
 				// Always pass preferredLocation when srcOccurrence is set, even if

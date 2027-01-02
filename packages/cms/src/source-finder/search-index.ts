@@ -1239,7 +1239,7 @@ function textEntryToLocation(entry: SearchIndexEntry): SourceLocation {
 }
 
 /** Helper to build SourceLocation from an image index entry */
-function imageEntryToLocation(entry: ImageIndexEntry): SourceLocation {
+export function imageEntryToLocation(entry: ImageIndexEntry): SourceLocation {
 	return {
 		file: entry.file,
 		line: entry.line,
@@ -1515,6 +1515,8 @@ export interface OnlyImage {
 	location?: SourceLocation
 	/** The image as that place writes it. */
 	src?: string
+	/** The places it can be from, when more than one is left. */
+	places?: readonly ImageIndexEntry[]
 	/** Some file of the page, or an entry it reads, holds the image. Without a `location` which one it is cannot be told. */
 	held: boolean
 }
@@ -1545,7 +1547,7 @@ export function findOnlyImage(
 	const candidates = onLine.length > 0 ? onLine : inFile.length > 0 ? inFile : matching
 	const [first, ...others] = candidates
 	const certain = first && others.every(({ file, line }) => file === first.file && line === first.line) && !holdsImageTwice(first)
-	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : {}) }
+	return { held: true, ...(certain ? { location: imageEntryToLocation(first), src: first.src } : { places: candidates }) }
 }
 
 /** Whether the source an image was found in gives the same image to two elements: the line does not tell them apart. */

@@ -427,3 +427,35 @@ test('components a page loads with a glob belong to it', async () => {
 	}
 	expect(sourceOf(await entriesOf(files, '<h2>Our garden</h2>'), 'Our garden')).toEqual(['src/sections/Intro.astro'])
 })
+
+describe('an image without an annotation whose file name the page holds more than once', () => {
+	const LAYOUT = "---\nimport Card from '../components/Card.astro'\n---\n"
+	/** The source lines of the page's images, `undefined` for one whose place is not certain. */
+	const linesOf = async (template: string, rendered = template, files: Record<string, string> = {}) => {
+		const entries = await entriesOf({ ...files, 'src/pages/index.astro': template }, rendered)
+		return entries.filter(entry => entry.imageMetadata).map(entry => entry.sourcePath && entry.sourceLine)
+	}
+
+	test.each([
+		['its own srcset', '<img src="/a.svg" srcset="/a.svg 800w, /a-2x.svg 1600w" />', [1]],
+		['another folder', '<img src="/one/a.svg" />\n<img src="/two/a.svg" />', [1, 2]],
+		['the end of another name', '<img src="/1.svg" />\n<img src="/11.svg" />', [1, 2]],
+		['another equal image', '<img src="/a.svg" alt="1" />\n<p>Between</p>\n<img src="/a.svg" alt="2" />', [1, 3]],
+	])('is found next to %s', async (_what, template, lines) => {
+		expect(await linesOf(template)).toEqual(lines)
+	})
+
+	test('is not found when something else can show it', async () => {
+		const image = '<img src="/one/a.svg" />'
+		const card = { 'src/components/Card.astro': '---\nconst { image } = Astro.props\n---\n<img src={image} />\n' }
+		expect(await linesOf(`${LAYOUT}<Card image="/one/a.svg" />\n${image}`, image, card)).toEqual([undefined])
+		// An address put together in an expression can lead to it.
+		expect(await linesOf(`${LAYOUT}<Card image={\`\${base}/a.svg\`} />\n${image}`, image, card)).toEqual([undefined])
+	})
+
+	test('is not told from an equal one that is not always shown', async () => {
+		const image = '<img src="/a.svg" />'
+		expect(await linesOf(`{items.map(() => ${image})}\n{isOpen &&\n${image}}`, image + image)).toEqual([undefined, undefined])
+		expect(await linesOf(`${image}\n${image}`, image)).toEqual([undefined])
+	})
+})

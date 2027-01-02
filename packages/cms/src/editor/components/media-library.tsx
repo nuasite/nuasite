@@ -107,16 +107,34 @@ export function MediaLibrary() {
 		setNewFolderName('')
 	}, [])
 
-	const handleSelectImage = useCallback(
-		(item: MediaItem) => {
-			if (insertCallback) {
-				// An item without a description passes none: its file name does not describe the image.
-				insertCallback(item.url, item.annotation ?? '')
-				handleClose()
-			}
-		},
-		[insertCallback, handleClose],
-	)
+	const handleSelectImage = async (item: MediaItem) => {
+		if (!insertCallback || uploadProgress !== null) return
+		const uploadContext = mediaLibraryState.value.uploadContext
+		if (!uploadContext) {
+			// An item without a description passes none: its file name does not describe the image.
+			insertCallback(item.url, item.annotation ?? '')
+			handleClose()
+			return
+		}
+		// Astro imports the image of an `image()` field: the address of a library item would break every page that
+		// shows the entry, so the entry gets its own copy, as it does of an uploaded file.
+		setUploadProgress(0)
+		try {
+			const response = await fetch(item.url)
+			if (!response.ok) throw new Error(`${item.url}: ${response.status}`)
+			const file = new File([await response.blob()], item.filename, { type: item.contentType })
+			const result = await uploadMedia(config.value, file, setUploadProgress, { context: uploadContext })
+			if (!result.success || !result.url?.startsWith('./')) throw new Error(result.error)
+			insertCallback(result.url, item.annotation ?? '')
+			handleClose()
+			showToast(STRINGS.media.uploadedNextToEntry, 'success')
+		} catch (error) {
+			console.error('[CMS] Failed to copy a library item next to the entry:', error)
+			showToast(STRINGS.media.copyToEntryFailed, 'error')
+		} finally {
+			setUploadProgress(null)
+		}
+	}
 
 	const handleUploadClick = useCallback(() => {
 		fileInputRef.current?.click()

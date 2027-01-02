@@ -3,13 +3,14 @@
  * Replacing an image on the page keeps its alt, whatever the media library knows about the new one. A picked item goes
  * through the dialog, the save and the source writer, so what is checked is the source that comes out.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { ImageOverlay } from '../../../src/editor/components/image-overlay'
 import { MediaLibrary } from '../../../src/editor/components/media-library'
 import { saveAllChanges, startEditMode, stopEditMode } from '../../../src/editor/editor'
 import { clearHistory, performRedo, performUndo } from '../../../src/editor/history'
+import * as markdownApi from '../../../src/editor/markdown-api'
 import * as signals from '../../../src/editor/signals'
 import type { ChangePayload, CmsConfig } from '../../../src/editor/types'
 import { applyImageChange } from '../../../src/handlers/source-writer'
@@ -160,4 +161,27 @@ test('the dialog passes the description of an item to who inserts it, and none f
 		await act(() => root().querySelector(`img[src="${url}"]`)!.closest('button')!.click())
 	}
 	expect(picked).toEqual([['/uploads/IMG_2041.jpg', ''], ['/uploads/oak.jpg', 'An oak in the fog']])
+})
+
+test('a library item picked for an `image()` field is copied next to the entry, and nothing is picked when that fails', async () => {
+	await open('')
+	const context = { collection: 'posts', entry: 'a', field: 'cover' }
+	const upload = spyOn(markdownApi, 'uploadMedia')
+	try {
+		const picked: string[] = []
+		for (const result of [{ success: true, url: './a-oak.jpg' }, { success: false, error: 'No space left' }]) {
+			upload.mockResolvedValue(result)
+			signals.openMediaLibraryWithCallback(url => picked.push(url), context)
+			await act(() => render(<MediaLibrary />, root()))
+			await settle()
+			await act(() => root().querySelector('img[src="/uploads/oak.jpg"]')!.closest('button')!.click())
+			await settle()
+			expect(upload.mock.lastCall?.[1].name).toBe('oak.jpg')
+			expect(upload.mock.lastCall?.[3]).toEqual({ context })
+			expect(picked).toEqual(['./a-oak.jpg'])
+		}
+		expect(signals.mediaLibraryState.value.isOpen).toBe(true)
+	} finally {
+		upload.mockRestore()
+	}
 })
