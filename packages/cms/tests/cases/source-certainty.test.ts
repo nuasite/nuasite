@@ -453,6 +453,64 @@ describe('an image without an annotation whose file name the page holds more tha
 		expect(await linesOf(`${LAYOUT}<Card image={\`\${base}/a.svg\`} />\n${image}`, image, card)).toEqual([undefined])
 	})
 
+	const CARD = { 'src/components/Card.astro': '---\nconst { image } = Astro.props\n---\n<img src={image} />\n' }
+
+	test.each([
+		['a longer address', '"/two/garden.jpg"', '/two/garden.jpg'],
+		['an address with a query', '"/garden.jpg?v=2"', '/garden.jpg?v=2'],
+		['an address on another host', '"https://cdn.example/garden.jpg"', 'https://cdn.example/garden.jpg'],
+	])('given to a component by %s does not get the place of a similar one', async (_what, prop, src) => {
+		const lines = await linesOf(
+			`${LAYOUT}<Card image=${prop} />\n<img src="/garden.jpg" />`,
+			`<img src="${src}" /><img src="/garden.jpg" />`,
+			CARD,
+		)
+		expect(lines[0]).toBeUndefined()
+	})
+
+	test('given to a component does not get the place of one its srcset names', async () => {
+		const card = { 'src/components/Card.astro': '---\nconst { image, srcset } = Astro.props\n---\n<img src={image} srcset={srcset} />\n' }
+		const [shown] = await linesOf(
+			`${LAYOUT}<Card image={load()} srcset="/garden.jpg 2x" />\n<img src="/garden.jpg" />`,
+			'<img src="/loaded.jpg" srcset="/garden.jpg 2x" /><img src="/garden.jpg" />',
+			card,
+		)
+		expect(shown).toBeUndefined()
+	})
+
+	test.each(["{base + '/a.svg'}", "{withBase('/a.svg')}"])('is not found next to %s, which can lead to it', async prop => {
+		const image = '<img src="/one/a.svg" />'
+		expect(await linesOf(`${LAYOUT}<Card image=${prop} />\n${image}`, image, CARD)).toEqual([undefined])
+	})
+
+	test('imported by another component too is not found in the <Image> of the page', async () => {
+		const page =
+			"---\nimport { Image } from 'astro:assets'\nimport Photo from '../components/Photo.astro'\nimport hero from '../assets/hero.jpg'\n---\n"
+			+ '<Image src={hero} alt="" />\n<Photo />\n'
+		const files = {
+			'src/assets/hero.jpg': '',
+			'src/components/Photo.astro': "---\nimport Zoom from './Zoom.tsx'\nimport photo from '../assets/hero.jpg'\n---\n<Zoom image={photo} />\n",
+			'src/components/Zoom.tsx': 'export default ({ image }) => <img src={image.src} />\n',
+		}
+		const shown = '<img src="/_image?href=%2Fproject%2Fsrc%2Fassets%2Fhero.jpg">'
+		expect(await linesOf(page, shown, files)).toEqual([undefined])
+	})
+
+	test('is not told from an equal one in another slot or component', async () => {
+		const [first, second] = ['<img src="/a.svg" alt="1" />', '<img src="/a.svg" alt="2" />']
+		const layout = { 'src/components/Card.astro': '<main><slot /></main>\n<footer><slot name="footer" /></footer>\n' }
+		for (
+			const inside of [
+				`<Card>\n${first.replace('<img', '<img slot="footer"')}\n${second}\n</Card>`,
+				`<Card>\n<div slot="footer">${first}</div>\n${second}\n</Card>`,
+				`<Card>${first}</Card>\n<Card>${second}</Card>`,
+			]
+		) {
+			expect(await linesOf(`${LAYOUT}${inside}`, second + first, layout)).toEqual([undefined, undefined])
+		}
+		expect(await linesOf(`${LAYOUT}<Card>\n${first}\n<div>${second}</div>\n</Card>`, first + second, layout)).toEqual([5, 6])
+	})
+
 	test('is not told from an equal one that is not always shown', async () => {
 		const image = '<img src="/a.svg" />'
 		expect(await linesOf(`{items.map(() => ${image})}\n{isOpen &&\n${image}}`, image + image)).toEqual([undefined, undefined])

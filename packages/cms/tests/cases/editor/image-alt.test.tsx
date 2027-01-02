@@ -163,8 +163,9 @@ test('the dialog passes the description of an item to who inserts it, and none f
 	expect(picked).toEqual([['/uploads/IMG_2041.jpg', ''], ['/uploads/oak.jpg', 'An oak in the fog']])
 })
 
-test('a library item picked for an `image()` field is copied next to the entry, and nothing is picked when that fails', async () => {
+test('a library item of the site picked for an `image()` field is copied next to the entry, and nothing is picked when that fails', async () => {
 	await open('')
+	ITEMS.push({ id: 'remote', url: 'https://cdn.example/elm.jpg', filename: 'elm.jpg', contentType: 'image/jpeg' })
 	const context = { collection: 'posts', entry: 'a', field: 'cover' }
 	const upload = spyOn(markdownApi, 'uploadMedia')
 	try {
@@ -181,7 +182,27 @@ test('a library item picked for an `image()` field is copied next to the entry, 
 			expect(picked).toEqual(['./a-oak.jpg'])
 		}
 		expect(signals.mediaLibraryState.value.isOpen).toBe(true)
+
+		// A dialog opened for another field while the copy is made is not closed, and the first field stays.
+		const copied = Promise.withResolvers<{ success: boolean; url: string }>()
+		upload.mockReturnValue(copied.promise)
+		await act(() => root().querySelector('img[src="/uploads/oak.jpg"]')!.closest('button')!.click())
+		signals.resetMediaLibraryState()
+		signals.openMediaLibraryWithCallback(() => {})
+		copied.resolve({ success: true, url: './a-oak-2.jpg' })
+		await settle()
+		expect(picked).toEqual(['./a-oak.jpg'])
+		expect(signals.mediaLibraryState.value.isOpen).toBe(true)
+
+		// Astro does not import an address on another host, and the browser may not read the file there.
+		upload.mockClear()
+		signals.openMediaLibraryWithCallback(url => picked.push(url), context)
+		await settle()
+		await act(() => root().querySelector('img[src="https://cdn.example/elm.jpg"]')!.closest('button')!.click())
+		expect(picked).toEqual(['./a-oak.jpg', 'https://cdn.example/elm.jpg'])
+		expect(upload).not.toHaveBeenCalled()
 	} finally {
+		ITEMS.pop()
 		upload.mockRestore()
 	}
 })
